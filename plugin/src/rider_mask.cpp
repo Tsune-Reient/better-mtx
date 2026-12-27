@@ -622,7 +622,7 @@ void DustUntint(IDirect3DDevice9* d) {
 // trees and leaves ... do not give it the pixellated treatment"). Drawn once more, only what the cut left away, see-through as the texture has it and
 // without depth: a soft rim round every leaf, over whatever stands behind it already.
 void SoftLeaves(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIdx, UINT nv, UINT start, UINT prims) {
-    if (TestOff(kOffLeaves) || !g_cfg.smoothEdges || (RideBlurGuardRough() && !PhotoActive())) return;
+    if (TestOff(kOffLeaves) || !g_cfg.smoothEdges || (RideBlurGuardGrainOff() && !PhotoActive())) return;
     DWORD ref = 0, dst = 0, on = 0, zw = 0, zf = 0;
     d->GetRenderState(D3DRS_ALPHAREF, &ref);
     if (ref < 24) return;
@@ -643,6 +643,16 @@ void SoftLeaves(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIdx, 
     ++g_soft;
 }
 
+// see-through, not cut out by its texture, and written into the depth: nothing of a bike or a rider that has four points is
+bool FlatShadow(IDirect3DDevice9* d) {
+    DWORD on = 0, cut = 1, dst = 0, zw = 0;
+    d->GetRenderState(D3DRS_ALPHABLENDENABLE, &on);
+    d->GetRenderState(D3DRS_ALPHATESTENABLE, &cut);
+    d->GetRenderState(D3DRS_DESTBLEND, &dst);
+    d->GetRenderState(D3DRS_ZWRITEENABLE, &zw);
+    return on && !cut && zw && dst == D3DBLEND_INVSRCALPHA;
+}
+
 HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIdx, UINT nv, UINT start, UINT prims) {
     if (!g_marking) return g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
     DWORD fvf = 0;
@@ -652,6 +662,17 @@ HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base,
         if (SUCCEEDED(d->GetTransform(D3DTS_WORLD, &w))) {
             rider = NearRider(w);
             g_drawWorld = w;
+            // Ghost mode lays a flat shadow of four points under the bike, a slab with hard edges when it was taken for a part of him: lit, sharp in the
+            // blur, and in the depth (user 2026-12-28: "ghost mode has some weird shadows").
+            if (nv == 4 && prims == 2 && FlatShadow(d)) {
+                DropMarks(d);
+                SurfaceDrop(d);
+                if (g_test.on && (g_test.off & kOffShadow)) return D3D_OK;
+                d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+                const HRESULT hr = g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
+                d->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+                return hr;
+            }
             own = rider && g_cut && Near(w, 0, 40.0f);
             if (rider && Near(w, 0, 60.0f) && !g_playerDraws++) { LightingShadeEnd(d); LightingCapture(d, w); }   // (the game's own light)
         }
