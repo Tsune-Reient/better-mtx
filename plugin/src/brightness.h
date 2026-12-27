@@ -7,6 +7,7 @@ struct IDirect3DDevice9;
 // (2). The picture is exposed by Expose() in photo.hlsl: in Speed Blur's / Smooth Edges' last pass, photo mode's final
 // pass, or PhotoFxExpose.
 void BrightnessTestPresent(IDirect3DDevice9* dev);   // test load=N, before each Present
+bool GameTalking();   // a career conversation is on screen (game thread)
 float GameExposure();
 // Without shaders: a plain multiply blended over the bound target (factor, 1 = none; up to 2).
 void BrightnessBlend(IDirect3DDevice9* dev, float factor);

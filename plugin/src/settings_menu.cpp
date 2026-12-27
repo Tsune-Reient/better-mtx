@@ -184,6 +184,17 @@ Opt* Find(void* params) {
 
 }  // namespace
 
+// The picture's own settings show at once, while one goes through them (user 2026-12-28: "make the look settings (classic/better) load immediately upon
+// setting"); saved like all others when the page is left.
+static bool g_lookChanged = false;
+static void LookNow() {
+    const Config& e = g_edit;
+    Config& c = g_cfg;
+    auto set = [](auto& dst, const auto& src) { if (dst != src) { dst = src; g_lookChanged = true; } };
+    set(c.realisticLighting, e.realisticLighting); set(c.surfaceDetail, e.surfaceDetail); set(c.sunRays, e.sunRays); set(c.groundFog, e.groundFog);
+    set(c.extraDirt, e.extraDirt); set(c.vignette, e.vignette); set(c.softShadows, e.softShadows); set(c.smoothEdges, e.smoothEdges);
+    set(c.speedBlur, e.speedBlur); set(c.fovOffset, e.fovOffset);
+}
 static void ResetEdit() {
     g_edit = g_cfg;
     g_dirty = false;
@@ -224,6 +235,7 @@ bool __cdecl MTXE_SetOption(void* params, void* /*script*/) {
         v = std::clamp(v, 0, o->count - 1);
         o->set(v);
         g_dirty = true;
+        LookNow();
         // Lightbar Color: show each colour on the pad while scrolling through them (until the page is left)
         static const uint32_t kDs4Colour = Crc("ds4_colour"), kDs5Colour = Crc("ds5_colour");
         if (o->key == kDs4Colour) PadsSetLedPreview(PadKind::DualShock4, g_edit.lightbarColor);
@@ -359,6 +371,7 @@ bool __cdecl MTXE_ApplySettings(void* /*params*/, void* /*script*/) {
     set(c.ds5Lightbar, e.ds5Lightbar);
     set(c.ds5LightbarColor, e.ds5LightbarColor);
     set(c.ds5LightbarBikeColor, e.ds5LightbarBikeColor);
+    if (g_lookChanged) { ++changed; g_lookChanged = false; }   // already in use, not saved yet
     if (changed) {
         SettingsSave();
         Log("settings menu: %d change%s applied and saved", changed, changed == 1 ? "" : "s");

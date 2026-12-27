@@ -22,12 +22,14 @@
 #include <cmath>
 #include <cstdint>
 
+#include "brightness.h"
 #include "camera.h"
 #include "config.h"
 #include "terrain.h"
 #include "perf.h"
 #include "lighting.h"
 #include "log.h"
+#include "looks.h"
 #include "photo_engine.h"
 #include "discord.h"
 #include "photo_fx.h"
@@ -83,7 +85,7 @@ int g_step = 0;   // the 60 fps guard (below): 0 all on, 1 fewer taps and the li
 constexpr int kLastStep = 5;
 // No streaks where the rider or the bike is shown close (user 2026-12-27: "the character select also has that motion blur, same goes to trick
 // book and bike select, can we turn them off for that scenarios only?")
-int Level() { return g_step >= 5 || GameCloseUpMenu() ? 0 : Chosen(); }
+int Level() { return g_step >= 5 || GameCloseUpMenu() || GameTalking() ? 0 : Chosen(); }
 
 // The camera's velocity over about the last 0.1 s, from where it was drawn each frame. A jump (a cut, a respawn)
 // starts again.
@@ -163,7 +165,10 @@ double g_gWorse = 0, g_gHold = 0, g_gHoldFor = 600;   // % late when the first s
 int g_gFrom = 0;                                      // ... and the step it was taken from
 int g_quality = 0;   // what the blur draws with: 0 all taps, 1 fewer (g_step >= 1)
 int g_gN = 0, g_gMiss = 0, g_gBadRun = 0;
-double g_gCleanSince = 0, g_gUpWait = 15, g_gUpAt = -1e9, g_gFailAt = -1e9;
+// how long the game has to run clean before the step up from step s is tried: for each step by itself, and forgotten on another track
+double g_gUpWait[kLastStep + 1] = {15, 15, 15, 15, 15, 15};
+int g_gHeld = 0;   // windows of 120 ridden frames since the step up (not time: a pause proves nothing)
+double g_gCleanSince = 0;
 bool g_gUpTrying = false;   // a step up in its first minute
 
 const char* StepName(int s) {
@@ -175,6 +180,9 @@ double g_rideAt = -1e9;   // when this ride began
 void GuardFrame(double ms) {
     if (g_test.on && g_test.noGuard) { g_step = g_quality = 0; return; }
     const double now = Now();
+    static double last = 0;
+    if (now - last > 1) { g_gCleanSince = 0; g_gN = g_gMiss = g_gBadRun = 0; g_gSum = 0; }   // a pause or a menu in between: it says nothing about the ride
+    last = now;
     ++g_gN;
     g_gMiss += ms > 25.0;
     g_gSum += std::min(ms, 34.0);   // (a lone stall is no slow game)
@@ -190,29 +198,31 @@ void GuardFrame(double ms) {
     const bool full = PerfCardFull();
     if (g_gMiss <= 4) {
         if (g_gCleanSince == 0) g_gCleanSince = now;
-        if (now - g_gFailAt > 300) g_gUpWait = 15;   // 5 minutes without a failed step up: back to the short wait
         float at[8][3];   // a race: not before the field has spread out
         const bool crowd = now - g_rideAt < 45 && CameraRiderPositions(at, 8) >= 5;
-        if (g_step > 0 && !crowd && now - g_gCleanSince > g_gUpWait) {
+        if (g_step > 0 && !crowd && now - g_gCleanSince > g_gUpWait[g_step]) {
+            const double waited = g_gUpWait[g_step];
             --g_step;
             g_gCleanSince = now;
-            g_gUpAt = now;
+            g_gHeld = 0;
             g_gUpTrying = true;
-            Log("60 fps guard: back up to %s (%.0f s at 60 fps)", StepName(g_step), g_gUpWait);
+            Log("60 fps guard: back up to %s (%.0f s at 60 fps)", StepName(g_step), waited);
         }
     } else {
         g_gCleanSince = 0;
     }
     g_gBadRun = g_gMiss > 12 ? g_gBadRun + 1 : 0;
-    if (g_gUpTrying && now - g_gUpAt >= 60) g_gUpTrying = false;
-    if (g_gUpTrying && g_gBadRun >= 1) {   // the step up didn't hold: wait longer next time
-        g_gUpWait = std::min(std::max(g_gUpWait, 30.0) * 2, 480.0);
+    if (g_gUpTrying && !g_gBadRun && ++g_gHeld >= 30) { g_gUpTrying = false; g_gUpWait[std::min(g_step + 1, kLastStep)] = 15; }   // it held for a minute: back to the short wait
+    const bool spare = gpu > 0 && gpu < kGpuRoom && !full;   // something else was slow: no failed try
+    if (g_gUpTrying && g_gBadRun >= 1 && !spare) {   // the step up didn't hold: wait longer next time
+        // User's log 2026-12-28: a steady 60 for minutes, but for the two or three seconds after each try (15, 60, 120, 240 s; and 5 minutes
+        // later from 15 s again). A try that fails costs more than it can bring: few of them.
         g_gUpTrying = false;
-        g_gFailAt = now;
         g_step = std::min(g_step + 1, kLastStep);
+        g_gUpWait[g_step] = std::clamp(g_gUpWait[g_step] * 2, 240.0, 1800.0);
         g_gBadRun = 0;
-        Log("60 fps guard: down to %s again, next try in %.0f s", StepName(g_step), g_gUpWait);
-    } else if (g_step >= 1 && g_gBadRun >= 2 && gpu > 0 && gpu < kGpuRoom && !full) {
+        Log("60 fps guard: down to %s again, next try in %.0f s", StepName(g_step), g_gUpWait[g_step]);
+    } else if (g_step >= 1 && g_gBadRun >= 2 && spare) {
         static double told = -1e9;
         g_gBadRun = 0;
         if (now - told > 60) { told = now; Log("60 fps guard: %.0f %% of frames late, but the graphics card needs only %.1f ms a frame: not the effects, they stay", pct, gpu); }
@@ -237,7 +247,10 @@ void GuardFrame(double ms) {
 // A ride's first seconds are its heaviest: a race's eight bikes side by side in their own dirt (user 2026-12-27: "the starting gave me frame
 // slowdowns"; 41 fps for the ten seconds it took to notice). So every ride starts at the first step, which is hardly seen, and goes up when it runs.
 void GuardRideStart() {
-    if (g_step == 0) { g_step = 1; g_gCleanSince = 0; g_gUpWait = std::max(g_gUpWait, 15.0); }
+    static const PlaceLook* was = nullptr;
+    if (const PlaceLook* here = LookHere(); here != was) { was = here; for (double& w : g_gUpWait) w = 15; }   // what failed on one track may well run on another
+    if (g_step == 0) g_step = 1;
+    g_gCleanSince = 0;   // (the last ride's clean time counted: a new track's first try came after 2 s, failed, and the effects were gone for 4 minutes: user's log 2026-12-28)
     g_rideAt = Now();
     g_quality = 1;
     g_gN = g_gMiss = g_gBadRun = 0;

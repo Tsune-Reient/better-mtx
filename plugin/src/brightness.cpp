@@ -453,6 +453,20 @@ bool g_frameUi = false;
 // counted as the ride's HUD and came apart, corners to the sides, middle in the middle (user 2026-12-27: "the quit confirmation where it
 // looks deformed").
 bool g_menuBox = false;
+// A conversation (career goals: "Baja Bob says:"): its band runs across the whole screen, with the text and the buttons in the 4:3 middle. As HUD each
+// piece of it went to a side of its own: words torn apart, the band in overlapping steps (user's screenshots 2026-12-28). The game takes the HUD
+// away first (motox_clear_HUD).
+bool g_talkBox = false;
+// The box "Completed!" / "Failed!" at the end of a challenge, in the middle over the ride with the HUD still there: its frame's corners went to the sides
+// of the screen and its text stayed (user 2026-12-28: "the 'challenge completed' popup is deformed"). What lies in its part of the screen stays together.
+bool g_popBox = false;
+bool InPopBox(float x, float y, const D3DVIEWPORT9& vp) {   // (up to 544 of 640 wide, its middle at 220 of 480; the speedometer begins below 340)
+    const float u = (x - vp.X) / vp.Width, v = (y - vp.Y) / vp.Height;
+    return g_popBox && u > 0.06f && u < 0.94f && v > 0.14f && v < 0.71f;
+}
+bool PopPiece(const HudBox& b, const D3DVIEWPORT9& vp) {   // ... but what the HUD has had there for a while (lap times, a score) keeps its side
+    return InPopBox((b.lo + b.hi) * 0.5f, (b.top + b.bot) * 0.5f, vp) && HudKeeper(b) < 0;
+}
 const void* ScreenElement(uint32_t id) {
     void* reg = *(void**)0x66F688;
     return reg ? ((void*(__fastcall*)(void*, void*, uint32_t))0x4209C0)(reg, nullptr, id) : nullptr;
@@ -484,14 +498,15 @@ void Keep43(uint8_t* v, UINT n, const D3DVIEWPORT9& vp, bool hud, uintptr_t tex,
     g_uiVp = vp;
     const bool photo = hud && group == 4 && PhotoActive();
     int batch = 0;   // HUD: the draw call's own side: -1 left, 1 right, 0 centre (quads not seen last frame)
-    if (hud) {
-        g_hudVp = vp;
+    const bool talk = hud && g_talkBox;
+    if (hud) g_hudVp = vp;
+    if (hud && !talk) {
         float blo = 1e9f, bhi = -1e9f;
         UiQuad r;
         for (UINT q = 0; q < n; q += group) {
             measure(q, r);
             if (r.lo <= left && r.hi >= right) continue;
-            if ((photo && PhotoPlace(r, vp, text) != 2) || unseen(q)) continue;
+            if ((photo && PhotoPlace(r, vp, text) != 2) || unseen(q) || PopPiece({r.lo, r.hi, r.top, r.bot, 0}, vp)) continue;
             blo = std::min(blo, r.lo); bhi = std::max(bhi, r.hi);
             // A piece on the screen edge stays there (below) and joins no element: the freestyle goal bar's line runs
             // under the speedometer to the right edge and pulled it to the centre with the bar (2026-12-20 screenshot).
@@ -508,13 +523,14 @@ void Keep43(uint8_t* v, UINT n, const D3DVIEWPORT9& vp, bool hud, uintptr_t tex,
     // the score, "12 50" in the middle and "0 X 12" on the right).
     static std::vector<int> lineSide;   // render thread only; per quad
     lineSide.clear();
-    if (hud && text && group == 4) {
+    if (hud && !talk && text && group == 4) {
         HudBox line{}, last{};
         UINT first = 0;
         int votes[3] = {};
         auto close = [&](UINT end) {
             int side = HudAnchor(line.lo, line.hi, vp), best = 0;
             for (int k = 0; k < 3; ++k) if (votes[k] > best) { best = votes[k]; side = k - 1; }
+            if (!best && InPopBox(line.lo, line.top, vp) && InPopBox(line.hi, line.bot, vp)) side = 0;   // a line of the box, all of it
             for (UINT q = first; q < end; q += 4) lineSide.push_back(side);
             votes[0] = votes[1] = votes[2] = 0;
             first = end;
@@ -567,7 +583,9 @@ void Keep43(uint8_t* v, UINT n, const D3DVIEWPORT9& vp, bool hud, uintptr_t tex,
         }
         int anchor = batch;
         float mx = (r.lo + r.hi) * 0.5f, my = (r.top + r.bot) * 0.5f;
-        if (!lineSide.empty()) anchor = lineSide[q / 4];
+        const bool pop = hud && lineSide.empty() && PopPiece({r.lo, r.hi, r.top, r.bot, 0}, vp);
+        if (talk || pop) anchor = 0;
+        else if (!lineSide.empty()) anchor = lineSide[q / 4];
         else if (const int k = HudKeeper({r.lo, r.hi, r.top, r.bot, 0}); k >= 0) anchor = g_hudKept[k].box.anchor;
         else for (const HudBox& e : g_hudPrev)
             if (!e.kept && mx >= e.lo - 1 && mx <= e.hi + 1 && my >= e.top - 1 && my <= e.bot + 1) { anchor = e.anchor; break; }
@@ -575,7 +593,7 @@ void Keep43(uint8_t* v, UINT n, const D3DVIEWPORT9& vp, bool hud, uintptr_t tex,
         // goal bar: red box from the left edge, line to the right one; squeezed with their text they left both
         // corners empty, 2026-12-20 screenshot). Pieces still sliding in from off screen are left alone.
         const bool quad = group == 4 && !text;
-        if (quad && (std::fabs(r.lo - x0) <= edge || std::fabs(r.hi - x1) <= edge))   // an edge piece: its inner end
+        if (quad && !talk && !pop && (std::fabs(r.lo - x0) <= edge || std::fabs(r.hi - x1) <= edge))   // an edge piece: its inner end
             for (const HudBox& e : g_hudEdgePrev)
                 if (std::fabs(e.lo - r.lo) < 1 && std::fabs(e.hi - r.hi) < 1 && std::fabs(e.top - r.top) < 1 &&
                     std::fabs(e.bot - r.bot) < 1) {
@@ -736,7 +754,8 @@ HRESULT __stdcall UiDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, UINT minI
         static bool ridden = false;
         if (GameInFrontEnd() || GameInPaddock()) ridden = false; else if (MsSincePlayerRiding() < 250) ridden = true;
         bool hud = (ridden && (!(GameMenuOpen() || g_menuBox) || g_test.loadShot) && !GameInFrontEnd() &&
-                    (g_frameUi || g_test.loadShot == 2)) || PhotoActive();
+                    (g_frameUi || g_test.loadShot == 2)) || PhotoActive() ||
+                   (g_frameUi && g_talkBox && !GameInFrontEnd());   // (the first training race pauses during some of its pages)
         if (!g_frameUi) g_loadDrew = true;
         Keep43(g_verts, nVerts, vp, hud, (uintptr_t)tex, hud ? nullptr : &mirror, g_textDraw);
         verts = g_verts;
@@ -773,6 +792,8 @@ using DrawAll_t = void(__cdecl*)();
 const DrawAll_t DrawAll = (DrawAll_t)0x5BF180;
 
 }  // namespace
+
+bool GameTalking() { return g_talkBox; }
 
 float GameExposure() {
     const int v = g_game.load();
@@ -891,7 +912,11 @@ void __cdecl DrawAllHook() {
     if (dev && !photo && !*(volatile uint8_t*)0x7656E4) { PerfScope ps(kPerfBlur); VignetteBeforeUi(dev); LensFrame(dev); }   // race vignette
     ProfMark(dev, "vignette, lens");
     if (dev && !photo) RideBlurTestShot(dev);
-    g_menuBox = EngineGamePaused() || ScreenElement(0x3B56E746u);   // dialog_box_anchor
+    g_menuBox = EngineGamePaused() || ScreenElement(0x3B56E746u)   // dialog_box_anchor
+                || ScreenElement(0xE9EDB4DBu)                              // comp_leader_board_anchor: the freestyle results between runs
+                || (ScreenElement(0xD8BBE1A9u) && !ScreenElement(0x09125508u));   // generic_menu_anchor (pages between races) without motox_hud_anchor
+    g_popBox = ScreenElement(0x09E2BAE9u) || ScreenElement(0x050407DEu);   // goal_complete, GoalFail
+    g_talkBox = ScreenElement(0x31C2E9ECu);   // goal_description_anchor
     g_frameUi = true;
     DrawAll();
     g_frameUi = false;
