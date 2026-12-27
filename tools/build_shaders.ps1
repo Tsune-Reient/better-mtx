@@ -33,6 +33,7 @@ $entries = @(
     @{ e = 'PS_SunProbe'; p = 'ps_3_0'; v = 'kPsSunProbe' },
     @{ e = 'VS_Water'; p = 'vs_3_0'; v = 'kVsWater' },
     @{ e = 'PS_Water'; p = 'ps_3_0'; v = 'kPsWater' },
+    @{ e = 'PS_WaterMirror'; p = 'ps_3_0'; v = 'kPsWaterMirror' },
     @{ e = 'VS_Track'; p = 'vs_3_0'; v = 'kVsTrack' },
     @{ e = 'PS_Track'; p = 'ps_3_0'; v = 'kPsTrack' },
     @{ e = 'PS_Wake'; p = 'ps_3_0'; v = 'kPsWake' },
@@ -57,7 +58,16 @@ $entries = @(
     @{ e = 'PS_SurfB1'; p = 'ps_2_a'; v = 'kPsSurfB1' },
     @{ e = 'PS_SurfB2'; p = 'ps_2_a'; v = 'kPsSurfB2' },
     @{ e = 'PS_RelightAo'; p = 'ps_3_0'; v = 'kPsRelightAo' },
-    @{ e = 'PS_Dapple'; p = 'ps_3_0'; v = 'kPsDapple' }
+    @{ e = 'PS_Dapple'; p = 'ps_3_0'; v = 'kPsDapple' },
+    @{ e = 'PS_Sunlit'; p = 'ps_3_0'; v = 'kPsSunlit' },
+    @{ e = 'PS_SunlitAll'; p = 'ps_3_0'; v = 'kPsSunlitAll' }, @{ e = 'PS_SunRider'; p = 'ps_3_0'; v = 'kPsSunRider' }, @{ e = 'PS_SunCutHard'; p = 'ps_3_0'; v = 'kPsSunCutHard' },
+    @{ e = 'PS_SunFirst'; p = 'ps_3_0'; v = 'kPsSunFirst' },
+    @{ e = 'PS_SunEdge'; p = 'ps_3_0'; v = 'kPsSunEdge' },
+    @{ e = 'VS_SunMap'; p = 'vs_3_0'; v = 'kVsSunMap' },
+    @{ e = 'VS_Lamp'; p = 'vs_3_0'; v = 'kVsLamp' },
+    @{ e = 'PS_Lamp'; p = 'ps_3_0'; v = 'kPsLamp' },
+    @{ e = 'PS_SunSolid'; p = 'ps_3_0'; v = 'kPsSunSolid' },
+    @{ e = 'PS_SunCut'; p = 'ps_3_0'; v = 'kPsSunCut' }
 )
 $tmp = Join-Path $env:TEMP ('bmtx_shaders_' + [guid]::NewGuid())
 New-Item -ItemType Directory $tmp | Out-Null

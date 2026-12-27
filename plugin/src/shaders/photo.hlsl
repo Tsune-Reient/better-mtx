@@ -334,7 +334,29 @@ float2 Relief(float2 uv) {
     [branch] if (cRideBright.z > 1.5) m = (tex2Dlod(sShift, float4(uv, 0, 0)).xy - 128.0 / 255.0) * 16.0 * cFxaa.xy;
     return uv - m;
 }
-float3 RelitAt(float3 c, float2 uv) { return cRideBright.z > 0.5 ? Relit(c, tex2Dlod(sLight, float4(uv, 0, 0))) : c; }
+// The light layer is a third of the picture's size: read as it is, it stood in stairs along everything with something else behind it (user 2026-12-27:
+// "the farther side looks too lowres ... you can see the pixels"). Where its neighbours differ, only those count that are as far away as this pixel.
+float4 cSoft : register(c28);        // x the depth's far end, y how soon it starts, z the most (0 off), w the light layer's rows (cRideBright.w its columns, 0: read as it is)
+sampler2D sSoftDepth : register(s6);
+float NearTo(float2 at) { return cSoft.x - tex2Dlod(sSoftDepth, float4(at, 0, 0)).r; }   // goes by 1 / distance
+float4 LightAt(float2 uv) {
+    float4 t = tex2Dlod(sLight, float4(uv, 0, 0));
+    [branch] if (cRideBright.w > 0.5) {
+        float2 n = float2(cRideBright.w, cSoft.w), g = uv * n - 0.5, f = frac(g), one = 1.0 / n, at = (floor(g) + 0.5) * one;
+        float4 a = tex2Dlod(sLight, float4(at, 0, 0)), b = tex2Dlod(sLight, float4(at + one, 0, 0));
+        [branch] if (dot(abs(a - b) + abs(t * 2.0 - a - b), 1.0) > 0.12) {
+            float2 px = float2(one.x, 0), py = float2(0, one.y);
+            float me = NearTo(uv);
+            float4 z = float4(NearTo(at), NearTo(at + px), NearTo(at + py), NearTo(at + one));
+            float4 k = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y) + 0.01;
+            k /= abs(z - me) / max(me, 1e-7) + 0.02;
+            // (not far off: leaves cut out hard are smoothed there, and light with hard edges drew them again in dots)
+            t = lerp((a * k.x + tex2Dlod(sLight, float4(at + px, 0, 0)) * k.y + tex2Dlod(sLight, float4(at + py, 0, 0)) * k.z + b * k.w) / dot(k, 1.0), t, saturate((0.86 - me * cSoft.y) * 5.0 - 3.3));
+        }
+    }
+    return t;
+}
+float3 RelitAt(float3 c, float2 uv) { [branch] if (cRideBright.z > 0.5) c = Relit(c, LightAt(uv)); return c; }
 // Dirt, dust and smoke, drawn into their own layer (premultiplied; rider_mask.cpp) and laid over the streaked world here: they
 // never streak with the ground behind them, and don't smear into it (1.5.1).
 sampler2D sDust : register(s3);
@@ -389,8 +411,6 @@ float FxLuma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 // Far off, a leaf or a twig is smaller than a pixel and the game cuts them out hard: grains, stairs and lone dots (user 2026-12-27: "visible
 // fractaling and pixellation around the trees and afar, so maybe we should blur them so edges become even"). The further away, the more a pixel
 // is the soft average of those round it; near things and flat areas stay as they are.
-float4 cSoft : register(c28);        // x the depth's far end, y how soon it starts, z the most (0 off)
-sampler2D sSoftDepth : register(s6);
 float FarOff(float2 uv) {
     float k = 0.0;
     [branch] if (cSoft.z > 0.0) k = saturate(1.0 - (cSoft.x - tex2Dlod(sSoftDepth, float4(uv, 0, 0)).r) * cSoft.y) * cSoft.z;
@@ -631,7 +651,7 @@ float4 PS_AoDepth(float2 uv : TEXCOORD0) : COLOR { return ReRaw(uv); }
 float4 PS_Ao(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float c0 = ReRaw(uv);
     float3 p = ReAt(uv, c0);
-    [branch] if (p.z > 1500.0) return float4(0, p.z, 0, 0);
+    [branch] if (p.z > 3200.0) return float4(0, p.z, 0, 0);
     float2 dx = float2(cReHalf.z, 0), dy = float2(0, cReHalf.w);
     float r1 = ReRaw(uv + dx), l1 = ReRaw(uv - dx), d1 = ReRaw(uv + dy), u1 = ReRaw(uv - dy);
     float4 bend = abs(float4(r1, l1, d1, u1) * 2.0 - float4(ReRaw(uv + dx * 2.0), ReRaw(uv - dx * 2.0), ReRaw(uv + dy * 2.0), ReRaw(uv - dy * 2.0)) - c0);
@@ -644,18 +664,22 @@ float4 PS_Ao(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float2 cell = floor(fmod(vpos, 4.0));
     float turn = frac((cell.x + cell.y * 4.0) * 0.4375 + 0.03) * 6.2832, ts, tc, reach = 0.72 + 0.56 * frac((cell.x + cell.y * 4.0) * 0.618);   // (at the same distances for all, a wheel drew stripes)
     sincos(turn, ts, tc);
-    static const float2 kAo[8] = {float2(0.30, 0.0), float2(-0.29, 0.26), float2(0.05, -0.62), float2(0.36, 0.55), float2(-0.80, -0.15), float2(0.70, -0.45), float2(0.0, 0.98), float2(-0.52, -0.78)};
+    // three reaches: what touches the ground, hollows, and the wide soft shade between banks, trees and houses (user 2026-12-27: "global AO that's not
+    // rough and is actually properly blended"). Each eases in and out, so nothing has an edge.
+    static const float3 kAo[10] = {float3(0.55, 0.0, 17.0), float3(-0.42, 0.62, 17.0), float3(-0.30, -0.88, 17.0),
+                                   float3(0.25, 0.48, 60.0), float3(-0.78, 0.10, 60.0), float3(0.62, -0.72, 60.0),
+                                   float3(0.10, 0.60, 170.0), float3(-0.55, -0.50, 170.0), float3(0.90, 0.20, 170.0), float3(-0.45, 0.88, 170.0)};
     float ao = 0.0;
-    [unroll] for (int i = 0; i < 8; ++i) {
-        float R = (i % 2 ? 58.0 : 17.0) * reach;
+    [unroll] for (int i = 0; i < 10; ++i) {
+        float R = kAo[i].z * reach;
         float2 at = uv + float2(kAo[i].x * tc - kAo[i].y * ts, kAo[i].x * ts + kAo[i].y * tc) * min(rad * R, 0.14);
         at = (floor(at / cReHalf.zw) + 0.5) * cReHalf.zw;   // where the depth read there really is: else flat ground has bumps, in stripes
         float3 v = ReAt(at, ReRaw(at)) - p;
-        float vv = dot(v, v), rise = dot(v, n) - 0.4 - p.z * 0.004;
-        ao += saturate(rise * rsqrt(vv + 1.0) * 1.5) * saturate(1.5 - vv / (R * R));
+        float vv = dot(v, v), rise = max(dot(v, n) - 0.3 - p.z * 0.003, 0.0), away = saturate(1.0 - vv / (R * R * 1.6));
+        ao += smoothstep(0.0, 0.70, rise * rsqrt(vv + 1.0)) * away * (2.0 - away);
     }
-    ao = saturate(ao * 0.40);
-    return float4(ao * (1.25 - 0.5 * ao) * saturate((1500.0 - p.z) * 0.002), p.z, 0, 0);
+    ao = (1.0 - exp(-ao * 0.62)) * 0.72;
+    return float4(ao * smoothstep(0.0, 1.0, saturate((3200.0 - p.z) * 0.0006)), p.z, 0, 0);
 }
 float4 PS_AoBlur(float2 uv : TEXCOORD0) : COLOR {   // across, then down (cReHalf.zw the step): eleven, fading out so that all
     // four turns weigh the same; what is thin (a frame, spokes) is met by few of the places and drew stripes beside it with four
@@ -805,6 +829,68 @@ float4 cWaLow : register(c35);       // rgb what stands at the horizon, on the a
 float4 cWaHigh : register(c36);      // rgb the sky
 sampler2D sSpray : register(s3);     // the dirt's and the splashes' own layer
 float ReZ(float2 uv) { return cRe0.z / (cRe0.w - tex2Dlod(sReDepth, float4(uv, 0, 0)).r * cReSun.w); }
+// What the water mirrors, in the light layer's size, as if it lay still: then softened (PS_Blur), and bent by the waves at full size (PS_Water). Looked for with
+// the waves in it, tree or sky was decided anew at every small pixel: blocks (user 2026-12-27: "i want them to not be low resolution"). Not cut out where
+// something stands in front, so that nothing else gets into it at the edges. a a rider: mirrored more strongly.
+float4 PS_WaterMirror(float4 wp : TEXCOORD0, float3 vp : TEXCOORD1) : COLOR {
+    float3 N = cReUp.xyz, V = normalize(-vp), R = reflect(-V, N);
+    R = normalize(R + cReUp.xyz * max(0.04 - dot(R, cReUp.xyz), 0.0));
+    // What can't be seen in the picture is the sky's light, and every change over to that is a soft one: the reflections used to end in
+    // hard lines that slid along with the camera (user 2026-12-27: "for the water, it warps sometimes").
+    float3 sky = lerp(cWaLow.rgb, cWaHigh.rgb, smoothstep(0.10, 0.50, dot(R, cReUp.xyz)));
+    float2 far = R.z > 0.05 ? ReUv(R) : float2(0.5, -4.0);
+    float3 c = lerp(sky, tex2Dlod(sSrc, float4(clamp(far, 0.004, 0.996), 0, 0)).rgb, smoothstep(0.0, 0.22, far.y) * smoothstep(-0.12, 0.06, 0.5 - abs(far.x - 0.5)));
+    // along the reflection until it goes behind something in the picture
+    float t = 4.0 + vp.z * 0.045, was = 0, hit = 0, man = 0;
+    [loop] for (int i = 0; i < 12; ++i) {
+        if (i >= cWaSun.w) break;
+        float3 q = vp + R * t;
+        float2 u = ReUv(q);
+        if (q.z < 4.0 || abs(u.x - 0.5) > 0.5 || abs(u.y - 0.5) > 0.5) break;
+        float d = q.z - ReZ(u);
+        if (d > 0.0 && d < (t - was) * 2.0 + 45.0) { hit = 1.0; break; }
+        was = t;
+        t *= cWaTo.w;
+    }
+    [branch] if (hit > 0.5) {
+        [unroll] for (int k = 0; k < 4; ++k) {
+            float m = (was + t) * 0.5;
+            float3 q = vp + R * m;
+            if (q.z - ReZ(ReUv(q)) > 0.0) t = m; else was = m;
+        }
+        float3 at = vp + R * t;
+        float2 u = ReUv(at);
+        // passed behind the edge of something, not met: that edge drawn out would hang there like a curtain
+        float met = saturate(1.6 - abs(at.z - ReZ(u)) / (14.0 + at.z * 0.02));
+        c = lerp(c, tex2Dlod(sSrc, float4(u, 0, 0)).rgb, met * smoothstep(0.0, 0.20, u.y) * smoothstep(0.0, 0.10, 0.5 - abs(u.x - 0.5)));
+    }
+    // The riders (user 2026-12-27: "i dont see a reflection of the rider"): too thin for those steps, so each is a picture standing upright where
+    // he is. What the reflection meets on it is looked up in the picture itself, with the water he throws up.
+    float3 M = reflect(-V, N);
+    float ahead = max(dot(M, cWaTo.xyz), 0.02);
+    [unroll] for (int j = 0; j < 3; ++j) {
+        [branch] if (cWaMan[j].w > 0.5) {
+            float s = dot(cWaMan[j].xyz - vp, cWaTo.xyz) / ahead;
+            float3 q = vp + M * s, o = q - cWaMan[j].xyz;
+            float y = dot(o, cReUp.xyz), x = abs(dot(o, cWaSide.xyz));
+            [branch] if (s > 0.0 && x < 130.0 && y < 112.0) {
+                float2 u = ReUv(q);
+                float in_ = saturate(u.y * 14.0) * saturate((0.5 - abs(u.x - 0.5)) * 14.0) * step(u.y, 1.0);
+                float m = in_ * saturate((60.0 - x) * 0.1) * saturate((50.0 - abs(ReZ(u) - q.z)) * 0.12) * saturate(y * 0.25);
+                c = lerp(c, tex2Dlod(sSrc, float4(u, 0, 0)).rgb, m);
+                man = max(man, m * 0.50);
+                [branch] if (cWaSide.w > 0.5) {
+                    float4 e = tex2Dlod(sSpray, float4(u, 0, 0)) * (in_ * saturate((130.0 - x) * 0.03));
+                    c = c * (1.0 - e.a) + e.rgb;
+                    man = max(man, e.a * 0.45);
+                }
+            }
+        }
+    }
+    return float4(c, man);
+}
+sampler2D sMirror : register(s0);
+// The surface, at full size, straight onto the picture. Blended: rgb is added, a times what is there.
 float4 PS_Water(float4 wp : TEXCOORD0, float3 vp : TEXCOORD1, float2 vpos : VPOS) : COLOR {
     float2 uv = (vpos + 0.5) * cReHalf.zw;
     float under = ReZ(uv + cReHalf.xy) - vp.z;                // how far behind the surface the bottom is
@@ -825,64 +911,19 @@ float4 PS_Water(float4 wp : TEXCOORD0, float3 vp : TEXCOORD1, float2 vpos : VPOS
     float3 N = float3(dot(n, cWaRight.xyz), dot(n, cWaUp.xyz), dot(n, cWaFwd.xyz)), V = normalize(-vp);
     float f = 1.0 - saturate(dot(N, V));
     f = 0.05 + 0.95 * f * f * f * lerp(f, 1.0, 0.35);
-    float3 R = reflect(-V, N);
-    R = normalize(R + cReUp.xyz * max(0.04 - dot(R, cReUp.xyz), 0.0));
-    // What can't be seen in the picture is the sky's light, and every change over to that is a soft one: the reflections used to end in
-    // hard lines that slid along with the camera (user 2026-12-27: "for the water, it warps sometimes").
-    float3 sky = lerp(cWaLow.rgb, cWaHigh.rgb, smoothstep(0.10, 0.50, dot(R, cReUp.xyz)));
-    float2 far = R.z > 0.05 ? ReUv(R) : float2(0.5, -4.0);
-    float3 c = lerp(sky, tex2Dlod(sSrc, float4(clamp(far, 0.004, 0.996), 0, 0)).rgb, smoothstep(0.0, 0.22, far.y) * smoothstep(-0.12, 0.06, 0.5 - abs(far.x - 0.5)));
-    // along the reflection until it goes behind something in the picture
-    float t = 4.0 + vp.z * 0.045, was = 0, hit = 0;
-    [loop] for (int i = 0; i < 12; ++i) {
-        if (i >= cWaSun.w) break;
-        float3 q = vp + R * t;
-        float2 u = ReUv(q);
-        if (q.z < 4.0 || abs(u.x - 0.5) > 0.5 || abs(u.y - 0.5) > 0.5) break;
-        float d = q.z - ReZ(u);
-        if (d > 0.0 && d < (t - was) * 2.0 + 45.0) { hit = 1.0; break; }
-        was = t;
-        t *= cWaTo.w;
-    }
-    [branch] if (hit > 0.5) {
-        [unroll] for (int k = 0; k < 3; ++k) {
-            float m = (was + t) * 0.5;
-            float3 q = vp + R * m;
-            if (q.z - ReZ(ReUv(q)) > 0.0) t = m; else was = m;
-        }
-        float2 u = ReUv(vp + R * t);
-        c = lerp(c, tex2Dlod(sSrc, float4(u, 0, 0)).rgb, smoothstep(0.0, 0.20, u.y) * smoothstep(0.0, 0.10, 0.5 - abs(u.x - 0.5)));
-    }
-    float k = saturate(f * cWaFwd.w);
+    // the mirrored picture, bent by the waves, three times along the way they draw it out
+    float3 dn = N - cReUp.xyz;
+    float2 bent = uv + float2(dn.x, dn.z) * 0.30, more = float2(0, 0.006 + 0.10 * abs(dn.z));
+    float4 mir = tex2Dlod(sMirror, float4(clamp(bent, 0.002, 0.998), 0, 0)) * 0.5 + tex2Dlod(sMirror, float4(clamp(bent + more, 0.002, 0.998), 0, 0)) * 0.25 +
+                 tex2Dlod(sMirror, float4(clamp(bent - more, 0.002, 0.998), 0, 0)) * 0.25;
+    float3 c = mir.rgb, sky = cWaHigh.rgb;
+    float k = max(saturate(f * cWaFwd.w), mir.a);
     // The water itself (user 2026-12-27: "the water doesnt look nice"): the game lays one milky picture over the bottom, as thick at the bank as in
     // the middle. The deeper it is, the more of the water's own dark colour, and the less of that picture.
     float long_ = max(under, 0.0) * length(vp) / vp.z, deep = long_ * dot(V, cReUp.xyz);
     float body = 1.0 - exp(-(deep * 0.75 + long_ * 0.25) * cWaDeep.x);
     // a thin line of foam where it laps against the bank
     float lap = saturate(1.0 - deep * 0.22 + (w.x + w.y) * 0.9) * saturate(1.0 - deep * 0.10) * saturate((900.0 - vp.z) * 0.002);
-    // The riders (user 2026-12-27: "i dont see a reflection of the rider"): too thin for those steps, so each is a picture standing upright where
-    // he is. What the reflection meets on it is looked up in the picture itself, with the water he throws up.
-    float3 calm = normalize(lerp(cReUp.xyz, N, 0.6)), M = reflect(-V, calm);
-    float ahead = max(dot(M, cWaTo.xyz), 0.02);
-    [unroll] for (int j = 0; j < 3; ++j) {
-        [branch] if (cWaMan[j].w > 0.5) {
-            float s = dot(cWaMan[j].xyz - vp, cWaTo.xyz) / ahead;
-            float3 q = vp + M * s, o = q - cWaMan[j].xyz;
-            float y = dot(o, cReUp.xyz), x = abs(dot(o, cWaSide.xyz));
-            [branch] if (s > 0.0 && x < 130.0 && y < 112.0) {
-                float2 u = ReUv(q);
-                float in_ = saturate(u.y * 14.0) * saturate((0.5 - abs(u.x - 0.5)) * 14.0) * step(u.y, 1.0);
-                float m = in_ * saturate((60.0 - x) * 0.1) * saturate((50.0 - abs(ReZ(u) - q.z)) * 0.12) * saturate(y * 0.25);
-                c = lerp(c, tex2Dlod(sSrc, float4(u, 0, 0)).rgb, m);
-                k = max(k, m * 0.50);
-                [branch] if (cWaSide.w > 0.5) {
-                    float4 e = tex2Dlod(sSpray, float4(u, 0, 0)) * (in_ * saturate((130.0 - x) * 0.03));
-                    c = c * (1.0 - e.a) + e.rgb;
-                    k = max(k, e.a * 0.45);
-                }
-            }
-        }
-    }
     float s = saturate(dot(N, normalize(cWaSun.xyz + V)));
     s = pow(s, 240.0) * cWaUp.w;
     k *= wp.w;
@@ -901,7 +942,7 @@ float4 PS_Water(float4 wp : TEXCOORD0, float3 vp : TEXCOORD1, float2 vpos : VPOS
     }
     // seen from its edge, or from below, there is none of this: a dark line across the picture (user's photos 2026-12-27), the rider twice under water
     float above = saturate(dot(V, cReUp.xyz) * 150.0);
-    return float4(add * above, kMid * lerp(1.0, keep, above));
+    return float4(add * above, lerp(1.0, keep, above));
 }
 
 // Wheel tracks: a ribbon along the way a wheel went, laid on the ground the depth buffer shows (so hollows and bumps the ribbon
@@ -936,19 +977,23 @@ float4 PS_Track(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD
     float k = s.w * saturate(2.0 - abs(dot(off, cReUp.xyz)) * 0.14 / (1.0 + vp.z * 0.0005)) * saturate(1.0 - abs(a.x)) * saturate(3.0 - length(off) / (60.0 + vp.z * 0.08));
     k = saturate(k * 6.0) * s.w * saturate((6200.0 - vp.z) * 0.0005);
     clip(k - 0.01);
-    float x = a.x + rough.x * 0.16, near = saturate(1.6 - vp.z * 0.0035) * saturate(1.5 - px.y * 0.9);   // the knobs only where they can be seen
+    float x = a.x + rough.x * 0.16, near = saturate(1.6 - vp.z * 0.0014) * saturate(1.5 - px.y * 0.9);   // the knobs only where they can be seen
     float e = max(0.07, px.x * 0.8), deep = a.z * (0.85 + rough.y * 0.9);
     float dx = (TrHeight(x + e, a.y, near) - TrHeight(x - e, a.y, near)) / (2.0 * e * a.w);
     float dy = (TrHeight(x, a.y + 0.35, near) - TrHeight(x, a.y - 0.35, near)) / 0.7;
     float3 side = normalize(s.xyz), n = cReUp.xyz;
     float3 N = normalize(n - (side * dx + cross(side, n) * dy) * deep);
     float h = (TrHeight(x, a.y, near) + TrHeight(x + e * 0.8, a.y, near) + TrHeight(x - e * 0.8, a.y, near)) / 3.0;
-    float lit = dot(N - n, cReSun.xyz) * 0.95 - saturate(-h) * min(deep * 0.17, 0.34);
+    float lit = dot(N - n, cReSun.xyz) * 0.95 - saturate(-h) * min(deep * 0.12, 0.24);
     // Far away, or seen very flat, the shape is finer than a pixel: there a plain dark line, as much of the pixel as the groove fills, instead of nothing
     // (user 2026-12-27: "I also want the tire treads to be visible even when afar, not hidden").
-    float line_ = -min(0.16 + deep * 0.10, 0.36) * (1.0 - smoothstep(0.30, 0.95, abs(a.x))) * saturate(1.3 / max(px.x, 0.01));
+    float line_ = -min(0.12 + deep * 0.07, 0.26) * (1.0 - smoothstep(0.30, 0.95, abs(a.x))) * saturate(1.3 / max(px.x, 0.01));
     lit = lerp(line_, lit, fine * saturate(2.2 - px.y * 0.11));
-    return float4(0, 0, 0, kMid * max(1.0 + lit * k, 0.25));
+    // Pressed soil is the ground's own colour, darker and a little warmer, never black (user 2026-12-27: "lets use a color that blends well with the track's
+    // color instead of using black"). Drawn at full size onto the picture: twice this times what is there.
+    lit = lit < 0.0 ? -0.36 * (1.0 - exp(lit / 0.36)) : lit * 0.8;
+    float m = 1.0 + lit * k;
+    return float4(0.5 * pow(m, float3(0.86, 1.0, 1.12)), 1.0);
 }
 
 // The white water behind a wheel (tracks.cpp WakeBuild), on the water: foam in the middle that breaks up, and the two edges of the wave.
@@ -966,7 +1011,7 @@ float4 PS_Wake(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD2
     d *= saturate((1700.0 - vp.z) * 0.002);
     clip(d - 0.01);
     float3 white = min(cReSky.rgb * 0.75 + cReSunCol.rgb * 0.45, 0.95);
-    return float4(white * d * 0.62, kMid * (1.0 - d * 0.68));
+    return float4(white * d * 0.62, 1.0 - d * 0.68);
 }
 
 // Haze (looks.cpp): what lies in a place's air, more of it with the distance, a little on the horizon's sky, brighter towards the sun.
@@ -1089,6 +1134,7 @@ float4 PS_AirSoft(float2 uv : TEXCOORD0) : COLOR {
     }
     return float4(sum / w, me.a);
 }
+float4 cAirSun : register(c23);      // x how much the sun lights the mist
 float4 PS_HazeAir(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float4 z4 = HazeDepths(uv);
     float2 g = uv * cAirSize.xy - 0.5, f = frac(g), at = (floor(g) + 0.5) * cAirSize.zw;
@@ -1102,10 +1148,12 @@ float4 PS_HazeAir(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float3 air = a0.rgb * k.x + a1.rgb * k.y + a2.rgb * k.z + a3.rgb * k.w;
     float3 v = normalize(float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0));
     float h = HazeAt(z4, v), s = saturate(dot(v, cReSun.xyz));
-    s *= s; s *= s;
+    float s2 = s * s;   // the mist itself lights up in a wide ring round the sun (user 2026-12-27: "make the light that gets hit with the fog more noticeable")
+    s = s2 * s2;
     float3 sun = cReSunCol.rgb * s * cHaze2.z;
     float a = air.r;
-    return float4((cHaze.rgb + sun) * h * (1.0 - a) + (lerp(cFogD.rgb, cFogB.rgb, air.g) + sun) * a + cArLamp.rgb * (air.b * 0.5), kMid * (1.0 - h) * (1.0 - a));
+    return float4((cHaze.rgb + sun) * h * (1.0 - a) + (lerp(cFogD.rgb, cFogB.rgb, air.g) + sun) * a + cArLamp.rgb * (air.b * (0.5 + 0.9 * a))
+        + cReSunCol.rgb * (s2 * a * cAirSun.x), kMid * (1.0 - h) * (1.0 - a));
 }
 // what fog.cpp learns the ground from: the depth (inches), in two parts
 float4 PS_DepthProbe(float2 uv : TEXCOORD0) : COLOR {
@@ -1144,6 +1192,8 @@ float4 cSfMud : register(c14);       // rgb the mud (as a texture), w how much o
 float4 cSfBike[3] : register(c15);   // view space -> the mud's pattern (u, v: askew across the bike, so no side of it shows stripes), and how low down it is (1 at the ground)
 static const float kFlat = 128.0 / 255.0;
 struct SfOne { float3 c; float2 dh; float2 gm; float h; };
+// a place's textures a little softer close up (cSfKind.w for the world, looks.h crisp)
+float4 SfTex(sampler2D m, float2 uv, float soft, const bool rider) { if (rider) return tex2D(m, uv); else return tex2Dbias(m, float4(uv, 0, soft)); }
 float4 SfMap(sampler2D m, float2 uv, const bool soft) { if (soft) return tex2Dbias(m, float4(uv, 0, cSfKind.y)); else return tex2D(m, uv); }
 float4 Surf(const int N, const bool rider, const bool close, const bool bike, float4 v, float2 a0, float2 a1, float2 a2, float2 a3, float3 p, float3 n0) {
     const float3 w = float3(0.3, 0.59, 0.11);
@@ -1186,22 +1236,23 @@ float4 Surf(const int N, const bool rider, const bool close, const bool bike, fl
     }
     // The textures over each other, and their maps the same way: the slopes are turned into the picture once, by the first texture's lie (the others
     // lie the same way, only closer together or wider). Each on its own cost a third of this shader (2026-12-27).
-    float4 q = tex2D(sSf0, a0), b = SfMap(sSm0, a0, rider);
+    float softer = cSfKind.w * near;
+    float4 q = SfTex(sSf0, a0, softer, rider), b = SfMap(sSm0, a0, rider);
     float alpha = q.a * (cSfMix.w * v.a + cSfMix2.z * cSfCol[4].a + cSfMix2.w), f = 0;
     SfOne o;
     o.c = q.rgb * cSfCol[0].rgb;
     if (N > 1) {
-        q = tex2D(sSf1, a1);
+        q = SfTex(sSf1, a1, softer, rider);
         f = saturate(q.a * lerp(1.0, 2.0 * v.a, cSfMix.x));
         o.c = lerp(o.c, q.rgb * cSfCol[1].rgb, f); b = lerp(b, SfMap(sSm1, a1, rider), f);
     }
     if (N > 2) {
-        q = tex2D(sSf2, a2);
+        q = SfTex(sSf2, a2, softer, rider);
         f = lerp(saturate(q.a * lerp(1.0, 2.0 * v.a, cSfMix.y)), f, cSfMix2.x);
         o.c = lerp(o.c, q.rgb * cSfCol[2].rgb, f); b = lerp(b, SfMap(sSm2, a2, false), f);
     }
     if (N > 3) {
-        q = tex2D(sSf3, a3);
+        q = SfTex(sSf3, a3, softer, rider);
         f = lerp(saturate(q.a * lerp(1.0, 2.0 * v.a, cSfMix.z)), f, cSfMix2.y);
         o.c = lerp(o.c, q.rgb * cSfCol[3].rgb, f); b = lerp(b, SfMap(sSm3, a3, false), f);
     }
@@ -1303,7 +1354,7 @@ float4 Surf(const int N, const bool rider, const bool close, const bool bike, fl
         return float4(lit, alpha);
     }
     float bright = saturate(dot(v.rgb, w) * 2.4 - 0.3), gl = o.gm.x, metal = o.gm.y;   // the sun reaches here (the light is painted into the vertices)
-    lit *= lerp(1.0, shade, 0.35 + 0.65 * bright) * clamp(1.0 + (tl * (0.35 + 0.65 * bright) + tu * (0.3 + 0.65 * ground)) * cSfSun.w, 0.35, 1.8) * (1.0 + (o.h * 0.42 - 0.30 * metal) * near);
+    lit *= lerp(1.0, shade, 0.35 + 0.65 * bright) * clamp(1.0 + (tl * (0.35 + 0.65 * bright) + tu * (0.3 + 0.65 * ground)) * cSfSun.w, 0.35, 1.8) * (1.0 + (o.h * 0.42 * cSfSun.w - 0.30 * metal) * near);
     float3 tint = lerp(1.0, o.c * 3.4, metal);            // metal mirrors in its own colour
     float sun = exp2(rl * (2.2 + 18.0 * gl * gl)) * bright * cSfSunCol.w * lerp(0.42, 1.0, metal);
     float air = (0.3 + 0.7 * bright) * cSfSky.w * lerp(0.04 + 0.42 * f4, 0.37 + 0.3 * fr, metal);
@@ -1324,7 +1375,11 @@ float4 PS_SurfB1(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4, 
 float4 PS_SurfB2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(2, true, false, true, v, a, b, 0, 0, p, n); }
 
 // With Surface Detail the pass over the picture has only the ambient occlusion left to do: the bumps and the shine are in the draws.
-float4 PS_RelightAo(float2 uv : TEXCOORD0) : COLOR { return float4(0, 0, 0, kMid * (1.0 - tex2Dlod(sAo, float4(uv, 0, 0)).r * cReUp.w)); }
+// Bright ground and walls throw light back into their own corners: less of it there.
+float4 PS_RelightAo(float2 uv : TEXCOORD0) : COLOR {
+    float ao = tex2Dlod(sAo, float4(uv, 0, 0)).r * cReUp.w;
+    return float4(0, 0, 0, kMid * (1.0 - ao * (1.0 - 0.45 * ReLum(uv))));
+}
 
 // ---- Pockets of light (looks.cpp; user 2026-12-27, Redwoods: "lets add some pockets of light around so it really looks like a natural park"):
 // sun through the gaps of the leaves. The gaps are a repeating picture (sGaps) seen along the sun's direction, so a spot lies on the ground, a
@@ -1336,44 +1391,234 @@ float4 cDapCol : register(c9);   // rgb the sunlight, w how much brighter it mak
 float4 cDapAir : register(c10);  // x the beams, y how far they are looked for (inches), z how soft the spots are, w how far off they end
 float4 PS_Dapple(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float z = ReZ(uv + cReHalf.xy);
-    float3 v = float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0), p = v * z;
-    float2 at = float2(dot(p, cDapA.xyz) + cDapA.w, dot(p, cDapB.xyz) + cDapB.w);
-    float spot = tex2Dlod(sGaps, float4(at, 0, max(log2(z * 0.0016), 0.0) * step(cDapAir.z, 0.5) + cDapAir.z)).r * saturate((cDapAir.w - z) * 0.0006);
+    float3 v = float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0);
     float2 cell = floor(fmod(vpos, 4.0));
     float far = min(z, cDapAir.y), step1 = far / 10.0, t = step1 * frac((cell.x + cell.y * 4.0) * 0.4375 + 0.06), air = 0;
     [unroll] for (int i = 0; i < 10; ++i) {      // (soft, or the places read, turned in each of 4 x 4, show as a crosshatch)
         float3 q = v * (t + step1 * i);
-        air += tex2Dlod(sGaps, float4(dot(q, cDapA.xyz) + cDapA.w, dot(q, cDapB.xyz) + cDapB.w, 0, 3.2)).r;
+        air += tex2Dlod(sGaps, float4(dot(q, cDapA.xyz) + cDapA.w, dot(q, cDapB.xyz) + cDapB.w, 0, cDapAir.z > 0.5 ? 3.2 : 4.6)).r;
     }
     float to = saturate(dot(normalize(v), cReSun.xyz));
     air *= (far / cDapAir.y) / 10.0 * cDapAir.x * (0.30 + 0.70 * to * to);
-    float3 c = tex2Dlod(sSrc, float4(uv + cReSize.zw, 0, 0)).rgb;
-    float dark = 1.0 - saturate(dot(c, float3(0.3, 0.59, 0.11)) * 1.8 - 0.45);   // what is bright already stays as it is
-    spot *= dark;
-    return float4(cDapCol.rgb * ((c + 0.02) * spot * cDapCol.w + air), min(kMid * (1.0 + spot * cDapCol.w * 0.5), 1.0));
+    return float4(cDapCol.rgb * air, kMid);
+}
+// ---- The sun on the world (sun_map.cpp, looks.cpp), at full size straight onto the picture: in the light layer, a third of the size, one saw its pixels
+// far off (user 2026-12-27: "the light pockets were so low res on afar"). What it returns multiplies the picture, 0.5 = as it is.
+//  * Shadows of ramps, blocks, trees and buildings: the world's depth seen from the sun, fine round the camera, coarse further out. Reading such a map
+//    compares: 1 lit .. 0 behind something, between four of its pixels already smooth.
+//  * The pockets of light, sharp near by, softer the further away, never in steps (sGaps' smaller levels go by the size of a pixel there).
+sampler2D sSunSmall : register(s0);   // the picture, small: how bright it is here already
+sampler2D sSunNear : register(s3);
+sampler2D sSunFar : register(s4);
+float4 cShNear[3] : register(c11);    // a place in view space -> across, down, depth
+float4 cShFar[3] : register(c14);
+float4 cShade : register(c17);        // rgb what is left in the shade, w how much of it there is 0..1
+float4 cShadeK : register(c18);       // x half of the shade's soft edge (parts of the near map), y the far map's, z how far off it ends (inches), w 1 = eight places, 0 = four
+float4 cShBias : register(c19);       // xy how far a surface has to be behind another (depth), near and far; zw a pixel of sSunFirst
+sampler2D sSunFirst : register(s5);   // PS_SunFirst's
+//  * Under trees, on every track (user 2026-12-28: "can we also apply the same leaf shadow logic on places where its covered in trees?"): leaves stand in
+//    the map as a chess board (PS_SunCut), so two places one pixel apart are always half lit together, all round. No edge of anything solid is.
+//    There the light comes through the leaves' picture instead of being half a shadow.
+sampler2D sLeaves : register(s6);
+float4 cLeaf : register(c20);         // x how often the leaves' picture repeats in cDapA / B's length (whole), y how deep the shade between is, 0 = no picture; z softer on the riders (levels), w how deep in the shade of a wood they are between its pockets
+float4 cRider : register(c21);        // PS_SunRider: x how much the shade counts, y the pockets, zw two pixels of the picture
+// x how much of the sun, y how sure it is that leaves are in its way
+float2 SunSeen(sampler2D map, float3 q, float r) {
+    static const float2 k[4] = {float2(-0.87, 0.25), float2(0.87, -0.25), float2(0.25, 0.87), float2(-0.25, -0.87)};
+    static const float kPx = 1.0 / 2048.0;   // sun_map.cpp
+    q.x -= kPx * 0.5;
+    float4 a, b;
+    a.x = tex2Dlod(map, float4(q.xy + k[0] * r, q.z, 0)).r; a.y = tex2Dlod(map, float4(q.xy + k[1] * r, q.z, 0)).r;
+    a.z = tex2Dlod(map, float4(q.xy + k[2] * r, q.z, 0)).r; a.w = tex2Dlod(map, float4(q.xy + k[3] * r, q.z, 0)).r;
+    float s = dot(a, 1.0);
+    [branch] if (cShadeK.w + cLeaf.y > 0.1 && s > 0.02 && s < 3.98) {   // on an edge, or leaves: a closer look
+        q.x += kPx;
+        b.x = tex2Dlod(map, float4(q.xy + k[0] * r, q.z, 0)).r; b.y = tex2Dlod(map, float4(q.xy + k[1] * r, q.z, 0)).r;
+        b.z = tex2Dlod(map, float4(q.xy + k[2] * r, q.z, 0)).r; b.w = tex2Dlod(map, float4(q.xy + k[3] * r, q.z, 0)).r;
+        float4 off = abs(a + b - 1.0) * 0.5;
+        return float2((s + dot(b, 1.0)) * 0.125, saturate((0.36 - max(max(off.x, off.y), max(off.z, off.w))) * 6.0));
+    }
+    return float2(s * 0.25, 0.0);
+}
+// x how much shade, y how much of a pocket of light there is
+float2 SunFacts(float2 uv, float soft) {
+    float z = ReZ(uv);
+    float3 v = float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0);
+    float4 p = float4(v * z, 1.0);
+    float2 o = 0.0;
+    float leafy = 0.0;
+    [branch] if (z < cRe0.w * 0.98) {
+        [branch] if (cShade.w > 0.0 && z < cShadeK.z) {
+            float2 lit = float2(1.0, 0.0);
+            float3 q = float3(dot(p, cShNear[0]), dot(p, cShNear[1]), dot(p, cShNear[2]));
+            float2 e = abs(q.xy - 0.5);
+            float in_ = saturate((0.49 - max(e.x, e.y)) * 14.0);   // the near map's rim runs into the far one
+            [branch] if (in_ > 0.0) lit = SunSeen(sSunNear, float3(q.xy, q.z - cShBias.x), cShadeK.x);
+            [branch] if (in_ < 1.0) {
+                q = float3(dot(p, cShFar[0]), dot(p, cShFar[1]), dot(p, cShFar[2]));
+                e = abs(q.xy - 0.5);
+                float2 far = max(e.x, e.y) < 0.49 ? SunSeen(sSunFar, float3(q.xy, q.z - cShBias.y), cShadeK.y) : float2(1.0, 0.0);
+                lit = lerp(far, lit, in_);
+            }
+            o.x = 1.0 - lit.x;
+            [branch] if (lit.y * cLeaf.y > 0.01) {
+                // not on the crowns themselves: the leaves must be well above (17 feet towards the sun)
+                q = float3(dot(p, cShFar[0]), dot(p, cShFar[1]), dot(p, cShFar[2]) - 200.0 / 44000.0);
+                float under = 1.0 - 0.25 * (tex2Dlod(sSunFar, float4(q, 0)).r + tex2Dlod(sSunFar, float4(q.xy + float2(1.0 / 2048.0, 0), q.z, 0)).r +
+                                            tex2Dlod(sSunFar, float4(q.xy + float2(0, 3.0 / 2048.0), q.z, 0)).r + tex2Dlod(sSunFar, float4(q.xy + float2(1.0, 3.0) / 2048.0, q.z, 0)).r);
+                lit.y *= saturate(under * 2.4 - 0.1);
+                float2 lf = float2(dot(p.xyz, cDapA.xyz) + cDapA.w, dot(p.xyz, cDapB.xyz) + cDapB.w);
+                // a tree by itself lets more through than a wood: two sprays of leaves, one finer (whole numbers, or it jumps where the picture repeats)
+                float far1 = log2(z * 0.0010), l1 = tex2Dlod(sLeaves, float4(lf * cLeaf.x, 0, max(far1 + 0.4, soft))).r, l2 = tex2Dlod(sLeaves, float4(lf * (cLeaf.x + 3.0) + 0.37, 0, max(far1 + 1.2, soft))).r;
+                o.x = lerp(o.x, saturate(1.0 - max(l1, l2) * 1.5) * cLeaf.y, lit.y);
+                leafy = lit.y;
+            }
+            o.x *= saturate((cShadeK.z - z) * 0.0004);
+        }
+        [branch] if (cDapCol.w > 0.0) {
+            float2 at = float2(dot(p.xyz, cDapA.xyz) + cDapA.w, dot(p.xyz, cDapB.xyz) + cDapB.w);
+            o.y = tex2Dlod(sGaps, float4(at, 0, max(log2(z * 0.0010), soft) * step(cDapAir.z, 0.5) + cDapAir.z)).r * saturate((cDapAir.w - z) * 0.0004) * (1.0 - leafy);
+        }
+    }
+    return o;
+}
+// The same in the light layer's size, first: most of the picture is plain sun or plain shade, and is taken from there. Only where it changes, at the edges
+// of shadows and pockets, every pixel is worked out. For the others a single look: each one more, at full size, is 0.14 ms on a Radeon 610M.
+float4 PS_SunFirst(float2 uv : TEXCOORD0) : COLOR { return float4(SunFacts(uv, 0.0), 0.0, dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11))); }
+// ... where those are (z), and one pixel round them
+float4 PS_SunEdge(float2 uv : TEXCOORD0) : COLOR {
+    float4 m = tex2Dlod(sSunFirst, float4(uv, 0, 0));
+    float2 lo = m.xy, hi = m.xy;
+    [unroll] for (int i = 0; i < 9; ++i) {
+        float2 q = tex2Dlod(sSunFirst, float4(uv + float2(i % 3 - 1, i / 3 - 1) * cShBias.zw, 0, 0)).rg;
+        lo = min(lo, q); hi = max(hi, q);
+    }
+    return float4(m.xy, max(hi.x - lo.x, hi.y - lo.y) > 0.05 ? 1.0 : 0.0, m.w);
+}
+float4 SunOut(float4 k) {
+    clip(k.x + k.y - 0.012);   // as it is: nothing to write
+    // what the game has painted dark is in the shade already, what is bright already stays as it is
+    float3 gain = lerp(1.0, cShade.rgb, k.x * cShade.w * smoothstep(0.05, 0.32, k.w));
+    gain *= 1.0 + k.y * (1.0 - saturate(k.w * 1.8 - 0.45)) * cDapCol.w * (cDapCol.rgb + 0.5) * lerp(float3(0.88, 1.05, 0.70), 1.0, min(k.y * 1.7 + cDapAir.z, 1.0));   // (at their edges it comes through the leaves, green)
+    return float4(saturate(gain * 0.5), 1.0);
+}
+float4 PS_Sunlit(float2 uv : TEXCOORD0) : COLOR {
+    float4 k = tex2Dlod(sSunFirst, float4(uv, 0, 0));
+    clip(k.x + k.y + k.z - 0.012);
+    [branch] if (k.z > 0.0) k.xy = SunFacts(uv, 0.0);
+    return SunOut(k);
+}
+// woods, full of pockets of light: edges nearly everywhere, so all of it at once is quicker
+float4 PS_SunlitAll(float2 uv : TEXCOORD0) : COLOR { return SunOut(float4(SunFacts(uv, 0.0), 0.0, dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11)))); }
+// The same light on the riders and their bikes, place by place (user 2026-12-28: "make the rider model react to the shadow by makinga part of its body/bike
+// illuminated while the other dimmed when crossing an area where there is shadow"). Only their pixels (stencil). What is turned away from the sun
+// has none of it to lose or to win: which way a pixel faces is told by the depth round it, always the nearer neighbour on each side.
+float3 RiderAt(float2 uv) { return float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0) * ReZ(uv); }
+float4 PS_SunRider(float2 uv : TEXCOORD0) : COLOR {
+    float2 k = SunFacts(uv, cLeaf.z);
+    // in the woods what no pocket of light falls on is under the leaves
+    k.y = smoothstep(0.08, 0.62, k.y);   // clear edges: on something this small a soft one is only a dull tone
+    float3 p = RiderAt(uv);
+    [branch] if (cLeaf.w > 0.0 && p.z < cShadeK.z) {   // (only a little where nothing stands between him and the sun: the ground there is lit as well)
+        float4 q = float4(p, 1.0);
+        float3 f = float3(dot(q, cShFar[0]), dot(q, cShFar[1]), dot(q, cShFar[2]) - 120.0 / 44000.0);
+        float under = 1.0 - 0.25 * (tex2Dlod(sSunFar, float4(f, 0)).r + tex2Dlod(sSunFar, float4(f.xy + float2(5.0, 0) / 2048.0, f.z, 0)).r +
+                                    tex2Dlod(sSunFar, float4(f.xy + float2(0, 5.0) / 2048.0, f.z, 0)).r + tex2Dlod(sSunFar, float4(f.xy + float2(5.0, 5.0) / 2048.0, f.z, 0)).r);
+        k.x = max(k.x, cLeaf.w * lerp(0.30, 1.0, saturate(under * 2.2)) * (1.0 - k.y) * saturate((cDapAir.w - p.z) * 0.0004));
+    }
+    clip(k.x + k.y - 0.012);
+    float3 l = RiderAt(uv - float2(cRider.z, 0)), r = RiderAt(uv + float2(cRider.z, 0)), t = RiderAt(uv - float2(0, cRider.w)), d = RiderAt(uv + float2(0, cRider.w));
+    float3 across = abs(l.z - p.z) < abs(r.z - p.z) ? p - l : r - p, down = abs(t.z - p.z) < abs(d.z - p.z) ? p - t : d - p;
+    float3 n = normalize(cross(down, across) + float3(0, 0, -1e-6));
+    n = dot(n, p) > 0.0 ? -n : n;
+    float3 toSun = cShade.w > 0.0 ? -normalize(cShNear[2].xyz) : cReSun.xyz;
+    float face = lerp(0.55, 1.0, smoothstep(-0.30, 0.45, dot(n, toSun)));
+    float lum = dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11));
+    float3 gain = lerp(1.0, cShade.rgb, k.x * min(cShade.w * 1.45, 0.95) * cRider.x * face);
+    gain *= 1.0 + k.y * cRider.y * face * (1.0 - saturate(lum * 1.3 - 0.45)) * (cDapCol.rgb + 0.4);
+    return float4(saturate(gain * 0.5), 1.0);
+}
+// The maps themselves
+float4 cSmClip[4] : register(c0);
+struct SmOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+SmOut VS_SunMap(float4 pos : POSITION, float2 uv : TEXCOORD0) {
+    SmOut o;
+    float4 p = float4(pos.xyz, 1.0);
+    o.pos = float4(dot(p, cSmClip[0]), dot(p, cSmClip[1]), dot(p, cSmClip[2]), 1.0);
+    o.uv = uv;
+    return o;
+}
+float4 PS_SunSolid(float2 uv : TEXCOORD0) : COLOR { return 1.0; }
+// Fences, banners, people: cut out, but no leaves. All of what is there stops the light.
+float4 PS_SunCutHard(float2 uv : TEXCOORD0) : COLOR { clip(tex2D(sSrc, uv).a - 0.5); return 1.0; }
+// Leaves let half of the light through: every other pixel, as on a chess board, which the soft reading makes half a shadow, however many lie over each
+// other. (All of it, a wood was as good as black.)
+float4 PS_SunCut(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
+    clip(tex2D(sSrc, uv).a - 0.35);
+    clip(0.25 - frac((floor(vpos.x) + floor(vpos.y)) * 0.5));
+    return 1.0;
 }
 // ---- Floodlights (looks.cpp; user 2026-12-27: "For the arenass (indoor night), can we dynamically harmonize the lighting so it actually looks like how
 // real life arenas would behave"): the game lights track and stands alike. Here lamps in rows high over the floor lay white pools on it that run into
 // each other, and stand as faint cones in the dusty air; the stands, above and behind them, stay darker. What shines itself is left alone.
+// Signs and neon tubes shine too (user 2026-12-27: "for arenas that has neon lighting, lets add emmisive glow that blends well with the venue"): full
+// colours, bright, off the floor and not right in front of the camera, where the riders are.
+float Neon(float3 c, float up, float z) {
+    float top = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b));
+    return smoothstep(0.42, 0.80, top) * smoothstep(0.35, 0.70, (top - low) / max(top, 0.05)) * smoothstep(110.0, 230.0, up) * smoothstep(450.0, 900.0, z);
+}
 float4 PS_Arena(float2 uv : TEXCOORD0) : COLOR {
     float4 z4 = HazeDepths(uv);
     float z = min(min(z4.x, z4.y), min(z4.z, z4.w));
     float3 ray = float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0), w = ray.x * cArX.xyz + ray.y * cArY.xyz + cArZ.xyz;
+    // (the Track Editor's corner pieces leave no depth: a hole there, with the light of some place far below. Nothing is lit under the floor)
+    if (w.y < -0.001 && cArAt.x > 0) z = min(z, (cArAt.x + 40.0) / -w.y);
     float2 here = float2(cArX.w, cArZ.w);
     float3 c = tex2Dlod(sSrc, float4(uv + cReSize.zw, 0, 0)).rgb;
     float lum = dot(c, float3(0.3, 0.59, 0.11)), up = cArAt.x + w.y * z, fl = 1.0 - smoothstep(260.0, 800.0, up);
     float pool = LampPool(LampFrom(here + w.xz * z)) * saturate((9000.0 - z) * 0.0003);
     float gain = lerp(0.56, 1.16 + 0.70 * pool, fl), own = smoothstep(0.50, 0.85, lum);
-    gain = lerp(1.0, lerp(gain, 1.0, own), cArLamp.w * step(z, cRe0.w * 0.98));
+    float neon = Neon(c, up, z);
+    gain = lerp(1.0, lerp(lerp(gain, 1.0, own), 1.45, neon), cArLamp.w * step(z, cRe0.w * 0.98));
     return float4(c * cArLamp.rgb * (0.10 * pool * fl * cArLamp.w * (1.0 - own)), min(kMid * gain, 1.0));
 }
 float4 PS_LampMask(float2 uv : TEXCOORD0) : COLOR {
     float z = ReZ(uv);
     float3 ray = float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0), c = tex2D(sSrc, uv).rgb;
     float up = cArAt.x + dot(ray, float3(cArX.y, cArY.y, cArZ.y)) * z;
-    return float4(c * smoothstep(0.62, 0.90, dot(c, float3(0.3, 0.59, 0.11))) * smoothstep(550.0, 1000.0, up) * step(z, cRe0.w * 0.98), 1.0);
+    float neon = Neon(c, up, z);
+    float lamp = smoothstep(0.62, 0.90, dot(c, float3(0.3, 0.59, 0.11))) * smoothstep(550.0, 1000.0, up);
+    return float4(c * max(lamp, neon * 1.3) * step(z, cRe0.w * 0.98), 1.0);
 }
-float4 PS_GlowAdd(float2 uv : TEXCOORD0) : COLOR { return float4(tex2D(sSrc, uv).rgb * cArLamp.rgb * (0.85 * cArLamp.w), 0); }
+float4 cGlow : register(c21);        // x how strong (Haze sets c21 anew after this)
+float4 PS_GlowAdd(float2 uv : TEXCOORD0) : COLOR { return float4(tex2D(sSrc, uv).rgb * lerp(1.0, cArLamp.rgb, 0.6) * (cGlow.x * cArLamp.w), 0); }
+// ---- The lamps themselves (lamps.cpp; user 2026-12-27: "apply the same lens flare effect for stage lights at night, with its matching glow"): a glow and a
+// star on each, and in the lens the discs and the ring the sun has. Whole or not at all: by the depth round the lamp's own place.
+struct LampOut { float4 pos : POSITION; float4 uv : TEXCOORD0; float3 at : TEXCOORD1; float3 rgb : TEXCOORD2; };
+LampOut VS_Lamp(float3 pos : POSITION, float4 uv : TEXCOORD0, float3 at : TEXCOORD1, float3 rgb : TEXCOORD2) {
+    LampOut o;
+    o.pos = float4(pos.xy, 0, 1);
+    o.uv = uv;
+    o.at = at;
+    o.rgb = rgb;
+    return o;
+}
+float4 PS_Lamp(float4 uv : TEXCOORD0, float3 at : TEXCOORD1, float3 rgb : TEXCOORD2) : COLOR {
+    float r = length(uv.xy), in_ = saturate(1.0 - r);
+    clip(in_ - 0.002);
+    float3 seen = 0;
+    static const float2 k[5] = {float2(0, 0), float2(0.7, 0.4), float2(-0.7, -0.4), float2(-0.4, 0.8), float2(0.4, -0.8)};
+    float vis = 0;
+    [unroll] for (int i = 0; i < 5; ++i) vis += step(at.z, ReZ(at.xy + k[i] * float2(0.0035, 0.006)));
+    vis *= 0.2;
+    if (uv.z < 0.5) {
+        float2 a = abs(uv.xy);
+        float star = exp(-a.y * 34.0) * exp(-a.x * 3.4) + 0.45 * exp(-a.x * 42.0) * exp(-a.y * 5.0);
+        seen = 0.42 * in_ * in_ * in_ + 1.1 * exp(-r * r * 90.0) + star * 0.6 * saturate(in_ * 4.0);
+    } else if (uv.z < 1.5) seen = saturate((0.92 - r * float3(0.95, 1.0, 1.07)) * 9.0) * (0.5 + 0.5 * r * r);
+    else { float3 e = r - float3(0.89, 0.83, 0.77); seen = exp(-e * e * 330.0); }
+    return float4(seen * rgb * vis, 0);
+}
 // ---- First person's glass (lens.cpp; user 2026-12-27): a little colour fringe towards the corners, and specks of mud on the goggles, out of
 // focus, that the wind takes away.
 float4 cLens : register(c0);        // x the fringe at the corners (uv), y aspect (w/h)

@@ -24,9 +24,10 @@ void LightingTimerMark(int stage);                  // tests: GPU time, 1 world 
 // gloves, the elbow pads, 0 anything else.
 enum { kPartShirt = 1, kPartGloves = 2, kPartPads = 3 };
 int LightingPart(IDirect3DDevice9* d);
+bool LightingBikeMesh(IDirect3DDevice9* d);         // the index buffer about to be drawn is a bike's (also with Realistic Lighting off, while there is Extra Dirt)
 // The light where the player is (user 2026-12-27: "make the rider model respond to that light and darken accordingly especially on that cave
 // area on the quarry"): from the ground under him, against how bright the level's ground gets. rgb 0..255.
-void LightingGround(const float rgb[3]);
+void LightingGround(const float rgb[3], const float own[3]);   // own: without the shadows and pockets we lay on it
 void LightingGroundReset();                         // another level
 struct SurfacePart;
 bool LightingRiderPart(IDirect3DDevice9* d, const D3DMATRIX& world, bool mine, SurfacePart& out);   // Surface Detail: what the index buffer of a rider's draw belongs to, and its light

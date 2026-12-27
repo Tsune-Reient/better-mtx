@@ -151,7 +151,7 @@ float Mid(std::vector<float>& v, float at = 0.5f) {   // the middle one: a few s
 // cost=: the effects off in turns, 0.7 s each; the frame's and the graphics card's time (middle of what was measured)
 struct Cost { const char* name; unsigned off; std::vector<float> ms, gpu; };
 Cost g_cost[] = {{"all on", 0}, {"no fog", kOffFog}, {"no floodlights", kOffArena}, {"no water", kOffWater}, {"no occlusion", kOffAo}, {"no light pass", kOffLight}, 
-    {"no blur", kOffBlur}, {"no gloss", kOffGloss}, {"no surface", kOffSurface}, {"no clods", kOffClods}, {"old filter", kOffFilter}, {"no edges", kOffEdges}, {"no soft shadow", kOffShadow}, {"no vignette", kOffVig}, {"no dirt", kOffDirt | kOffTracks}, {"no looks", kOffLooks}, {"game alone", ~0u}};
+    {"no blur", kOffBlur}, {"no gloss", kOffGloss}, {"no surface", kOffSurface}, {"no clods", kOffClods}, {"old filter", kOffFilter}, {"no edges", kOffEdges}, {"no sun shadows", kOffShade}, {"hard leaves", kOffLeaves}, {"no soft shadow", kOffShadow}, {"no vignette", kOffVig}, {"no dirt", kOffDirt | kOffTracks}, {"no looks", kOffLooks}, {"game alone", ~0u}};
 int g_costNow = 0;
 bool g_costCount = false;
 void TimerPoll() {
@@ -278,7 +278,7 @@ void LightingWorldBegin(IDirect3DDevice9* d) {
             MapModel((uint8_t*)riders[i], i == 0);
         }
     };
-    if (!g_on) { if (CameraFirstPerson()) map(); return; }
+    if (!g_on) { if (CameraFirstPerson() || DirtOn()) map(); return; }
     if (g_dev != d) {   // first use, or a new device after a display change
         g_ps = nullptr;
         g_dev = d;
@@ -293,6 +293,14 @@ void LightingWorldBegin(IDirect3DDevice9* d) {
     map();
 }
 
+bool LightingBikeMesh(IDirect3DDevice9* d) {
+    IDirect3DIndexBuffer9* ib = nullptr;
+    if (!g_mapped || FAILED(d->GetIndices(&ib)) || !ib) return false;
+    ib->Release();
+    const int k = Get(ib);
+    return k >= 0 && kShine[k].bike;
+}
+
 int LightingPart(IDirect3DDevice9* d) {
     IDirect3DIndexBuffer9* ib = nullptr;
     if (!g_mapped || FAILED(d->GetIndices(&ib)) || !ib) return 0;
@@ -302,7 +310,7 @@ int LightingPart(IDirect3DDevice9* d) {
 }
 
 namespace {
-struct { float best = 0, bestRgb[3] = {1, 1, 1}, f = 1, tint[3] = {1, 1, 1}, lum = 0, rgb[3] = {}; } g_place;
+struct { float bestOwn = 0, fOwn = 1, best = 0, bestRgb[3] = {1, 1, 1}, f = 1, tint[3] = {1, 1, 1}, lum = 0, rgb[3] = {}; } g_place;
 float g_back[3] = {};        // the light the ground sends back to him
 float Lum(const float c[3]) { return c[0] * 0.3f + c[1] * 0.59f + c[2] * 0.11f; }
 D3DLIGHT9 g_lightWas, g_lightOurs;
@@ -315,7 +323,7 @@ float g_pocket = 0;          // how much he stands in a pocket of light 0..1 (lo
 float Smooth(float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return x * x * (3 - 2 * x); }
 }  // namespace
 void LightingGroundReset() { g_place = {}; ArmsForget(); SkyForget(); FogReset(); g_floorKnown = false; }
-void LightingGround(const float rgb[3]) {
+void LightingGround(const float rgb[3], const float own[3]) {
     const float lum = std::max(rgb[0] * 0.3f + rgb[1] * 0.59f + rgb[2] * 0.11f, 1.0f);
     auto& g = g_place;
     for (int i = 0; i < 3; ++i) g.rgb[i] += (rgb[i] - g.rgb[i]) * (g.lum > 0 ? 0.3f : 1.0f);
@@ -326,6 +334,10 @@ void LightingGround(const float rgb[3]) {
     for (int i = 0; i < 3; ++i) if (part > 0.7f) g.bestRgb[i] += (rgb[i] / lum - g.bestRgb[i]) * 0.1f;
     const float f = 0.36f + 0.64f * Smooth(0.14f, 0.60f, part);
     g.f += (f - g.f) * 0.22f;
+    // what the level itself has painted: the riders get our own shadows place by place (PS_SunRider), not all over a second time
+    const float lo = std::max(Lum(own), 1.0f);
+    if (lo > g.bestOwn) g.bestOwn = g.bestOwn > 0 ? g.bestOwn + (lo - g.bestOwn) * 0.12f : lo; else g.bestOwn *= 0.9996f;
+    g.fOwn += (0.36f + 0.64f * Smooth(0.14f, 0.60f, lo / g.bestOwn) - g.fOwn) * 0.22f;
     for (int i = 0; i < 3; ++i) {   // coloured lamps
         const float c = std::clamp(rgb[i] / lum / std::max(g.bestRgb[i], 0.2f), 0.45f, 1.9f), t = 1 + (c - 1) * std::min((1 - f) * 1.4f, 0.85f);
         g.tint[i] += (t - g.tint[i]) * 0.22f;
@@ -337,7 +349,8 @@ void LightingGround(const float rgb[3]) {
 // the rider dynamically"): what the ground under him sends back, in its own colour, partly that of the brightest ground seen here, so a shadow
 // isn't the end of it. And no less light from all around than such ground speaks for: Los Angeles lights its riders with half of what it has
 // painted on its track.
-float SkyPart() { return 0.62f + 0.38f * g_place.f; }
+float PlaceF() { return PhotoFxRiderLit() ? g_place.fOwn : g_place.f; }
+float SkyPart() { return 0.62f + 0.38f * PlaceF(); }
 void AroundHim(const float sky[3], float least[3]) {
     const float seen = g_place.best / 255;
     for (int i = 0; i < 3; ++i) {
@@ -359,7 +372,7 @@ bool LightingShadeBegin(IDirect3DDevice9* d) {   // stays on until LightingShade
     if (FAILED(d->GetLightEnable(0, &on)) || !on || FAILED(d->GetLight(0, &g_lightWas)) || g_lightWas.Type != D3DLIGHT_DIRECTIONAL) return false;
     d->GetRenderState(D3DRS_AMBIENT, &g_ambientWas);
     // in the open: a little more from the sun, a little less from everywhere, so the model's own shaded side shows ("shadows ... more pronounced")
-    const float f = g_place.f, sun = 1.07f * f * f * (1 + 0.9f * g_pocket), sky = 0.84f * SkyPart();
+    const float f = PlaceF(), sun = 1.07f * f * f * (1 + 0.9f * g_pocket), sky = 0.84f * SkyPart();
     float amb0[3], least[3];
     for (int i = 0; i < 3; ++i) amb0[i] = ((g_ambientWas >> (16 - 8 * i)) & 0xFF) / 255.0f;
     AroundHim(amb0, least);
@@ -406,7 +419,7 @@ bool LightingRiderPart(IDirect3DDevice9* d, const D3DMATRIX& world, bool mine, S
     }
 
     // the light: the level's own, or what the ground says there is (Los Angeles has painted floodlights and tells its riders of hardly any)
-    const float f = g_shaded ? g_place.f : 1, seen = g_place.best / 255, sunUp = std::max(1.0f, std::min(seen * 1.3f, 0.5f) / std::max(Lum(g_c[1]), 0.05f)), skyUp = std::max(1.0f, std::min(seen * 1.3f, 0.6f) / std::max(Lum(g_c[2]), 0.05f));
+    const float f = g_shaded ? PlaceF() : 1, seen = g_place.best / 255, sunUp = std::max(1.0f, std::min(seen * 1.3f, 0.5f) / std::max(Lum(g_c[1]), 0.05f)), skyUp = std::max(1.0f, std::min(seen * 1.3f, 0.6f) / std::max(Lum(g_c[2]), 0.05f));
     if (!g_shaded) { float least[3]; AroundHim(g_c[2], least); }
     float low[3], high[3], hue[3];   // the sky mirrored in him has the picture's colour
     SkySeen(low, high, g_c[2]);
@@ -508,7 +521,7 @@ void LightingGloss(IDirect3DDevice9* d, DrawIndexed_t draw, D3DPRIMITIVETYPE t, 
     d->SetPixelShader(g_ps);
     float c[5][4];
     std::copy(&g_c[0][0], &g_c[0][0] + 20, &c[0][0]);
-    if (g_shaded) for (int i = 0; i < 3; ++i) { c[1][i] *= g_place.f * g_place.f * g_place.tint[i]; c[2][i] *= SkyPart() * g_place.tint[i]; }
+    if (g_shaded) for (int i = 0; i < 3; ++i) { c[1][i] *= PlaceF() * PlaceF() * g_place.tint[i]; c[2][i] *= SkyPart() * g_place.tint[i]; }
     d->SetPixelShaderConstantF(0, &c[0][0], 5);
     draw(d, t, base, minIdx, nv, start, prims);
     ++g_glossDraws;
@@ -561,7 +574,7 @@ void LightingWorldPass(IDirect3DDevice9* d) {
         PhotoFxLook(on && !page && !(g_test.on && g_test.noLook) ? LookHere() : nullptr);
         if (page) return;
         float at[1][3], spot = 0;
-        if (on && g_haveLight && !TestOff(kOffPockets) && CameraRiderPositions(at, 1) > 0) spot = std::max(PhotoFxPocket(at[0], g_light.toSun), PhotoFxArena(at[0]) * 0.6f);
+        if (on && g_haveLight && !TestOff(kOffPockets) && CameraRiderPositions(at, 1) > 0) spot = std::max(PhotoFxRiderLit() ? 0.0f : PhotoFxPocket(at[0], g_light.toSun), PhotoFxArena(at[0]) * 0.6f);
         if (on && CameraRiderPositions(at, 1) > 0) {   // the arena's floor: where they ride, over the last ten seconds or so (down from a ramp sooner)
             if (!g_floorKnown || std::fabs(at[0][1] - g_floor) > 1500) { g_floor = at[0][1]; g_floorKnown = true; }
             g_floor += (at[0][1] - g_floor) * (at[0][1] < g_floor ? 0.02f : 0.002f);
@@ -594,7 +607,9 @@ void LightingWorldPass(IDirect3DDevice9* d) {
         d->GetViewport(&vp);
         p.rays = SunNow(cv, vp.Height ? (float)vp.Width / vp.Height : 16.0f / 9.0f);
         p.lite = RideBlurGuardLite();
+        SunShade(p.shadeDir, p.shade);
         p.floor = g_floor;
+        p.riderShade = 0.35f + 0.60f * Smooth(0.40f, 0.95f, g_place.fOwn);   // (what is painted dark is dark already)
         p.plain = SurfaceOn();
         p.relief = p.plain || (g_test.on && g_test.flatGround) || TestOff(kOffRelief) || RideBlurGuardSunOff() ? 0.0f : 1.0f;
         // not while a race gets going: eight bikes in view leave no room for it. (Going by the guard's first step it came and went while riding.) It comes and goes over a second.

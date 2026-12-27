@@ -140,6 +140,7 @@ const WaterKind& WaterLooks(const WaterMesh& m) {
     }
 }
 
+bool WaterMaterial(uint32_t material) { return IsWater(material); }
 const std::vector<WaterMesh>& WaterNow(D3DMATRIX& view, D3DMATRIX& proj) { view = g_view; proj = g_proj; return g_now; }
 
 int WaterRings(WaterRing out[12], float centre[2], float& reach) {

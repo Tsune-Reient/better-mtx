@@ -21,6 +21,7 @@ void WaterWorldBegin();                                  // a new frame's world
 // a world draw (rider_mask.cpp's hook): kept for later if it is water (true)
 bool WaterDraw(IDirect3DDevice9* d, UINT verts, UINT start, UINT prims);
 // this frame's water: the draws, and the world's view and projection. Empty: none in the picture.
+bool WaterMaterial(uint32_t material);   // is a material (its checksum) water?
 const std::vector<WaterMesh>& WaterNow(D3DMATRIX& view, D3DMATRIX& proj);
 // the rings now (up to 12), and round where; 0 = none
 int WaterRings(WaterRing out[12], float centre[2], float& reach);

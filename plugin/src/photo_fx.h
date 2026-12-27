@@ -106,10 +106,13 @@ void PhotoFxParticlesEnd(IDirect3DDevice9* dev);
 void SbCapture(IDirect3DStateBlock9* s);
 void SbApply(IDirect3DStateBlock9* s);
 double SbMs(int& times);   // since the last call
-struct RelightParams { float toSun[3], sun[3], sky[3], up[3]; float tanX = 1, nearZ = 1, farZ = 1000, relief = 1; SunView rays; CamView view; bool water = true, tracks = true, lite = false, plain = false, onlyTracks = false; float ao = 0, floor = 0; };   // directions in view space; ao: ambient occlusion 0..1
+struct RelightParams {
+    float riderShade = 0.9f;   // how much of the world's shadows counts on the riders (PS_SunRider)
+    float toSun[3], sun[3], sky[3], up[3]; float tanX = 1, nearZ = 1, farZ = 1000, relief = 1; SunView rays; CamView view; float shadeDir[3] = {}, shade = 0; bool water = true, tracks = true, lite = false, plain = false, onlyTracks = false; float ao = 0, floor = 0; };   // directions in view space; ao: ambient occlusion 0..1; shadeDir: to the painted sun (world), shade: how much its shadows count 0..1
 bool PhotoFxRelight(IDirect3DDevice9* dev, const RelightParams& p);
 // plain: Surface Detail has the bumps and the shine; onlyTracks: Classic lighting, nothing without wheel tracks in the picture.
 float PhotoFxArena(const float at[3]);   // how much of a floodlight's pool lies there 0..1 (0: no arena)
+bool PhotoFxRiderLit();   // the riders had the sun, its shadows and the pockets place by place in the last picture (PS_SunRider)
 float PhotoFxPocket(const float at[3], const float toSun[3]);   // the light through the leaves there 0..1 (the place's look)
 // lite: drawn at a third of the size instead of half, and the water's reflections looked for in fewer steps (the 60 fps guard's first step).
 // The place's own light and air from now on (looks.h), null = none.

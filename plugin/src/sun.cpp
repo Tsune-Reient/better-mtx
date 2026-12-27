@@ -15,6 +15,7 @@
 #include "config.h"
 #include "lighting.h"
 #include "log.h"
+#include "looks.h"
 #include "photo_fx.h"
 #include "photo_mode.h"
 #include "ride_blur.h"
@@ -31,6 +32,10 @@ int g_seen = 0;
 float g_dir[3] = {0, 1, 0}, g_want[3] = {0, 1, 0};
 float g_day = 0;                       // 0 night / hall / unknown .. 1
 bool g_dayWant = false, g_painted = false;
+bool g_fixed = false;                  // known for good: from the list below, or seen well enough
+int g_agreed = 0;
+float g_shade = 0;
+DWORD g_since = 0;                     // on this track since
 float g_vis = 0;                       // how much of the sun is visible now, smoothed
 
 IDirect3DDevice9* g_dev = nullptr;
@@ -49,6 +54,8 @@ float Dt() {
     was = n;
     return std::clamp(dt, 0.0f, 0.1f);
 }
+// the glow and the flares: nearly free, so the 60 fps guard leaves them (user 2026-12-27: "make the sun persistent"); only the rays go
+bool Glow() { return !TestOff(kOffRays) && (g_test.on && g_test.sun >= 0 ? g_test.sun > 0 : g_cfg.sunRays); }
 bool On() {
     if (TestOff(kOffRays)) return false;
     if (g_test.on && g_test.sunAB) return (GetTickCount() / 2000) % 2 != 0 && LightingOn();
@@ -73,8 +80,21 @@ bool Light(LevelLight& l) {
         for (int i = 0; i < 3; ++i) g_light[i] = g_dir[i] = g_want[i] = l.toSun[i];
         for (auto& r : g_lum) for (float& v : r) v = -1;
         g_seen = 0;
-        g_dayWant = g_painted = false;
-        g_day = 0;
+        g_dayWant = g_painted = g_fixed = false;
+        g_day = g_shade = 0;
+        g_agreed = 0;
+        g_since = GetTickCount();
+    }
+    if (!g_fixed) if (const PlaceLook* p = LookHere(); p && (p->sunUp > 0 || p->arena > 0)) {   // measured once, for good (user 2026-12-27: "make the sun persistent so it wont disappear")
+        g_fixed = true;
+        g_painted = p->sunUp > 0;
+        g_dayWant = g_painted && !p->overcast;
+        if (g_painted) {
+            const float a = p->sunAt * kDeg, u = p->sunUp * kDeg;
+            g_want[0] = std::sin(a) * std::cos(u); g_want[1] = std::sin(u); g_want[2] = std::cos(a) * std::cos(u);
+            std::copy(g_want, g_want + 3, g_dir);
+            g_day = g_dayWant ? 1.0f : 0.0f;
+        }
     }
     return l.toSun[1] > 0.02f;
 }
@@ -106,8 +126,15 @@ void Decide() {
         }
     if (n < 8) return;
     const float mean = sum / n;
+    if (g_fixed) return;
     const bool painted = be >= 0 && m > 0.72f && over > 0.09f;
-    if (painted) Direction(be, ba, g_want);
+    if (painted) {
+        const float was[3] = {g_want[0], g_want[1], g_want[2]};
+        Direction(be, ba, g_want);
+        g_agreed = was[0] * g_want[0] + was[1] * g_want[1] + was[2] * g_want[2] > 0.995f ? g_agreed + 1 : 0;
+        if (g_agreed >= 5 && g_seen >= 150) g_fixed = true;   // (not from the first bright cloud: most of the sky near the light must have been in view)
+          // the same place six times: that's it
+    }
     else if (!g_painted) for (int i = 0; i < 3; ++i) g_want[i] = g_light[i];
     g_painted |= painted;
     // a sky without a sun, most of it seen: where the light comes from. Never a second sun beside the painted one.
@@ -161,6 +188,27 @@ bool SunDirection(float out[3]) {
     return g_day > 0.3f;
 }
 
+bool SunShade(float out[3], float& k) {
+    // a track not in the list: once its sun has been seen, or after a while by the light the game gives riders and bikes
+    static DWORD at = 0;
+    const DWORD now = GetTickCount();
+    const float dt = std::min((now - at) / 1000.0f, 0.1f);
+    at = now;
+    k = 0;
+    LevelLight l;
+    if (!Light(l)) return false;
+    if (!g_fixed && g_day > 0.3f && now - g_since > (g_seen >= 150 ? 20000u : 60000u)) { g_fixed = g_painted = true; std::copy(g_dir, g_dir + 3, g_want); }
+    const bool on = g_fixed && g_painted && g_want[1] > 0.05f;
+    g_shade = std::clamp(g_shade + (on ? dt : -dt), 0.0f, 1.0f);
+    if (!on) return false;
+    const PlaceLook* p = LookHere();
+    k = g_shade * (p ? p->shade : 0.75f);
+    // never lower than 24 degrees: a sun on the horizon would lay the whole track in shadow
+    const float low = 0.407f, f = g_want[1] < low ? std::sqrt((1 - low * low) / std::max(1 - g_want[1] * g_want[1], 1e-4f)) : 1.0f;
+    out[0] = g_want[0] * f; out[1] = std::max(g_want[1], low); out[2] = g_want[2] * f;
+    return true;
+}
+
 SunView SunNow(const CamView& cv, float aspect) {
     SunView s;
     LevelLight l;
@@ -177,7 +225,7 @@ void SunFrame(IDirect3DDevice9* d) {
     const float dt = Dt();
     LevelLight l;
     CamView cv;
-    if (!d || !On() || !Light(l) || !CameraView(cv)) { g_vis = 0; return; }
+    if (!d || !LightingOn() || !Light(l) || !CameraView(cv)) { g_vis = 0; return; }
     if (g_dev != d) { SunRelease(); g_dev = d; }
     // towards what the sky says
     const float k = 1.0f - std::exp(-dt * 3.0f);
@@ -188,6 +236,7 @@ void SunFrame(IDirect3DDevice9* d) {
     for (float& x : g_dir) x /= len;
     g_day += ((g_dayWant ? 1.0f : 0.0f) - g_day) * k;
 
+    if (!Glow()) { g_vis = 0; return; }
     D3DVIEWPORT9 vp{};
     d->GetViewport(&vp);
     if (!vp.Height) return;
@@ -248,7 +297,7 @@ void SunLook(IDirect3DDevice9* d) {
     static uint32_t got[kEl * kAz];
     static float forLight[3];   // the level they were asked in
     LevelLight l;
-    if (!d || !On() || !Light(l)) return;
+    if (!d || !LightingOn() || !Light(l) || (g_fixed && !g_test.on)) return;
     const int r = PhotoFxSunProbe(d, nullptr, kAz, kEl, got);   // one under way?
     if (r == 1) return;
     if (r == 2 && std::equal(g_light, g_light + 3, forLight)) {

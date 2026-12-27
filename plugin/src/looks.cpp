@@ -6,34 +6,40 @@
 #include <iterator>
 
 #include "discord.h"
+#include "log.h"
+#include "test.h"
 #include "patches.h"
 
 namespace {
 PlaceLook kLooks[] = {
     // level                 tint                  lift  colour leaf contrast  haze colour          most  far    sky    sun
     // free ride maps
-    {"level_Compound",      {1.02f, 1.01f, 0.97f}, 0.18f, 1.14f, 0.8f, 1.04f, {0.66f, 0.74f, 0.74f}, 0.20f, 11000, 0.3f, 0.4f, 0.6f, 0.14f, 5200},   // a sunny private garden
-    {"level_Everglades",    {1, 1, 0.95f}, 0.15f, 1.06f, 0.6f, 1.03f, {0.6f, 0.66f, 0.56f}, 0.3f, 9000, 0.5f, 0.35f, 0.75f, 0.2f, 2600},   // warm, wet air over the swamp
+    {"level_Compound",      {1.01f, 1.0f, 0.98f}, 0.14f, 0.94f, 0.25f, 1.0f, {0.66f, 0.72f, 0.74f}, 0.22f, 10000, 0.35f, 0.35f, 0.45f, 0.12f, 5200, 0.4f},   // a sunny private garden (user 2026-12-27: "just overly saturated", "looks weird if everything looks too sharpened")
+    {"level_Everglades",    {1, 1, 0.95f}, 0.15f, 1.0f, 0.45f, 1.0f, {0.6f, 0.66f, 0.56f}, 0.3f, 9000, 0.5f, 0.35f, 0.65f, 0.2f, 1900, 0.4f},   // warm, wet air over the swamp
     {"level_RockQuarry",    {1.0f, 0.975f, 0.93f}, 0.06f, 1.12f, 0.3f, 0.97f, {0.66f, 0.61f, 0.53f}, 0.26f, 10000, 0.45f, 0.14f, 0.3f, 0.12f, 5200},   // stone dust; its ground is nearly white: held back (user 2026-12-27: "too overexposed")
-    {"level_Redwoods",      {1.03f, 1.06f, 0.97f}, 0.30f, 1.2f, 1.0f, 1.05f, {0.60f, 0.73f, 0.60f}, 0.24f, 7500, 0.35f, 0.5f, 1.8f, 0.45f},   // a forest park: green, warm, sun through the gaps (user 2026-12-27: "abit depressed in color")
+    {"level_Redwoods",      {1.03f, 1.06f, 0.97f}, 0.30f, 1.2f, 1.0f, 1.05f, {0.60f, 0.73f, 0.60f}, 0.24f, 7500, 0.35f, 0.5f, 1.55f, 0.45f, 1700},   // a forest park: green, warm, sun through the gaps (user 2026-12-27: "abit depressed in color")
     // motocross
     {"level_BuddsCreek",    {1.06f, 1, 0.9f}, 0.3f, 1.16f, 0.5f, 1.04f, {0.74f, 0.67f, 0.52f}, 0.28f, 9000, 0.4f, 0.5f, 0.7f, 0.22f, 5200},   // a golden autumn day
     {"level_Broome",        {1, 1.02f, 1}, 0.18f, 1.13f, 0.8f, 1.04f, {0.68f, 0.76f, 0.80f}, 0.26f, 11000, 0.4f, 0.3f, 0.55f, 0.14f, 5200},   // clear air from the ocean
     {"level_Southwick",     {1.04f, 1, 0.95f}, 0.12f, 1.05f, 0.6f, 1.04f, {0.78f, 0.74f, 0.64f}, 0.24f, 10000, 0.4f, 0.4f, 0.45f, 0.14f, 5200},   // sand and sun
     {"level_Washougal",       {1.05f, 1, 0.93f}, 0.12f, 1.14f, 0.3f, 1.05f, {0.8f, 0.72f, 0.58f}, 0.26f, 9000, 0.45f, 0.42f, 0.4f, 0.14f, 5200},   // desert, wind turbines, dry air
-    {"level_Bayou",         {0.99f, 1.02f, 0.92f}, 0.20f, 1.10f, 0.8f, 1.03f, {0.62f, 0.68f, 0.52f}, 0.34f, 7000, 0.5f, 0.42f, 0.9f, 0.3f, 2600},   // a swamp in the heat
+    {"level_Bayou",         {0.99f, 1.02f, 0.92f}, 0.20f, 1.10f, 0.8f, 1.03f, {0.62f, 0.68f, 0.52f}, 0.34f, 7000, 0.5f, 0.42f, 0.9f, 0.3f, 1800, 0.5f},   // a swamp in the heat
     {"level_europe",        {0.97f, 1, 1.03f}, 0.18f, 1.08f, 0.7f, 1.04f, {0.66f, 0.73f, 0.72f}, 0.30f, 8000, 0.5f, 0.25f, 0.65f, 0.18f, 5200},   // under a cool, high sky
     {"level_Hawaii",          {1.02f, 1.02f, 1}, 0.3f, 1.16f, 0.9f, 1.04f, {0.64f, 0.78f, 0.82f}, 0.2f, 12000, 0.35f, 0.4f, 0.6f, 0.16f, 5200},   // full of colour
     {"level_Australia",       {1.05f, 1, 0.93f}, 0.15f, 1.08f, 0.3f, 1.04f, {0.84f, 0.68f, 0.52f}, 0.28f, 9000, 0.5f, 0.42f, 0.45f, 0.15f, 5200},   // red earth
     // supercross: floodlights in the dust of a full house
     {"level_Miami",         {1.03f, 1, 0.97f}, 0, 1.06f, 0, 1.05f, {0.6f, 0.55f, 0.5f}, 0.2f, 6000, 0.2f, 0.15f},
     {"level_Phoenix",       {1.06f, 1, 0.93f}, 0.15f, 1.06f, 0, 1.05f, {0.68f, 0.56f, 0.44f}, 0.24f, 6000, 0.25f, 0.2f},
+    {"level_Paddock",       {1.06f, 1, 0.93f}, 0.15f, 1.06f, 0, 1.05f, {0.68f, 0.56f, 0.44f}, 0.24f, 6000, 0.25f, 0.2f},   // behind the start menu: the game lights it as Phoenix
     {"level_Portland",      {0.97f, 1, 1.04f}, 0.04f, 1, 0, 1.04f, {0.58f, 0.63f, 0.7f}, 0.3f, 6000, 0.4f, 0.1f},
     {"level_Denver",        {0.98f, 1, 1.04f}, 0.06f, 1.04f, 0, 1.06f, {0.54f, 0.6f, 0.7f}, 0.2f, 7000, 0.2f, 0.1f},
     {"level_Minneapolis",   {0.96f, 1, 1.06f}, 0.14f, 1, 0, 1.06f, {0.5f, 0.57f, 0.7f}, 0.24f, 5500, 0.2f, 0.1f},
     {"level_Atlanta",       {1.04f, 1, 0.95f}, 0, 1.05f, 0, 1.05f, {0.6f, 0.54f, 0.46f}, 0.24f, 5500, 0.2f, 0.15f},
     {"level_SaintLouis",    {1.03f, 1, 0.96f}, 0, 1.04f, 0, 1.05f, {0.58f, 0.55f, 0.5f}, 0.22f, 6000, 0.2f, 0.15f},
-    {"level_Daytona",       {1.04f, 1.01f, 0.95f}, 0.12f, 1.12f, 0, 1.05f, {0.7f, 0.68f, 0.62f}, 0.2f, 9000, 0.3f, 0.3f},
+    {"level_Daytona",       {1.04f, 1.01f, 0.95f}, 0.12f, 1.12f, 0, 1.05f, {0.7f, 0.68f, 0.62f}, 0.2f, 9000, 0.3f, 0.3f, 0, 0, 1100, 0.6f},
+    // the Track Editor's stadium: tracks the player made and the PSP's 32 (user 2026-12-28: "the new arena lights dont carry over to the dirtworx tracks and the psp extras")
+    {"level_TrackEditorPlayLevel", {1.02f, 1, 0.98f}, 0.04f, 1.05f, 0, 1.05f, {0.56f, 0.56f, 0.56f}, 0.22f, 7000, 0.2f, 0.12f},
+    {"level_TrackEditor", {1.02f, 1, 0.98f}, 0.04f, 1.05f, 0, 1.05f, {0.56f, 0.56f, 0.56f}, 0.22f, 7000, 0.2f, 0.12f},   // its test ride
     // freestyle
     {"level_Freestyle_1",   {1.05f, 1, 0.92f}, 0, 1.08f, 0, 1.05f, {0.66f, 0.58f, 0.44f}, 0.22f, 6000, 0.2f, 0.2f},
     {"level_Freestyle_2",   {1, 1, 1.02f}, 0, 1.08f, 0, 1.05f, {0.6f, 0.62f, 0.66f}, 0.2f, 6000, 0.2f, 0.2f},
@@ -57,6 +63,15 @@ const struct Air { const char* level; float mist, high, wind, dust, most, rgb[3]
     {"level_Southwick",   0.32f, 30, 60, 1.00f, 0.55f, {0.82f, 0.77f, 0.68f}, 0.055f, 380},
     {"level_Broome",      0.26f, 45, 20, 0.70f, 0.50f, {0.74f, 0.77f, 0.76f}, 0.04f, 420},
     {"level_Hawaii",      0.24f, 45, 20, 0.60f, 0.50f, {0.72f, 0.78f, 0.78f}, 0.04f, 420},
+    // floodlit: a thin smoke, dark by itself, that the beams light (user 2026-12-27: "make the light that gets hit with the fog (outdoor or indoor arena) more noticeable")
+    {"level_Denver",      0.30f, 60, 10, 0.75f, 0.42f, {0.27f, 0.30f, 0.37f}, 0.045f, 700},
+    {"level_Minneapolis", 0.26f, 60, 4,  0.75f, 0.40f, {0.36f, 0.40f, 0.47f}, 0.045f, 700},
+    {"level_Atlanta",     0.26f, 60, 4,  0.75f, 0.40f, {0.36f, 0.35f, 0.33f}, 0.045f, 700},
+    {"level_SaintLouis",  0.28f, 60, 4,  0.75f, 0.40f, {0.36f, 0.35f, 0.32f}, 0.045f, 700},
+    {"level_TrackEditorPlayLevel", 0.28f, 60, 8, 0.75f, 0.42f, {0.31f, 0.32f, 0.35f}, 0.045f, 700},
+    {"level_TrackEditor", 0.28f, 60, 8, 0.75f, 0.42f, {0.31f, 0.32f, 0.35f}, 0.045f, 700},
+    {"level_Freestyle_2", 0.28f, 60, 4,  0.75f, 0.42f, {0.33f, 0.34f, 0.37f}, 0.05f, 700},
+    {"level_Freestyle_5", 0.32f, 60, 4,  0.75f, 0.44f, {0.30f, 0.32f, 0.40f}, 0.055f, 700},
 };
 constexpr float kDenser = 1.35f;   // user 2026-12-27: "make the volumetric fogs look dense but not too strong"
 // Under floodlights (user 2026-12-27: "For the arenass (indoor night), can we dynamically harmonize the lighting so it actually looks like how real
@@ -66,13 +81,23 @@ const struct Lamps { const char* level; float arena, beam, rgb[3], tint[3]; } kL
     {"level_Minneapolis", 0.9f, 1.1f, {0.92f, 0.98f, 1.08f}, {0.96f, 1.00f, 1.05f}},   // under a white dome
     {"level_Atlanta",     1.0f, 1.0f, {1.02f, 1.00f, 0.95f}, {0.99f, 1.00f, 1.00f}},
     {"level_SaintLouis",  1.0f, 1.2f, {1.02f, 1.00f, 0.95f}, {0.98f, 1.00f, 1.01f}},   // a dome: its yellow floor under white light
+    {"level_TrackEditorPlayLevel", 1.0f, 1.1f, {0.98f, 1.00f, 1.01f}, {0.99f, 1.00f, 1.02f}},   // an open stadium at night, its sand under white light
+    {"level_TrackEditor", 1.0f, 1.1f, {0.98f, 1.00f, 1.01f}, {0.99f, 1.00f, 1.02f}},
     {"level_Freestyle_2", 1.0f, 1.1f, {0.98f, 1.00f, 1.00f}, {1.00f, 1.00f, 1.01f}},
     {"level_Freestyle_5", 0.9f, 1.3f, {0.96f, 0.98f, 1.06f}, {1.00f, 1.00f, 1.03f}},   // a show
 };
+// Where each sky has its sun painted (measured 2026-12-27 from pictures all the way round, degrees; round from +z to +x) and how deep the shadows are
+const struct Sun { const char* level; float at, up, shade; bool overcast; } kSuns[] = {
+    {"level_Compound", 25, 46, 0.80f}, {"level_Redwoods", 25, 48, 0.60f}, {"level_RockQuarry", -63, 42, 0.80f}, {"level_Southwick", -64, 46, 0.80f},
+    {"level_Washougal", -100, 40, 0.85f}, {"level_BuddsCreek", 25, 32, 0.70f},   // (behind clouds, where they are brightest)
+    {"level_Australia", -64, 47, 0.80f}, {"level_Daytona", -130, 16, 0.70f}, {"level_Portland", -100, 18, 0.65f}, {"level_Freestyle_1", 137, 22, 0.70f},
+    {"level_Hawaii", 10, 45, 0.80f}, {"level_Freestyle_3", 10, 40, 0.75f}, {"level_Everglades", 10, 42, 0.60f}, {"level_Broome", 10, 40, 0.75f}, {"level_Phoenix", 10, 40, 0.60f}, {"level_Paddock", 10, 40, 0},   // none painted: where the game's light comes from
+    {"level_Bayou", 10, 55, 0.30f, true}, {"level_europe", 10, 55, 0.35f, true},   // under a closed sky: faint shadows, no sun
+};
 }  // namespace
 
-const PlaceLook* LookHere() {
-    if (GameInFrontEnd()) return nullptr;
+static const PlaceLook* Look() {
+    // (also behind the start menu, where the game shows a race on one of its tracks: user 2026-12-27, "so it remains consistent")
     static int last = -1;
     if (last < 0) {
         last = 0;
@@ -81,6 +106,7 @@ const PlaceLook* LookHere() {
             for (int i = 0; i < 3; ++i) l.mistRgb[i] = l.haze[i];
             for (const Lamps& a : kLamps)
                 if (!std::strcmp(a.level, l.level)) { l.arena = a.arena; l.beam = a.beam; std::memcpy(l.lamp, a.rgb, sizeof a.rgb); std::memcpy(l.tint, a.tint, sizeof a.tint); }
+            for (const Sun& a : kSuns) if (!std::strcmp(a.level, l.level)) { l.sunAt = a.at; l.sunUp = a.up; l.shade = a.shade; l.overcast = a.overcast; }
             for (const Air& a : kAir)
                 if (!std::strcmp(a.level, l.level)) { l.mist = a.mist * kDenser; l.mistHigh = a.high; l.wind = a.wind; l.dust = a.dust; l.mistMost = std::min(a.most + 0.10f, 0.74f); std::memcpy(l.mistRgb, a.rgb, sizeof a.rgb); l.tall = a.tall * kDenser; l.tallHigh = a.tallHigh; }
         }
@@ -88,4 +114,12 @@ const PlaceLook* LookHere() {
     if (LevelIs(kLooks[last].level)) return &kLooks[last];
     for (int i = 0; i < (int)std::size(kLooks); ++i) if (LevelIs(kLooks[i].level)) { last = i; return &kLooks[i]; }
     return nullptr;
+}
+const PlaceLook* LookHere() {
+    static const PlaceLook* was = nullptr;
+    const PlaceLook* l = Look();
+    static uint32_t level = 0;
+    if (const uint8_t* sk = *(const uint8_t**)0x6D2C28; g_test.on && sk && *(const uint32_t*)(sk + 0x408) != level) { level = *(const uint32_t*)(sk + 0x408); Log("look test: level %08X", level); }
+    if (l != was) { was = l; Log("look: %s%s", l ? l->level : "none", GameInFrontEnd() ? " (behind the start menu)" : ""); }
+    return l;
 }

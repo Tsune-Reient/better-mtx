@@ -16,19 +16,25 @@
 #include "camera.h"
 #include "dirt.h"
 #include "fog.h"
+#include "lamps.h"
 #include "sun.h"
+#include "sun_map.h"
 #include "tracks.h"
 #include "water.h"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <thread>
+#include <utility>
 #include <vector>
 
+#include "canopy.h"
 #include "config.h"
 #include "discord.h"
 #include "log.h"
@@ -54,7 +60,8 @@ double SbMs(int& times) {
 namespace {
 
 IDirect3DDevice9* g_dev = nullptr;
-IDirect3DVertexShader9* g_vs = nullptr;
+IDirect3DVertexShader9 *g_vs = nullptr, *g_vsLamp = nullptr;
+IDirect3DPixelShader9* g_psLamp = nullptr;
 IDirect3DPixelShader9 *g_psDown = nullptr, *g_psBlur = nullptr, *g_psFinal = nullptr, *g_psAccum = nullptr, *g_psRadial = nullptr,
                       *g_psPan = nullptr, *g_psLogo = nullptr, *g_psRideVel = nullptr, *g_psVelSoft = nullptr, *g_psLitStreak = nullptr,
                       *g_psRideComposite = nullptr, *g_psRideMip0 = nullptr, *g_psFxaa = nullptr, *g_psPanVel = nullptr, *g_psRideKeep = nullptr,
@@ -100,8 +107,12 @@ Rt g_rayA, g_rayB;                      // Sun Rays, a sixth of the size
 struct Probe { Rt rt; IDirect3DSurface9* sys = nullptr; int age = -1; } g_probes[4];   // age: frames since it was drawn, -1 = none under way
 // water and wheel tracks (PhotoFxRelight): made at the first use; without them the rest goes on
 IDirect3DVertexShader9 *g_vsWater = nullptr, *g_vsTrack = nullptr;
-IDirect3DPixelShader9 *g_psWater = nullptr, *g_psTrack = nullptr, *g_psWake = nullptr, *g_psHaze = nullptr, *g_psAir[3] = {}, *g_psHazeAir = nullptr, *g_psAirSoft = nullptr, *g_psArena = nullptr, *g_psLampMask = nullptr, *g_psGlowAdd = nullptr, *g_psDepthProbe = nullptr, *g_psLens = nullptr, *g_psSpeck = nullptr, *g_psAo = nullptr, *g_psAoBlur = nullptr, *g_psAoDepth = nullptr, *g_psRelightAo = nullptr, *g_psDapple = nullptr;
-IDirect3DTexture9* g_gaps = nullptr;    // the gaps in the leaves (PS_Dapple)
+IDirect3DPixelShader9 *g_psWater = nullptr, *g_psTrack = nullptr, *g_psWake = nullptr, *g_psHaze = nullptr, *g_psAir[3] = {}, *g_psHazeAir = nullptr, *g_psAirSoft = nullptr, *g_psArena = nullptr, *g_psLampMask = nullptr, *g_psGlowAdd = nullptr, *g_psDepthProbe = nullptr, *g_psLens = nullptr, *g_psSpeck = nullptr, *g_psAo = nullptr, *g_psAoBlur = nullptr, *g_psAoDepth = nullptr, *g_psRelightAo = nullptr, *g_psDapple = nullptr, *g_psSunFirst = nullptr, *g_psSunEdge = nullptr, *g_psSunlitAll = nullptr, *g_psSunRider = nullptr;
+IDirect3DPixelShader9* g_psSunlit = nullptr;
+Rt g_small, g_sunFirst[2];                             // the picture at the light layer's size (PS_Sunlit)
+IDirect3DTexture9 *g_gaps = nullptr, *g_leaves = nullptr;    // the gaps the light falls through (PS_Dapple): between clouds, and in the woods
+Rt g_mirror[2];   // what the water mirrors, and it softened
+IDirect3DPixelShader9* g_psWaterMirror = nullptr;
 Rt g_ao[2];   // ambient occlusion, and it smoothed
 IDirect3DVertexDeclaration9* g_trackDecl = nullptr;
 IDirect3DTexture9* g_wave = nullptr;
@@ -268,12 +279,14 @@ void PictureConstants(IDirect3DDevice9* d, const float br[4], bool mood) {
 }
 // PS_RideComposite / PS_Fxaa / PS_RideKeep: 0 no light on the ground, 1 light, 2 light and relief
 // Smooth Edges' softness of what is far away: its constant and the depth (off: near things and the riders)
-void SoftFar(IDirect3DDevice9* d, bool on) {
+bool SoftFar(IDirect3DDevice9* d, bool on, bool light = false) {   // light: also for LightAt; whether it can
     float n = 0, f = 0;
     float c[4] = {};
-    if (on && g_depth && !GameCloseUpMenu() && CameraClip(n, f) && n > 0 && f > n) { c[0] = f / (f - n); c[1] = 360.0f * (f - n) / (n * f); c[2] = 0.97f; }
+    const bool can = (on || light) && g_depth && CameraClip(n, f) && n > 0 && f > n;
+    if (can) { c[0] = f / (f - n); c[1] = 360.0f * (f - n) / (n * f); c[2] = on && !GameCloseUpMenu() ? 0.97f : 0.0f; c[3] = (float)g_lit.h; }
     d->SetPixelShaderConstantF(28, c, 1);
-    Sampler(d, 6, c[2] > 0 ? g_depth : nullptr, false);
+    Sampler(d, 6, can ? g_depth : nullptr, false);
+    return can && light;
 }
 // The light layer and the fog in 16-bit floating point: with 256 steps, and those doubled when it goes onto the picture, soft fog stood there in bands
 // (user 2026-12-27: "the weird banding/artifacting around the fog"). 8 bits where the card can't blend or filter that.
@@ -470,7 +483,7 @@ void PhotoFxRelease() {
     g_rideScene.Release(); Rel(g_rideSb); Rel(g_psRideVel); Rel(g_psVelSoft); Rel(g_psLitStreak); Rel(g_psRideComposite); Rel(g_psRideMip0); Rel(g_psFxaa); Rel(g_psPanVel); Rel(g_psRideKeep); Rel(g_psVignette); Rel(g_psRelight); g_lit.Release();
     g_shift.Release(); g_rayA.Release(); g_rayB.Release();
     for (Probe& p : g_probes) { p.rt.Release(); Rel(p.sys); p.age = -1; }
-    Rel(g_vsWater); Rel(g_vsTrack); Rel(g_psWater); Rel(g_psTrack); Rel(g_psWake); Rel(g_psHaze); for (auto& q : g_psAir) Rel(q); Rel(g_psHazeAir); Rel(g_psAirSoft); Rel(g_psArena); Rel(g_psLampMask); Rel(g_psGlowAdd); Rel(g_psDepthProbe); Rel(g_psLens); Rel(g_psSpeck); Rel(g_psAo); Rel(g_psAoBlur); Rel(g_psAoDepth); g_aoZ.Release(); Rel(g_psRelightAo); Rel(g_psDapple); Rel(g_gaps); g_ao[0].Release(); g_ao[1].Release(); Rel(g_trackDecl); Rel(g_wave); WaterRelease();
+    Rel(g_psWaterMirror); g_mirror[0].Release(); g_mirror[1].Release(); Rel(g_vsWater); Rel(g_vsTrack); Rel(g_psWater); Rel(g_psTrack); Rel(g_psWake); Rel(g_psHaze); for (auto& q : g_psAir) Rel(q); Rel(g_psHazeAir); Rel(g_psAirSoft); Rel(g_psArena); Rel(g_psLampMask); Rel(g_psGlowAdd); Rel(g_vsLamp); Rel(g_psLamp); Rel(g_psDepthProbe); Rel(g_psLens); Rel(g_psSpeck); Rel(g_psAo); Rel(g_psAoBlur); Rel(g_psAoDepth); g_aoZ.Release(); Rel(g_psRelightAo); Rel(g_psDapple); Rel(g_psSunlit); Rel(g_psSunFirst); Rel(g_psSunEdge); Rel(g_psSunlitAll); Rel(g_psSunRider); g_small.Release(); for (auto& q : g_sunFirst) q.Release(); SunMapRelease(); Rel(g_gaps); Rel(g_leaves); g_ao[0].Release(); g_ao[1].Release(); Rel(g_trackDecl); Rel(g_wave); WaterRelease();
     Rel(g_psRayMask); Rel(g_psRayBlur); Rel(g_psRayAdd); Rel(g_psSunProbe);
     LightingRelease(); DirtRelease(); SunRelease();
     Rel(g_sys);
@@ -856,7 +869,7 @@ void PhotoFxSceneEnd(IDirect3DDevice9* d) {
     Sampler(d, 0, g_rideScene.tex);
     Sampler(d, 1, nullptr);
     Sampler(d, 3, g_dustUsed ? g_dust.tex : nullptr, false);
-    const float fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 1.0f, 0}, br[4] = {g_bright, g_dustUsed ? 1.0f : 0.0f, LitLevel(), 0};
+    const float fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 1.0f, 0}, br[4] = {g_bright, g_dustUsed ? 1.0f : 0.0f, LitLevel(), SoftFar(d, true, g_litUsed) ? (float)g_lit.w : 0.0f};
     g_dustUsed = false;
     Sampler(d, 4, g_litUsed ? g_lit.tex : nullptr);
     Sampler(d, 5, g_litUsed && g_relief ? g_shift.tex : nullptr);
@@ -865,7 +878,6 @@ void PhotoFxSceneEnd(IDirect3DDevice9* d) {
     g_bright = 1.0f;
     IDirect3DSurface9* ds = g_litUsed ? RiderStencil(d) : nullptr;
     g_litUsed = false;
-    SoftFar(d, true);
     Pass(d, g_rideGameRt, rd.Width, rd.Height, edges ? g_psFxaa : g_psRideKeep);
     if (ds) {   // the riders, without the ground's light
         const float plain[4] = {br[0], br[1], 0, 0};
@@ -946,8 +958,10 @@ IDirect3DTexture9* WaveTexture(IDirect3DDevice9* d) {
     }
     return g_wave;
 }
-// Wheel tracks and water into the light just made, with PS_Relight's constants, picture and depth still set (photo.hlsl)
-void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src, float aspect) {
+// Wheel tracks and water, at full size straight onto the picture (in the light layer, a third of the size, one saw its pixels: user 2026-12-27, "dont make
+// them horribly low res"), with PS_Relight's constants and depth still set (photo.hlsl)
+void OnGround(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, float aspect) {
+    IDirect3DTexture9* src = pic.tex;
     D3DMATRIX wv, wp;
     const std::vector<WaterMesh>& water = WaterNow(wv, wp);
     const TrackVertex* tv = nullptr;
@@ -959,7 +973,7 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* sr
         static const D3DVERTEXELEMENT9 k[] = {{0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
             {0, 12, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0}, {0, 28, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1}, D3DDECL_END()};
         if (FAILED(d->CreateVertexShader(kVsWater, &g_vsWater)) || FAILED(d->CreateVertexShader(kVsTrack, &g_vsTrack)) || FAILED(d->CreatePixelShader(kPsWater, &g_psWater)) ||
-            FAILED(d->CreatePixelShader(kPsTrack, &g_psTrack)) || FAILED(d->CreatePixelShader(kPsWake, &g_psWake)) || !WaveTexture(d) || FAILED(d->CreateVertexDeclaration(k, &g_trackDecl))) {
+            FAILED(d->CreatePixelShader(kPsWaterMirror, &g_psWaterMirror)) || FAILED(d->CreatePixelShader(kPsTrack, &g_psTrack)) || FAILED(d->CreatePixelShader(kPsWake, &g_psWake)) || !WaveTexture(d) || FAILED(d->CreateVertexDeclaration(k, &g_trackDecl))) {
             g_onGroundFail = true;
             Log("realistic lighting: no water and wheel tracks on this graphics card");
             return;
@@ -980,11 +994,16 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* sr
         cl[2][j] = vr[2][j] * zs - (j == 3 ? zs * p.nearZ : 0);
         cl[3][j] = vr[2][j];
     }
-    d->SetRenderTarget(0, g_lit.surf);
-    const D3DVIEWPORT9 vp{0, 0, g_lit.w, g_lit.h, 0.0f, 1.0f};
-    d->SetViewport(&vp);
-    const float hp[4] = {-1.0f / g_lit.w, 1.0f / g_lit.h, 0, 0};
-    d->SetVertexShaderConstantF(0, hp, 1);
+    float keep[7][4];
+    d->GetPixelShaderConstantF(0, &keep[0][0], 7);
+    const auto onto = [&](const Rt& t, bool full) {
+        d->SetRenderTarget(0, t.surf);
+        const D3DVIEWPORT9 vp{0, 0, t.w, t.h, 0.0f, 1.0f};
+        d->SetViewport(&vp);
+        const float hp[4] = {-1.0f / t.w, 1.0f / t.h, 0, 0}, half[4] = {full ? 0.0f : keep[5][0], full ? 0.0f : keep[5][1], 1.0f / t.w, 1.0f / t.h};
+        d->SetVertexShaderConstantF(0, hp, 1);
+        d->SetPixelShaderConstantF(5, half, 1);
+    };
     d->SetVertexShaderConstantF(1, &cl[0][0], 4);
     d->SetVertexShaderConstantF(5, &vr[0][0], 3);
     Sampler(d, 0, src);
@@ -994,18 +1013,22 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* sr
     d->SetSamplerState(2, D3DSAMP_MAXMIPLEVEL, 0);
     d->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
     d->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
-    // rgb added, a times what is there (128 / 255 = as it is: twice the product)
-    const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
-        {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD}, {D3DRS_SRCBLENDALPHA, D3DBLEND_DESTALPHA},
-        {D3DRS_DESTBLENDALPHA, D3DBLEND_SRCALPHA}, {D3DRS_COLORWRITEENABLE, 0xF}, {D3DRS_CLIPPING, TRUE}};
-    for (const auto& e : k) d->SetRenderState(e.s, e.v);
-    if (tn) {
+    d->SetRenderState(D3DRS_CLIPPING, TRUE);
+    d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    if (tn) {   // twice the product: 0.5 = as it is
+        Sampler(d, 0, nullptr);
+        onto(pic, true);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
+        d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+        d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
         d->SetVertexDeclaration(g_trackDecl);
         d->SetVertexShader(g_vsTrack);
         d->SetPixelShader(g_psTrack);
         for (int at = 0; at < tn; at += 30000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min(tn - at, 30000) / 3, tv + at, sizeof(TrackVertex));
     }
-    if (wet) {
+    if (wet && g_mirror[0].Make(d, g_lit.w, g_lit.h, LightFormat(d)) && g_mirror[1].Make(d, g_lit.w, g_lit.h, LightFormat(d))) {
         WaterRing ring[12];
         float centre[2] = {}, reach = 0, sun[3];
         const int rings = WaterRings(ring, centre, reach);
@@ -1039,8 +1062,36 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* sr
         man[4][3] = g_dustUsed ? 1.0f : 0.0f;
         d->SetPixelShaderConstantF(28, &man[0][0], 5);
         Sampler(d, 3, g_dustUsed ? g_dust.tex : nullptr);
+        float air[2][4] = {};
+        SkySeen(air[0], air[1], p.sky);
+        d->SetPixelShaderConstantF(35, &air[0][0], 2);
+        for (int full = 0; full < 2; ++full) {
+        if (!full) {
+            Sampler(d, 0, src);
+            onto(g_mirror[0], false);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+            const auto b = [&](int i) { return (DWORD)std::clamp((air[0][i] + air[1][i]) * 127.5f, 0.0f, 255.0f); };
+            d->Clear(0, nullptr, D3DCLEAR_TARGET, b(0) << 16 | b(1) << 8 | b(2), 1.0f, 0);   // beside the water: the sky's light
+        } else {   // softened, then the surface onto the picture
+            const float down[4] = {0, 0.9f / g_lit.h, 0, 0};
+            d->SetVertexShader(g_vs);
+            d->SetVertexDeclaration(g_decl);
+            Sampler(d, 0, g_mirror[0].tex);
+            d->SetPixelShaderConstantF(0, down, 1);
+            Pass(d, g_mirror[1].surf, g_lit.w, g_lit.h, g_psBlur);
+            d->SetPixelShaderConstantF(0, keep[0], 1);
+            Sampler(d, 0, g_mirror[1].tex);
+            onto(pic, true);
+            d->SetVertexShaderConstantF(1, &cl[0][0], 4);
+            d->SetVertexShaderConstantF(5, &vr[0][0], 3);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCALPHA);
+            d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
+        }
         d->SetVertexShader(g_vsWater);
-        d->SetPixelShader(g_psWater);
+        d->SetPixelShader(full ? g_psWater : g_psWaterMirror);
         for (const WaterMesh& m : water) {
             d->SetFVF(m.fvf);
             d->SetVertexShader(g_vsWater);   // SetFVF of a fixed vertex format leaves it alone; drivers differ
@@ -1051,10 +1102,8 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* sr
             const float day = std::clamp(0.25f + 0.75f * (p.sun[1] * 0.6f + p.sky[1]), 0.35f, 1.1f);
             const float body[2][4] = {{w.rgb[0] * day, w.rgb[1] * day, w.rgb[2] * day, w.pool}, {1 / w.clear, 0, 0, 0}};
             d->SetPixelShaderConstantF(33, &body[0][0], 2);
-            float air[2][4] = {};
-            SkySeen(air[0], air[1], p.sky);
-            d->SetPixelShaderConstantF(35, &air[0][0], 2);
             d->DrawIndexedPrimitive(D3DPT_TRIANGLESTRIP, 0, 0, m.verts, m.start, m.prims);
+        }
         }
         const TrackVertex* fv = nullptr;
         if (const int fn = WakeBuild(p.view, WaterClock(), fv)) {
@@ -1065,7 +1114,10 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* sr
         }
     }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    d->SetRenderTarget(0, g_lit.surf);   // the picture is read again from here on
+    d->SetPixelShaderConstantF(0, &keep[0][0], 7);
+    Sampler(d, 0, src);
     d->SetVertexShader(g_vs);
     d->SetVertexDeclaration(g_decl);
 }
@@ -1098,6 +1150,8 @@ void Haze(IDirect3DDevice9* d, const CamView& cv) {
     if (air) {
         const float size[4] = {(float)g_air.w, (float)g_air.h, 1.0f / g_air.w, 1.0f / g_air.h}, none[4] = {};
         d->SetPixelShaderConstantF(21, size, 1);
+        const float lit[4] = {g_look.arena > 0 ? 0.0f : 0.30f, 0, 0, 0};
+        d->SetPixelShaderConstantF(23, lit, 1);
         if (!g_beams) d->SetPixelShaderConstantF(16, none, 1);
         if (!thick) { const float no[2][4] = {}; d->SetPixelShaderConstantF(12, no[0], 1); d->SetPixelShaderConstantF(14, no[0], 1); }
         Pass(d, g_air.surf, g_air.w, g_air.h, g_psAir[which]);
@@ -1142,6 +1196,42 @@ void GapsMake() {
         }
     }
 }
+// Woods: the light through real leaves instead (canopy.h). Worked out once, beside the game (a quarter of a second); until then the picture above.
+constexpr int kLeaves = 1024, kLeavesLow = 64;
+std::vector<uint32_t> g_leavesPic;   // as the texture holds it
+std::vector<float> g_leavesLow;   // ... small, for how much of it falls on the rider
+std::atomic<int> g_leavesReady{0};             // 1 at work, 2 there
+bool LeavesHere() { return g_look.wide <= 3000; }
+std::vector<uint32_t> GapsPixels(const std::vector<float>& pic) {
+    std::vector<uint32_t> out(pic.size());
+    for (size_t i = 0; i < pic.size(); ++i) out[i] = 0xFF000000u | (uint32_t)(pic[i] * 255) * 0x010101u;
+    return out;
+}
+void LeavesMake() {
+    if (int none = 0; !g_leavesReady.compare_exchange_strong(none, 1)) return;
+    std::thread([] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        const DWORD t = GetTickCount();
+        const std::vector<float> pic = canopy::Make(kLeaves);
+        g_leavesPic = GapsPixels(pic);
+        constexpr int k = kLeaves / kLeavesLow;
+        g_leavesLow.assign(kLeavesLow * kLeavesLow, 0.0f);
+        for (int y = 0; y < kLeaves; ++y) for (int x = 0; x < kLeaves; ++x) g_leavesLow[y / k * kLeavesLow + x / k] += pic[y * kLeaves + x] / (k * k);
+        g_leavesReady = 2;
+        float mean = 0;
+        for (float v : g_leavesLow) mean += v / g_leavesLow.size();
+        Log("light through leaves: made in %lu ms, %.0f %% of the ground in the sun", GetTickCount() - t, mean * 100);
+    }).detach();
+}
+IDirect3DTexture9* GapsTexture(IDirect3DDevice9* d, const std::vector<uint32_t>& pic, int n) {
+    IDirect3DTexture9* t = nullptr;
+    if (FAILED(d->CreateTexture(n, n, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, nullptr))) return nullptr;
+    D3DLOCKED_RECT r{};
+    if (FAILED(t->LockRect(0, &r, nullptr, 0))) { t->Release(); return nullptr; }
+    for (int y = 0; y < n; ++y) std::memcpy((uint8_t*)r.pBits + y * r.Pitch, &pic[(size_t)y * n], n * 4);
+    t->UnlockRect(0);
+    return t;
+}
 void GapsAxes(const float toSun[3], float U[3], float V[3]) {   // across the beams; never flatter than about 45 degrees: long streaks are no spots
     float l[3] = {toSun[0], std::max(toSun[1], 0.1f) + 0.55f, toSun[2]};
     float n = 1 / std::sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
@@ -1151,18 +1241,21 @@ void GapsAxes(const float toSun[3], float U[3], float V[3]) {   // across the be
     U[0] *= n; U[1] *= n;
     V[0] = l[1] * U[2] - l[2] * U[1]; V[1] = l[2] * U[0] - l[0] * U[2]; V[2] = l[0] * U[1] - l[1] * U[0];
 }
-float GapsSway(int axis) { const float t = WaterClock(); return (axis ? std::sin(t * 0.43f + 1) : std::sin(t * 0.31f)) * 0.004f; }   // the crowns move a little
-void Dapple(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src) {
+float GapsSway(int axis) { const float t = WaterClock(); return (axis ? std::sin(t * 0.43f + 1) : std::sin(t * 0.31f)) * 6.8f / g_look.wide; }   // the crowns move a little
+// the gaps' picture bound as sampler 2, and PS_Dapple's and PS_Sunlit's constants
+bool Gaps(IDirect3DDevice9* d, const RelightParams& p) {
     static bool fail = false;
-    if (fail) return;
-    if (!g_psDapple && FAILED(d->CreatePixelShader(kPsDapple, &g_psDapple))) { g_psDapple = nullptr; fail = true; return; }
+    if (fail) return false;
     if (!g_gaps) {
         GapsMake();
-        if (FAILED(d->CreateTexture(kGaps, kGaps, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_gaps, nullptr))) { g_gaps = nullptr; fail = true; return; }
-        D3DLOCKED_RECT r{};
-        if (FAILED(g_gaps->LockRect(0, &r, nullptr, 0))) { Rel(g_gaps); fail = true; return; }
-        for (int y = 0; y < kGaps; ++y) for (int x = 0; x < kGaps; ++x) ((uint32_t*)((uint8_t*)r.pBits + y * r.Pitch))[x] = 0xFF000000u | (uint32_t)(g_gapsPic[y * kGaps + x] * 255) * 0x010101u;
-        g_gaps->UnlockRect(0);
+        g_gaps = GapsTexture(d, GapsPixels(g_gapsPic), kGaps);
+        if (!g_gaps) { fail = true; return false; }
+        LeavesMake();
+    }
+    const bool leaves = LeavesHere();
+    if (!g_leaves && g_leavesReady == 2) {   // (on open ground too: under its trees)
+        static bool off = false;
+        if (!off) { g_leaves = GapsTexture(d, g_leavesPic, kLeaves); off = !g_leaves; }
     }
     const CamView& c = p.view;
     const float* ax[3] = {c.right, c.up, c.fwd};
@@ -1178,15 +1271,21 @@ void Dapple(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src)
     const float warm[3] = {1.0f, 0.92f, 0.72f};
     for (int i = 0; i < 3; ++i) k[2][i] = warm[i] * (0.55f + 0.45f * std::min(p.sun[i], 1.2f));
     k[2][3] = g_look.spots;
-    k[3][0] = g_look.beams; k[3][1] = 1300; k[3][2] = g_look.wide > 2000 ? 1.6f : 0.0f; k[3][3] = g_look.wide > 2000 ? 9000.0f : 3400.0f;
+    k[3][0] = g_look.beams; k[3][1] = 1300; k[3][2] = leaves ? 0.0f : 1.6f; k[3][3] = leaves ? 7500.0f : 12000.0f;
     d->SetPixelShaderConstantF(7, &k[0][0], 4);
-    Sampler(d, 0, src);
-    Sampler(d, 1, g_depth, false);
-    Sampler(d, 2, g_gaps);
+    Sampler(d, 2, leaves && g_leaves ? g_leaves : g_gaps);
     d->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
     d->SetSamplerState(2, D3DSAMP_MAXMIPLEVEL, 0);
     d->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
     d->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    return true;
+}
+// the beams in the air
+void Dapple(IDirect3DDevice9* d, const RelightParams& p) {
+    static bool fail = false;
+    if (fail || !Gaps(d, p)) return;
+    if (!g_psDapple && FAILED(d->CreatePixelShader(kPsDapple, &g_psDapple))) { g_psDapple = nullptr; fail = true; return; }
+    Sampler(d, 1, g_depth, false);
     const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
         {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD}, {D3DRS_SRCBLENDALPHA, D3DBLEND_DESTALPHA},
         {D3DRS_DESTBLENDALPHA, D3DBLEND_SRCALPHA}, {D3DRS_COLORWRITEENABLE, 0xF}};
@@ -1194,6 +1293,76 @@ void Dapple(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src)
     Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psDapple);
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+}
+// ---- shadows of the world and the pockets of light on it (PS_Sunlit), at full size onto the picture ----
+bool g_riderLit = false, g_smallNow = false;   // the riders have had the light place by place; g_small is this picture, before our own shadows
+void Sunlit(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, const SunMaps* maps) {
+    static bool fail = false;
+    const bool spots = g_look.level && !p.onlyTracks && g_look.spots > 0 && !TestOff(kOffPockets);
+    if (fail || (!maps && !spots)) return;
+    if ((!g_psSunlit && FAILED(d->CreatePixelShader(kPsSunlit, &g_psSunlit))) || (!g_psSunFirst && FAILED(d->CreatePixelShader(kPsSunFirst, &g_psSunFirst))) || (!g_psSunEdge && FAILED(d->CreatePixelShader(kPsSunEdge, &g_psSunEdge))) || (!g_psSunlitAll && FAILED(d->CreatePixelShader(kPsSunlitAll, &g_psSunlitAll)))) { fail = true; return; }
+    if (!g_sunFirst[0].Make(d, g_lit.w, g_lit.h, D3DFMT_A8R8G8B8) || !g_sunFirst[1].Make(d, g_lit.w, g_lit.h, D3DFMT_A8R8G8B8) || !g_small.Make(d, g_lit.w, g_lit.h, pic.fmt) || FAILED(d->StretchRect(pic.surf, nullptr, g_small.surf, nullptr, D3DTEXF_LINEAR))) return;
+    g_smallNow = true;
+    if (!Gaps(d, p)) return;
+    if (!spots) { const float none[4] = {}; d->SetPixelShaderConstantF(9, none, 1); }
+    const bool wood = spots && LeavesHere();   // edges nearly everywhere: worked out for every pixel; elsewhere only round the edges
+    float k[11][4] = {};
+    if (maps) {
+        const CamView& c = p.view;
+        const float* ax[3] = {c.right, c.up, c.fwd};
+        for (int w = 0; w < 2; ++w) for (int r = 0; r < 3; ++r) {
+            const float* m = maps->rows[w][r];
+            float* o = k[w * 3 + r];
+            for (int i = 0; i < 3; ++i) o[i] = m[0] * ax[i][0] + m[1] * ax[i][1] + m[2] * ax[i][2];
+            o[3] = m[0] * c.pos[0] + m[1] * c.pos[1] + m[2] * c.pos[2] + m[3];
+        }
+        const float left[4] = {0.40f, 0.45f, 0.54f, p.shade * maps->k}, how[4] = {2.6f / maps->size, 1.5f / maps->size, 11800, p.lite && !PhotoActive() ? 0.0f : 1.0f}, bias[4] = {3.2f / maps->depth, 16.0f / maps->depth, 0, 0};
+        std::memcpy(k[6], left, 16); std::memcpy(k[7], how, 16); std::memcpy(k[8], bias, 16);
+        for (int w = 0; w < 2; ++w) Sampler(d, 3 + w, maps->map[w]);
+    }
+    k[8][2] = 1.0f / g_lit.w; k[8][3] = 1.0f / g_lit.h;
+    if (g_leaves && !wood && g_look.wide > 0 && !TestOff(kOffTrees)) {   // (woods have their pockets of light everywhere)
+        k[9][0] = std::max(1.0f, std::round(g_look.wide / 1300)); k[9][1] = 0.76f;
+        Sampler(d, 6, g_leaves);
+        d->SetSamplerState(6, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+        d->SetSamplerState(6, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+        d->SetSamplerState(6, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    }
+    if (float v[3] = {}; !PhotoActive() && CameraRiderVelocity(v)) {   // as fast as he goes the leaves' light runs together on him: else it flickered
+        const float way = std::hypot(std::hypot(v[0], v[1]), v[2]) / 60 / 1.7f;
+        k[9][2] = std::clamp(std::log2(std::max(way * 0.5f, 1.0f)), 0.0f, 2.6f);
+    }
+    k[9][3] = wood && g_leaves && maps ? 0.85f : 0.0f;
+    k[10][0] = p.riderShade; k[10][1] = spots ? g_look.spots * (LeavesHere() ? 0.95f : 0.5f) : 0.0f; k[10][2] = 2.0f / pic.w; k[10][3] = 2.0f / pic.h;
+    d->SetPixelShaderConstantF(11, &k[0][0], 11);
+    Sampler(d, 0, g_small.tex);
+    Sampler(d, 1, g_depth, false);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    if (!wood) {
+        Pass(d, g_sunFirst[0].surf, g_lit.w, g_lit.h, g_psSunFirst);
+        Sampler(d, 5, g_sunFirst[0].tex, false);
+        Pass(d, g_sunFirst[1].surf, g_lit.w, g_lit.h, g_psSunEdge);
+        Sampler(d, 5, g_sunFirst[1].tex);
+    }
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, FALSE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+        {D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR}, {D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR}, {D3DRS_COLORWRITEENABLE, 0x7}};
+    for (const auto& e : b) d->SetRenderState(e.s, e.v);
+    IDirect3DSurface9* ds = RiderStencil(d);   // the riders are lit by themselves
+    Pass(d, pic.surf, pic.w, pic.h, wood ? g_psSunlitAll : g_psSunlit);
+    static bool noRider = false;
+    if (ds && !noRider && !TestOff(kOffRider)) {
+        if (!g_psSunRider && FAILED(d->CreatePixelShader(kPsSunRider, &g_psSunRider))) { g_psSunRider = nullptr; noRider = true; }
+        else {
+            d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+            Pass(d, pic.surf, pic.w, pic.h, g_psSunRider);
+            g_riderLit = true;
+        }
+    }
+    RiderStencilEnd(d, ds);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    for (DWORD s = 2; s < 7; ++s) d->SetTexture(s, nullptr);
+    Sampler(d, 0, pic.tex);
 }
 // ---- floodlights (PS_Arena) ----
 constexpr float kLampX = 1500, kLampZ = 1150;   // inches from one to the next; every other row half a step on
@@ -1204,7 +1373,7 @@ void Arena(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src, 
         (!g_psGlowAdd && FAILED(d->CreatePixelShader(kPsGlowAdd, &g_psGlowAdd)))) { fail = true; return; }
     const CamView& c = p.view;
     const auto part = [](float v, float wide) { return v - std::floor(v / wide) * wide; };
-    const float k[5][4] = {{g_look.lamp[0], g_look.lamp[1], g_look.lamp[2], g_look.arena}, {c.pos[1] - p.floor, 1 / kLampX, 1 / kLampZ, 0.085f * g_look.beam},
+    const float k[5][4] = {{g_look.lamp[0], g_look.lamp[1], g_look.lamp[2], g_look.arena}, {c.pos[1] - p.floor, 1 / kLampX, 1 / kLampZ, 0.20f * g_look.beam},
                            {c.right[0], c.right[1], c.right[2], part(c.pos[0], kLampX)}, {c.up[0], c.up[1], c.up[2], p.lite ? 5.0f : 8.0f}, {c.fwd[0], c.fwd[1], c.fwd[2], part(c.pos[2], kLampZ * 2)}};
     d->SetPixelShaderConstantF(16, &k[0][0], 5);
     g_beams = g_look.beam > 0;
@@ -1213,37 +1382,130 @@ void Arena(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src, 
     // the lamps' own glow: what is bright high up over the floor, softened, more of it downwards
     const UINT w = std::max(1u, W / 6), h = std::max(1u, H / 6);
     const bool glow = !p.rays.on && g_rayA.Make(d, w, h, D3DFMT_A8R8G8B8) && g_rayB.Make(d, w, h, D3DFMT_A8R8G8B8);
-    if (glow) {
-        Pass(d, g_rayA.surf, w, h, g_psLampMask);
-        float c0[4];
-        d->GetPixelShaderConstantF(0, c0, 1);
-        const float wide[2] = {1.6f, 3.4f};
-        for (float r : wide) {
-            const float a[4] = {r / w, 0, 0, 0}, b[4] = {0, r * 1.5f / h, 0, 0};
-            Sampler(d, 0, g_rayA.tex);
-            d->SetPixelShaderConstantF(0, a, 1);
-            Pass(d, g_rayB.surf, w, h, g_psBlur);
-            Sampler(d, 0, g_rayB.tex);
-            d->SetPixelShaderConstantF(0, b, 1);
-            Pass(d, g_rayA.surf, w, h, g_psBlur);
-        }
-        d->SetPixelShaderConstantF(0, c0, 1);
-        Sampler(d, 0, src);
-    }
     const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
         {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD}, {D3DRS_SRCBLENDALPHA, D3DBLEND_DESTALPHA},
         {D3DRS_DESTBLENDALPHA, D3DBLEND_SRCALPHA}, {D3DRS_COLORWRITEENABLE, 0xF}};
     for (const auto& e : b) d->SetRenderState(e.s, e.v);
     Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psArena);
     if (glow) {
-        Sampler(d, 0, g_rayA.tex);
-        d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
-        Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psGlowAdd);
-        d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        Pass(d, g_rayA.surf, w, h, g_psLampMask);
+        float c0[4];
+        d->GetPixelShaderConstantF(0, c0, 1);
+        const float wide[3] = {1.6f, 3.4f, 8.0f};   // close round it, and a wide faint one that fills the hall
+        for (int i = 0; i < 3; ++i) {
+            const float r = wide[i], a[4] = {r / w, 0, 0, 0}, b[4] = {0, r * 1.5f / h, 0, 0};
+            Sampler(d, 0, g_rayA.tex);
+            d->SetPixelShaderConstantF(0, a, 1);
+            Pass(d, g_rayB.surf, w, h, g_psBlur);
+            Sampler(d, 0, g_rayB.tex);
+            d->SetPixelShaderConstantF(0, b, 1);
+            Pass(d, g_rayA.surf, w, h, g_psBlur);
+            if (!i) continue;
+            const float much[4] = {i == 1 ? 0.85f : 0.60f, 0, 0, 0};
+            d->SetPixelShaderConstantF(21, much, 1);
+            Sampler(d, 0, g_rayA.tex);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
+            Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psGlowAdd);
+            d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+            d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        }
+        d->SetPixelShaderConstantF(0, c0, 1);
     }
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
     Sampler(d, 0, src);
+}
+// ---- the lamps: a glow, a star, and the lens' discs and ring for the brightest (PS_Lamp) ----
+void LampFlares(IDirect3DDevice9* d, const RelightParams& p, float aspect) {
+    static bool fail = false;
+    if (fail || g_look.arena <= 0) return;   // by day they are off, and their meshes needn't be read
+    const std::vector<Lamp>& all = LampsHere();
+    if (all.empty()) return;
+    if ((!g_vsLamp && FAILED(d->CreateVertexShader(kVsLamp, &g_vsLamp))) || (!g_psLamp && FAILED(d->CreatePixelShader(kPsLamp, &g_psLamp)))) { fail = true; return; }
+    struct Seen { float x, y, z, r, b; const Lamp* l; };
+    static std::vector<Seen> in;
+    in.clear();
+    const CamView& c = p.view;
+    const float tanY = p.tanX / aspect;
+    for (const Lamp& l : all) {
+        const float v[3] = {l.at[0] - c.pos[0], l.at[1] - c.pos[1], l.at[2] - c.pos[2]}, z = v[0] * c.fwd[0] + v[1] * c.fwd[1] + v[2] * c.fwd[2];
+        if (z < 150) continue;
+        const float x = (v[0] * c.right[0] + v[1] * c.right[1] + v[2] * c.right[2]) / (z * p.tanX), y = (v[0] * c.up[0] + v[1] * c.up[1] + v[2] * c.up[2]) / (z * tanY);
+        if (std::fabs(x) > 1.02f || std::fabs(y) > 1.02f) continue;   // its own place out of the picture: nothing to tell by whether it is hidden
+        const float edge = std::min({(1.02f - std::fabs(x)) * 12, (1.02f - std::fabs(y)) * 12, (z - 150) / 250, 1.0f}), r = l.size / (z * tanY);
+        in.push_back({x, y, z, r, edge * std::clamp(r * 14, 0.15f, 1.0f), &l});
+    }
+    std::sort(in.begin(), in.end(), [](const Seen& a, const Seen& b) { return a.r > b.r; });
+    struct V { float x, y, z, u, v, kind, none, cu, cv, cz, r, g, b; };
+    static std::vector<V> out;
+    out.clear();
+    int taken = 0;
+    const size_t most = p.lite ? 16 : 28;
+    // which of them shine, and which show in the lens, comes and goes over a quarter of a second
+    static std::vector<float> star, ghost;
+    static std::vector<uint8_t> wantStar, wantGhost;
+    static DWORD at = 0;
+    const DWORD now = GetTickCount();
+    const float step = std::min((now - at) / 1000.0f, 0.1f) * 4;
+    at = now;
+    if (star.size() != all.size()) { star.assign(all.size(), 0.0f); ghost.assign(all.size(), 0.0f); }
+    wantStar.assign(all.size(), 0); wantGhost.assign(all.size(), 0);
+    static std::vector<Seen> kept;
+    kept.clear();
+    for (const Seen& s : in) {   // a bank of lamps: one star for those that stand together (one that shines already keeps on a little longer)
+        const size_t me = s.l - all.data();
+        const float room = star[me] > 0.5f ? 0.8f : 1.0f;
+        bool near_ = false;
+        for (const Seen& k : kept) near_ = near_ || (std::fabs(k.x - s.x) < 0.030f * room && std::fabs(k.y - s.y) < 0.045f * room);
+        if (near_) continue;
+        kept.push_back(s);
+        wantStar[me] = 1; wantGhost[me] = taken++ < 4;
+        if (kept.size() >= most) break;
+    }
+    float sum = 0;
+    for (size_t i = 0; i < all.size(); ++i) {
+        star[i] = std::clamp(star[i] + (wantStar[i] ? step : -step), 0.0f, 1.0f);
+        ghost[i] = std::clamp(ghost[i] + (wantGhost[i] ? step : -step), 0.0f, 1.0f);
+        sum += star[i];
+    }
+    const float crowd = 1.0f / std::sqrt(std::max(1.0f, sum / 6.0f));   // many at once: each a little less
+    const auto quad = [&](const Seen& s, float x, float y, float half, float kind, const float rgb[3]) {
+        const float w = half / aspect, cu = s.x * 0.5f + 0.5f, cvv = 0.5f - s.y * 0.5f, near_ = s.z - std::max(s.l->size * 1.5f, 90.0f);
+        const float q[4][2] = {{-1, 1}, {1, 1}, {-1, -1}, {1, -1}};
+        for (int i : {0, 1, 2, 2, 1, 3}) out.push_back({x + q[i][0] * w, y + q[i][1] * half, 0, q[i][0], q[i][1], kind, 0, cu, cvv, near_, rgb[0], rgb[1], rgb[2]});
+    };
+    for (const Seen& s : in) {
+        const size_t me = s.l - all.data();
+        if (star[me] < 0.01f) continue;
+        float rgb[3];
+        for (int i = 0; i < 3; ++i) rgb[i] = (0.35f + 0.65f * s.l->rgb[i]) * (g_look.arena > 0 ? 0.5f + 0.5f * g_look.lamp[i] : 1.0f) * s.b * star[me] * crowd * 0.55f;
+        quad(s, s.x, s.y, std::clamp(s.r * 3.2f, 0.10f, 0.55f), 0, rgb);
+        if (ghost[me] < 0.01f) continue;
+        static const struct { float at, size, b, tint[3], kind; } kGhost[] = {{0.42f, 0.045f, 0.16f, {1, 0.9f, 0.7f}, 1}, {0.66f, 0.10f, 0.08f, {0.75f, 1, 0.85f}, 1},
+            {1.28f, 0.17f, 0.07f, {0.75f, 0.85f, 1}, 1}, {1.55f, 0.065f, 0.15f, {1, 0.8f, 0.65f}, 1}, {1.95f, 0.42f, 0.07f, {1, 1, 1}, 2}};
+        for (const auto& g : kGhost) {
+            float t[3];
+            for (int i = 0; i < 3; ++i) t[i] = rgb[i] * g.b * g.tint[i] * 1.4f * ghost[me];
+            quad(s, s.x * (1 - g.at), s.y * (1 - g.at), g.size, g.kind, t);
+        }
+    }
+    if (g_test.on) { static DWORD at = 0; if (GetTickCount() - at > 3000) { at = GetTickCount(); Log("lamp test: %d ahead, %d drawn", (int)in.size(), (int)kept.size()); } }
+    if (out.empty()) return;
+    d->SetRenderTarget(0, g_lit.surf);
+    Sampler(d, 1, g_depth, false);
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, FALSE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+        {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_COLORWRITEENABLE, 0x7}};
+    for (const auto& e : b) d->SetRenderState(e.s, e.v);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE3(1) | D3DFVF_TEXCOORDSIZE3(2));
+    d->SetVertexShader(g_vsLamp);
+    d->SetPixelShader(g_psLamp);
+    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)out.size() / 3, out.data(), sizeof(V));
+    d->SetVertexShader(g_vs);
+    d->SetVertexDeclaration(g_decl);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
 }
 bool StateBlock(IDirect3DDevice9* d) {
     if (!d || !Shaders(d)) return false;
@@ -1258,6 +1520,7 @@ float PhotoFxArena(const float at[3]) {   // as LampPool in photo.hlsl
     const float a = 1 - u * u, b = 1 - v * v;
     return a * a * b * b * g_look.arena;
 }
+bool PhotoFxRiderLit() { return g_riderLit; }
 float PhotoFxPocket(const float at[3], const float toSun[3]) {
     if (!g_look.level || g_look.spots <= 0) return 0;
     GapsMake();
@@ -1268,6 +1531,8 @@ float PhotoFxPocket(const float at[3], const float toSun[3]) {
         const float x = (at[0] * w[a][0] + (at[1] + 30) * w[a][1] + at[2] * w[a][2]) / g_look.wide + GapsSway(a);
         t[a] = (int)((x - std::floor(x)) * kGaps) & (kGaps - 1);
     }
+    if (LeavesHere() && g_leavesReady == 2)   // (he is as wide as several leaves)
+        return std::clamp(g_leavesLow[t[1] * kLeavesLow / kGaps * kLeavesLow + t[0] * kLeavesLow / kGaps] * 1.5f - 0.1f, 0.0f, 1.0f) * std::min(g_look.spots, 1.0f);
     return g_gapsPic[t[1] * kGaps + t[0]] * std::min(g_look.spots, 1.0f);
 }
 
@@ -1319,7 +1584,11 @@ int PhotoFxSunProbe(IDirect3DDevice9* d, const float (*uv)[2], int w, int h, uin
         d->SetPixelShaderConstantF(0, &k[0][0], 2);
     }
     d->SetPixelShader(which == kProbeDepth ? g_psDepthProbe : g_psSunProbe);
-    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)v.size() / 3, v.data(), sizeof(V));
+    if (which == 1 && g_smallNow) {   // the lower half of the places: as they were before our own shadows and pockets
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)v.size() / 6, v.data(), sizeof(V));
+        Sampler(d, 0, g_small.tex);
+        d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)v.size() / 6, v.data() + v.size() / 2, sizeof(V));
+    } else d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)v.size() / 3, v.data(), sizeof(V));
     SbApply(g_rideSb);
     if (rt) { d->SetRenderTarget(0, rt); rt->Release(); }
     d->SetViewport(&vp);
@@ -1329,7 +1598,7 @@ int PhotoFxSunProbe(IDirect3DDevice9* d, const float (*uv)[2], int w, int h, uin
 }
 
 bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
-    g_litUsed = false;
+    g_litUsed = g_riderLit = g_smallNow = false;
     if (!d || !g_depth || !Shaders(d) || (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
         if (!g_rideSb) g_rideSb = nullptr;
         return false;
@@ -1346,6 +1615,9 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
     // (user 2026-12-27: a race's start at 1080p ran at 41 fps, the card 16 ms a frame).
     const UINT div = std::max(2u, (rd.Height + 180) / 360) + (p.lite ? 1 : 0) + (RideBlurGuardRough() && !PhotoActive() ? 1 : 0), hw = std::max(1u, rd.Width / div), hh = std::max(1u, rd.Height / div);
     if (!g_lit.Make(d, hw, hh, LightFormat(d)) || (!ours && !CopyTarget(d, rt, rd, g_scene))) return false;
+    SunMaps maps;
+    if (!p.onlyTracks) SunMapSeen();
+    const bool shade = p.shade > 0.01f && !p.onlyTracks && !TestOff(kOffShade) && SunMapDraw(d, p.view, p.shadeDir, maps);
     D3DVIEWPORT9 vp{};
     d->GetViewport(&vp);
     SbCapture(g_rideSb);
@@ -1371,6 +1643,7 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
                            {div % 2 ? 0.0f : 0.5f / rd.Width, div % 2 ? 0.0f : 0.5f / rd.Height, 1.0f / hw, 1.0f / hh},
                            {(float)rd.Width, (float)rd.Height, div % 2 ? 0.5f / rd.Width : 0.0f, div % 2 ? 0.5f / rd.Height : 0.0f}};
     d->SetPixelShaderConstantF(0, &c[0][0], 7);
+    Sunlit(d, p, ours ? g_rideScene : g_scene, shade ? &maps : nullptr);
     if (ao > 0) {
         const UINT aw = g_ao[0].w, ah = g_ao[0].h;
         const float half[4] = {0, 0, 1.0f / aw, 1.0f / ah}, across[4] = {0, 0, 1.0f / aw, 0}, down[4] = {0, 0, 0, 1.0f / ah};
@@ -1408,11 +1681,12 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
     if (plain && ao <= 0) d->Clear(0, nullptr, D3DCLEAR_TARGET, 0x80000000, 1.0f, 0);
     else Pass(d, g_lit.surf, hw, hh, plain ? g_psRelightAo : g_psRelight);
     if (g_relief) d->SetRenderTarget(1, nullptr);
-    if (p.water || p.tracks) OnGround(d, p, ours ? g_rideScene.tex : g_scene.tex, aspect);
-    if (g_look.level && !p.onlyTracks && (g_look.spots > 0 || g_look.beams > 0) && !TestOff(kOffPockets)) Dapple(d, p, ours ? g_rideScene.tex : g_scene.tex);
+    if (p.water || p.tracks) OnGround(d, p, ours ? g_rideScene : g_scene, aspect);
+    if (g_look.level && !p.onlyTracks && g_look.beams > 0 && !TestOff(kOffPockets)) Dapple(d, p);
     g_beams = false;
     if (g_look.level && !p.onlyTracks && g_look.arena > 0 && !TestOff(kOffArena)) Arena(d, p, ours ? g_rideScene.tex : g_scene.tex, rd.Width, rd.Height);
     if (g_look.level && !p.onlyTracks && (g_look.hazeMost > 0 || g_beams)) Haze(d, p.view);
+    if (!p.onlyTracks && !TestOff(kOffArena)) LampFlares(d, p, aspect);
     if (p.rays.on) Rays(d, ours ? g_rideScene.tex : g_scene.tex, rd.Width, rd.Height, p.rays);
     g_litUsed = true;
     if (!ours) {   // photo mode: onto the picture now
@@ -1421,7 +1695,7 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
         Sampler(d, 1, nullptr);
         Sampler(d, 4, g_lit.tex);
         Sampler(d, 5, g_relief ? g_shift.tex : nullptr);
-        const float br[4] = {1, 0, g_relief ? 2.0f : 1.0f, 0}, fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 0, 0};
+        const float br[4] = {1, 0, g_relief ? 2.0f : 1.0f, SoftFar(d, false, true) ? (float)g_lit.w : 0.0f}, fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 0, 0};
         if (g_relief) Sampler(d, 0, g_scene.tex);
         d->SetPixelShaderConstantF(23, fx, 1);
         PictureConstants(d, br, true);
@@ -1814,7 +2088,7 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
         d->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
         d->SetSamplerState(2, D3DSAMP_MAXMIPLEVEL, 0);
         d->SetSamplerState(2, D3DSAMP_MIPMAPLODBIAS, 0);
-        const float fx[4] = {1.0f / W, 1.0f / H, fxaa ? 1.0f : 0.0f, debug ? 1.0f : 0.0f}, br[4] = {bright, g_dustUsed ? 1.0f : 0.0f, LitLevel(), 0};
+        const float fx[4] = {1.0f / W, 1.0f / H, fxaa ? 1.0f : 0.0f, debug ? 1.0f : 0.0f}, br[4] = {bright, g_dustUsed ? 1.0f : 0.0f, LitLevel(), SoftFar(d, fxaa, g_litUsed) ? (float)g_lit.w : 0.0f};
         Sampler(d, 4, lit);
         Sampler(d, 5, g_litUsed && g_relief ? g_shift.tex : nullptr);
         g_litUsed = false;
@@ -1826,7 +2100,6 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
             d->SetRenderState(D3DRS_STENCILENABLE, TRUE);
             d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_NOTEQUAL);
         }
-        SoftFar(d, fxaa);
         Pass(d, out, W, H, g_psRideComposite);
         SoftFar(d, false);
         if (mask) {

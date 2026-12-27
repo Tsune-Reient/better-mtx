@@ -10,7 +10,9 @@ struct PlaceLook {
     float haze[3] = {1, 1, 1}, hazeMost = 0;              // its colour in the shade; how much of it at the most (0 none)
     float hazeFar = 6000, hazeSky = 0, hazeSun = 0;       // inches until two thirds of that; on the sky at the horizon 0..1; the sun's glow in it
     float spots = 0, beams = 0;                           // sun through gaps in the leaves: how much brighter it makes the ground, and the air (PS_Dapple)
-    float wide = 1100;                                    // inches until the gaps repeat: 1100 leaves, about 5000 the soft light between clouds, for open ground
+    float wide = 1100;                                    // inches until the gaps repeat: up to 3000 light through leaves (canopy.h), about 5000 the soft light between clouds, for open ground
+    float crisp = 1;                                      // Surface Detail's bumps, grain and shine on the ground and walls: 1 as made
+    float sunAt = 0, sunUp = 0, shade = 0.75f; bool overcast = false;            // where its sky has the sun: degrees round from +z to +x, and up (0: not known, none); how deep the shadows it throws are
     // An arena at night or under a roof (PS_Arena): how much the floodlights make of it 0..1, how much they show in the air, their colour
     float arena = 0, beam = 0, lamp[3] = {1.0f, 0.98f, 0.94f};
     // Ground Fog (fog.cpp): how thick it lies here by itself (0 none; 1 hides two thirds of what is 25 m off), its height (inches), how it drifts
