@@ -9,8 +9,10 @@
 #include "keys.h"
 
 #include <atomic>
+#include <utility>
 
 #include "log.h"
+#include "test.h"
 
 namespace {
 
@@ -71,6 +73,14 @@ LRESULT CALLBACK GetMsgHook(int code, WPARAM wp, LPARAM lp) {
 
 }  // namespace
 
+void KeysTestDown(int vk) { Set(vk, true); }
+void KeysCheck() {
+    if (g_test.on && g_test.stuck == 2) return;   // as it was, for comparison
+    const bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;   // (the table has the buttons as they act, Windows answers for the real ones)
+    for (int vk = 1; vk < 0xFF; ++vk)
+        if (KeyDown(vk) && !(GetAsyncKeyState(swapped && vk <= 2 ? 3 - vk : vk) & 0x8000)) { Set(vk, false); Log("keys: %02X was let go unseen", vk); }
+}
+
 void KeysInstall(HWND w) {
     if (g_hook || !w) return;
     const DWORD tid = GetWindowThreadProcessId(w, nullptr);
@@ -88,6 +98,13 @@ bool KeysFront() {
         return false;
     }
     g_front.store(true, std::memory_order_relaxed);
+    // After a standstill (alt-tab out of fullscreen and back: 3.8 s without a picture) the front was lost and won again unseen, and Alt, let go in the
+    // other program, stayed down for good (user 2026-12-28: "my game lost input").
+    // A mouse button let go outside the window isn't told either: asked once a second while one counts as held.
+    static DWORD asked = 0, checked = 0;
+    const DWORD now = GetTickCount(), gap = now - std::exchange(asked, now);
+    const bool mouse = KeyDown(VK_LBUTTON) || KeyDown(VK_RBUTTON) || KeyDown(VK_MBUTTON) || KeyDown(VK_XBUTTON1) || KeyDown(VK_XBUTTON2);
+    if (gap > 400 || (mouse && now - checked > 1000)) { checked = now; KeysCheck(); }
     return true;
 }
 

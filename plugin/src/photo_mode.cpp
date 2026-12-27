@@ -182,6 +182,8 @@ bool g_backLatch = false;      // the Back press that showed the page again isn'
 bool g_resetAsk = false;
 float g_resetAskT = 0;
 int g_releaseFrames = 0;
+DWORD g_releasedAt = 0;
+void HoldInput() { g_releaseFrames = 8; g_releasedAt = GetTickCount(); if (g_test.on && g_test.stuck) KeysTestDown(VK_MENU); }
 CamPose g_pose, g_start;
 float g_target[3];             // the orbit's centre (the rider's middle) and the free camera's tether
 bool g_nearRider = false;
@@ -695,7 +697,7 @@ void TestRideStep() {
     }
     if (step == 15 && t >= p + 6.8f && g_resetAsk) { g_resetAsk = false; EngineRunScript("mtxe_photo_reset_done"); }
     if (step == 15 && t >= p + 7.0f) { step = 16; pose(9); }                     // left with a pose on: Leave puts it back
-    if (step == 16 && t >= p + 7.5f) { step = 17; g_exitPending = true; Log("photo test: leaving with a pose"); }
+    if (step == 16 && t >= p + 7.5f) { step = 17; EngineRunScript("mtxe_photo_back"); Log("photo test: leaving with a pose, as Back does"); }
     if (step == 17 && t >= p + 8.0f) { step = 18; Log("photo test: left, rider anim %08X (%d layers; before %08X)", RiderAnim(), RiderAnimLayers(), animBefore); }
     if (step == 18 && t >= p + 9.0f) { step = 19; g_test.startUntil = GetTickCount() + 150; g_test.holdRt = 1; Log("photo test: Start (resume), gas"); }
     if (step == 19 && t >= p + 11.0f) {
@@ -709,7 +711,7 @@ void TestRideStep() {
     if (step == 22 && t >= p + 13.5f) { step = 23; shot("riding again after the poses"); }
     if (step == 23 && t >= p + 14.0f) { step = 24; g_val[O_Rider] = 1; }   // Rider: Hide
     if (step == 24 && t >= p + 14.5f) { step = 25; shot("rider hidden"); }
-    if (step == 25 && t >= p + 15.0f) { step = 26; g_val[O_Rider] = 0; g_exitPending = true; Log("photo test: leaving"); }
+    if (step == 25 && t >= p + 15.0f) { step = 26; g_val[O_Rider] = 0; EngineRunScript("mtxe_photo_back"); Log("photo test: leaving"); }
     // after Rider: Hide, riding again: the bike must be back (user 2026-12-21: it stayed gone)
     if (step == 26 && t >= p + 16.0f) { step = 27; g_test.startUntil = GetTickCount() + 150; g_test.holdRt = 1; Log("photo test: Start (resume), gas"); if (g_test.cam == 0) { CameraSetRideIndex(1); Log("photo test: head camera -> chase"); } }
     if (step == 27 && t >= p + 19.0f) { step = 28; g_test.holdRt = 0; g_test.startUntil = GetTickCount() + 150; Log("photo test: Start (pause)"); }
@@ -1121,13 +1123,17 @@ void PhotoTick() {
     if (!g_active && g_releaseFrames > 0) {
         PadState s = PadsGet(0), s2 = PadsGet(1);
         bool held = (s.connected && (s.buttons || s.lt > 0.2f || s.rt > 0.2f)) || (s2.connected && s2.buttons);
-        if (KeysFront()) for (int vk = 0x08; vk < 0xFF && !held; ++vk) held = vk != VK_LBUTTON && vk != VK_RBUTTON && KeyDown(vk);
+        KeysCheck();
+        if (KeysFront() || (g_test.on && g_test.stuck)) for (int vk = 0x08; vk < 0xFF && !held; ++vk) held = vk != VK_LBUTTON && vk != VK_RBUTTON && KeyDown(vk);
         g_releaseFrames = held ? 8 : g_releaseFrames - 1;
+        // never for good: without an end to it one key that only counted as held kept the game deaf until it was closed (user 2026-12-28)
+        if (held && GetTickCount() - g_releasedAt > 1500 && !(g_test.on && g_test.stuck == 2)) { g_releaseFrames = 0; Log("photo mode: something still counts as held, the game gets its input all the same"); }
+        if (!g_releaseFrames) Log("photo mode: the game has its input again (%lu ms)", GetTickCount() - g_releasedAt);
     }
     if (g_enterPending) {
         g_enterPending = false;
         Enter();
-        if (!g_active) { EngineRunScript("mtxe_photo_failed"); g_page = -1; g_releaseFrames = 8; }   // the pause menu again
+        if (!g_active) { EngineRunScript("mtxe_photo_failed"); g_page = -1; HoldInput(); }   // the pause menu again
         return;
     }
     if (!g_active) return;
@@ -1136,7 +1142,7 @@ void PhotoTick() {
     float dt = g_freq.QuadPart ? (float)(now.QuadPart - g_last.QuadPart) / g_freq.QuadPart : 1.0f / 60;
     g_last = now;
     dt = std::clamp(dt, 0.0f, 0.1f);
-    if (g_exitPending) { Leave(); g_releaseFrames = 8; return; }
+    if (g_exitPending) { Leave(); HoldInput(); return; }
     if (!g_testRun || g_test.photoAt <= 0) Input(dt);
     else if (g_val[O_Mode] == 0) OrbitApply();
     if (g_flash > 0) g_flash = std::max(0.0f, g_flash - dt * 3.0f);
