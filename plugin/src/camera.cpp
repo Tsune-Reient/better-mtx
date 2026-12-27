@@ -46,6 +46,7 @@
 #include "rider_mask.h"
 #include "patches.h"
 #include "photo_engine.h"
+#include "surface.h"
 #include "test.h"
 
 namespace {
@@ -315,6 +316,7 @@ void TestSmooth() {
 
 void __cdecl FrameSetupHook() {   // 0x59C48B: world render starts
     g_worldAt = GetTickCount64();
+    SurfaceFrame();
     if (g_test.on && g_test.cost) LightingCostFrame();
     LookOnBike();
     ApplyOverride();

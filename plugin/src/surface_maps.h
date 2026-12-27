@@ -11,7 +11,7 @@
 #include <vector>
 
 struct SurfacePicture { int w = 0, h = 0; std::vector<uint32_t> px; };   // 0xAARRGGBB
-struct SurfaceStats { float sat = 0, lum = 0, sigma = 0, noise = 0, stripes = 0, holes = 0, print = 0, green = 0, metal = 0, bump = 0, gloss = 0, grain = 0; };
+struct SurfaceStats { float sat = 0, lum = 0, sigma = 0, noise = 0, stripes = 0, holes = 0, print = 0, green = 0, metal = 0, bump = 0, gloss = 0, grain = 0, made = 0; };   // made: by people (painted, sewn, forged, sawn), not dirt, rock or plants
 struct SurfaceMap { int w = 0, h = 0; std::vector<std::vector<uint32_t>> levels; SurfaceStats stats; bool cut = false; };   // cut: leaves, people: cut out, drawn over each other many times
 
 namespace surface_detail {
@@ -86,6 +86,40 @@ inline float Hash(int x, int y, unsigned seed) {   // -1..1
     return ((n ^ (n >> 16)) & 0xFFFF) / 32767.5f - 1.0f;
 }
 
+// Of a texture with holes: how much is hole, how coloured the rest, and how far its holes repeat in rows or columns (a fence, a net: near 1)
+struct Shape { float holes = 0, sat = 0, green = 0, order = 0; };
+inline Shape ShapeOf(const SurfacePicture& p) {
+    Shape s;
+    const int w = p.w, h = p.h;
+    const size_t n = (size_t)w * h;
+    if (w < 8 || h < 8 || p.px.size() < n) return s;
+    Plane a(n);
+    float in = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const uint32_t c = p.px[i];
+        const float r = ((c >> 16) & 255) / 255.0f, g = ((c >> 8) & 255) / 255.0f, b = (c & 255) / 255.0f, hi = std::max(r, std::max(g, b)), lo = std::min(r, std::min(g, b));
+        a[i] = (c >> 24) >= 96 ? 1.0f : 0.0f;
+        in += a[i]; s.sat += a[i] * (hi - lo) / (hi + 0.06f);
+        if (g > r * 1.02f && g > b * 1.08f) s.green += a[i];
+    }
+    s.holes = 1 - in / n;
+    s.sat /= std::max(in, 1.0f); s.green /= std::max(in, 1.0f);
+    const float mean = in / n, var = mean * (1 - mean);
+    if (var < 0.01f) return s;
+    for (int axis = 0; axis < 2; ++axis) {   // the picture against itself, moved: past its first dip, how alike does it get again
+        const int len = axis ? h : w;
+        bool dip = false;
+        for (int m = 2; m <= len / 2; ++m) {
+            float sum = 0;
+            for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) sum += (a[(size_t)y * w + x] - mean) * (a[(size_t)(axis ? (y + m) % h : y) * w + (axis ? x : (x + m) % w)] - mean);
+            const float like = sum / n / var;
+            if (like < 0.25f) dip = true;
+            if (dip) s.order = std::max(s.order, like);
+        }
+    }
+    return s;
+}
+
 inline SurfaceMap Build(const SurfacePicture& in) {
     SurfaceMap out;
     int w = in.w, h = in.h;
@@ -111,13 +145,14 @@ inline SurfaceMap Build(const SurfacePicture& in) {
     for (size_t i = 0; i < n; ++i) if ((in.px[i] >> 24) < 96) L[i] = s.lum;   // a hole's edge is no bump
     Plane D = L;
     Blur(D, w, h, std::max(2, std::min(w, h) / 10));
-    double var = 0, lap = 0, gx2 = 0, gy2 = 0, flat = 0, satVar = 0;
+    double var = 0, lap = 0, lap2 = 0, gx2 = 0, gy2 = 0, flat = 0, satVar = 0;
     for (size_t i = 0; i < n; ++i) { D[i] = L[i] - D[i]; var += D[i] * D[i]; satVar += (sat[i] - s.sat) * (sat[i] - s.sat); }
     s.sigma = (float)std::sqrt(var / n);
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
         const float c = L[(size_t)y * w + x], l = L[(size_t)y * w + (x + w - 1) % w], r = L[(size_t)y * w + (x + 1) % w], u = L[(size_t)((y + h - 1) % h) * w + x], d = L[(size_t)((y + 1) % h) * w + x];
         const float q = std::fabs(c - (l + r + u + d) * 0.25f);
         lap += q;
+        lap2 += q * q;
         flat += q < 0.012f;
         gx2 += (r - l) * (r - l);
         gy2 += (d - u) * (d - u);
@@ -131,8 +166,12 @@ inline SurfaceMap Build(const SurfacePicture& in) {
     // tyres, worn wood and dark cloth are grey too, but grainy or dark (looked through on three levels' textures, test option surfdump).
     s.metal = grey * Step(0.20f, 0.36f, s.lum) * Step(0.008f, 0.025f, s.sigma) * std::max({1 - Step(0.19f, 0.33f, s.noise), lines, Step(0.25f, 0.45f, s.holes)}) * (1 - s.print) > 0.5f ? 1.0f : 0.0f;
     out.cut = s.metal <= 0 && s.holes > 0.25f;
+    // Dirt, rock, bark and leaves are busy all over; letters, cloth and boards are calm with a few hard edges (how even the detail is: 0.72 and more
+    // against 0.61 to 0.72, looked at on 55 of the game's textures).
+    const float even = (float)((lap / n) / (std::sqrt(lap2 / n) + 1e-6));
+    s.made = std::max({1 - Step(0.68f, 0.76f, even), 1 - Step(0.20f, 0.28f, s.noise), s.print, s.metal, Step(0.55f, 0.8f, s.stripes)}) * (1 - leaves);
     s.bump = (0.62f - 0.40f * std::max(s.print, leaves)) * (1 - 0.45f * s.metal) * Step(0.004f, 0.02f, s.sigma);
-    s.gloss = s.metal > 0 ? 0.72f : (0.24f + 0.26f * smooth) * (1 - 0.45f * std::max(s.green, leaves)) + 0.16f * s.print + 0.14f * lines * (1 - s.green);   // (painted ribbed iron)
+    s.gloss = s.metal > 0 ? 0.72f : 0.08f * s.made + (0.24f + 0.26f * smooth) * (1 - 0.45f * std::max(s.green, leaves)) + 0.16f * s.print + 0.14f * lines * (1 - s.green);   // (painted ribbed iron)
     s.grain = (1 - s.metal) * (1 - s.print) * (1 - leaves) * (0.35f + 0.65f * Step(0.2f, 0.5f, s.noise)) * 0.5f;
 
     const float gain = std::min(1.0f / (s.sigma + 0.015f), 16.0f);
@@ -174,7 +213,7 @@ inline SurfaceMap Build(const SurfacePicture& in) {
         X[i] = sx * e; Y[i] = sy * e;
         float g = s.gloss;
         if (s.metal > 0) g *= (1 + 0.22f * D[i]) * (1 - 0.75f * Step(0.25f, 0.5f, sat[i]));   // polished where bright, dull where rusty
-        else g *= 1 - 0.16f * D[i];                                                             // damp and worn where dark
+        else g *= 1 - (0.16f + 0.24f * s.made) * D[i];                                                        // damp and worn where dark
         G[i] = std::clamp(g, 0.02f, 0.98f);
     }
     for (float& v : D) v = std::clamp(v * 0.16f, -0.5f, 0.5f);

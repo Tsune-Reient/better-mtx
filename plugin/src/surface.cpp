@@ -23,26 +23,44 @@
 #include "config.h"
 #include "lighting.h"
 #include "log.h"
+#include "looks.h"
 #include "map_cache.h"
 #include "photo_mode.h"
 #include "ride_blur.h"
 #include "surface_maps.h"
+#include "upscale.h"
 #include "test.h"
 #include "shaders/photo_shaders.h"
+
+namespace {
+SRWLOCK g_changedLock = SRWLOCK_INIT;
+std::vector<const void*> g_changed;
+// Textures the game has just loaded (with a reference each). Their maps and sharper versions are fetched while the track loads, not when each first comes
+// into view (user 2026-12-28: "New textures still take a few seconds before appearing").
+std::vector<IDirect3DTexture9*> g_new;
+bool g_own = false;          // our own textures being filled
+DWORD g_drawThread = 0;      // the one that draws the world
+DWORD g_worldAt = 0;         // when it last did
+DWORD g_since = 0;           // a track's first picture, until all its textures are there
+volatile bool g_hurry = false;   // a track is loading: nobody is riding
+}
 
 namespace {
 
 // ---- maps ----------------------------------------------------------------------------------------------------------
 enum class Has { Nothing, Asked, Map, None };   // None: can't be read, or leaves and people (the game's own shader is enough for them)
-struct Entry { IDirect3DTexture9 *src = nullptr, *map = nullptr; Has has = Has::Nothing; float relief = 1, coat = 0, soil = 0; };   // relief, coat: on a bike (Bodywork)
+struct Entry { IDirect3DTexture9 *src = nullptr, *map = nullptr; Has has = Has::Nothing; float relief = 1, coat = 0, soil = 0, made = 0; IDirect3DTexture9* big = nullptr; int turn = 0; unsigned serial = 0; };   // relief, coat: on a bike (Bodywork)
 constexpr int kSlots = 4096;   // a power of two
 Entry g_maps[kSlots];
 int g_used = 0;
 size_t g_bytes = 0;
-struct Job { IDirect3DTexture9* src; D3DFORMAT fmt; int w, h, pitch; std::vector<uint8_t> raw; SurfaceMap map; };
+size_t g_bigBytes = 0;
+float g_crisp = 1;       // the place's own share of the bumps (looks.h)
+unsigned g_serial = 0;   // each asking its own number: another texture can get a freed one's address
+struct Job { unsigned serial = 0; int levels = 1; uint64_t key = 0; BigTexture big; bool second = false; IDirect3DTexture9* src; D3DFORMAT fmt; int w, h, pitch; std::vector<uint8_t> raw; SurfaceMap map; };
 int64_t Now() { LARGE_INTEGER n; QueryPerformanceCounter(&n); return n.QuadPart; }
 double MsSince(int64_t t) { static LARGE_INTEGER f{}; if (!f.QuadPart) QueryPerformanceFrequency(&f); return (Now() - t) * 1000.0 / f.QuadPart; }
-std::vector<Job*> g_todo, g_done;   // under g_lock
+std::vector<Job*> g_todo, g_todo2, g_done;   // under g_lock
 SRWLOCK g_lock = SRWLOCK_INIT;
 HANDLE g_wake = nullptr;
 double g_askMs = 0;                 // spent on reading textures this frame
@@ -77,61 +95,94 @@ void SaveSheet(const Job& j, const SurfacePicture& p) {   // background test sur
     if (FILE* f = nullptr; !fopen_s(&f, name, "wb") && f) { fwrite(&fh, sizeof fh, 1, f); fwrite(&ih, sizeof ih, 1, f); fwrite(px.data(), 4, px.size(), f); fclose(f); }
 }
 
+// a texture's bytes to a picture
+void Decode(const Job& job, SurfacePicture& p) {
+    const Job* j = &job;
+    p.w = j->w; p.h = j->h;
+    p.px.resize((size_t)p.w * p.h);
+    if (j->fmt == D3DFMT_DXT1 || j->fmt == D3DFMT_DXT3 || j->fmt == D3DFMT_DXT5)
+        surface_detail::DecodeDxt(j->raw.data(), j->pitch, j->fmt == D3DFMT_DXT1 ? 1 : j->fmt == D3DFMT_DXT3 ? 3 : 5, p);
+    else for (int y = 0; y < p.h; ++y) for (int x = 0; x < p.w; ++x) {
+        const uint8_t* r = j->raw.data() + (size_t)y * j->pitch;
+        uint32_t c = 0;
+        if (j->fmt == D3DFMT_A8R8G8B8 || j->fmt == D3DFMT_X8R8G8B8) { std::memcpy(&c, r + x * 4, 4); if (j->fmt == D3DFMT_X8R8G8B8) c |= 0xFF000000u; }
+        else {
+            uint16_t v;
+            std::memcpy(&v, r + x * 2, 2);
+            auto e = [](int a, int most) { return (uint32_t)(a * 255 / most); };
+            if (j->fmt == D3DFMT_R5G6B5) c = 0xFF000000u | e(v >> 11, 31) << 16 | e((v >> 5) & 63, 63) << 8 | e(v & 31, 31);
+            else if (j->fmt == D3DFMT_A4R4G4B4) c = e(v >> 12, 15) << 24 | e((v >> 8) & 15, 15) << 16 | e((v >> 4) & 15, 15) << 8 | e(v & 15, 15);
+            else c = (j->fmt == D3DFMT_X1R5G5B5 || (v & 0x8000) ? 0xFF000000u : 0u) | e((v >> 10) & 31, 31) << 16 | e((v >> 5) & 31, 31) << 8 | e(v & 31, 31);
+        }
+        p.px[(size_t)y * p.w + x] = c;
+    }
+}
+void Handover(Job* j) {
+    AcquireSRWLockExclusive(&g_lock);
+    g_done.push_back(j);
+    ReleaseSRWLockExclusive(&g_lock);
+}
+void Second(Job* j) {   // the map is there: now the picture itself (its bytes go along)
+    if (!j->levels || std::max(j->w, j->h) > 256 || (g_test.on && g_test.noBig)) return;
+    Job* k = new Job;
+    k->serial = j->serial; k->levels = j->levels; k->key = j->key; k->second = true; k->src = j->src; k->fmt = j->fmt; k->w = j->w; k->h = j->h; k->pitch = j->pitch;
+    k->raw = std::move(j->raw);
+    k->map.stats = j->map.stats;
+    AcquireSRWLockExclusive(&g_lock);
+    g_todo2.push_back(k);
+    ReleaseSRWLockExclusive(&g_lock);
+}
+bool g_busy = false;   // under g_lock: the thread has one in its hands
 DWORD WINAPI Worker(LPVOID) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    bool hurry = false;
     for (;;) {
+        if (hurry != g_hurry) { hurry = g_hurry; SetThreadPriority(GetCurrentThread(), hurry ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL); }
         Job* j = nullptr;
         AcquireSRWLockExclusive(&g_lock);
         if (!g_todo.empty()) { j = g_todo.front(); g_todo.erase(g_todo.begin()); }
+        else if (!g_todo2.empty()) { j = g_todo2.back(); g_todo2.pop_back(); }   // the maps first: they are quick; then the place one is at, not the menu before it
+        g_busy = j != nullptr;
         ReleaseSRWLockExclusive(&g_lock);
         if (!j) { WaitForSingleObject(g_wake, INFINITE); continue; }
-        // on the disk from an earlier time? (the background test's pictures of them need the texture as well)
-        const uint64_t key = MapCacheKey(j->raw.data(), j->raw.size(), j->w, j->h, j->fmt);
-        const bool dump = g_test.on && g_test.surfDump;
-        if (!dump && MapCacheGet(key, j->map)) {
+        if (j->second) {
+            if (!BigCacheGet(j->key, j->big)) {
+                SurfacePicture p;
+                Decode(*j, p);
+                j->big = upscale::Make(p, j->levels, j->map.stats.made);
+                BigCachePut(j->key, j->big);
+            }
             j->raw = {};
             AcquireSRWLockExclusive(&g_lock);
             g_done.push_back(j);
             ReleaseSRWLockExclusive(&g_lock);
             continue;
         }
+        // on the disk from an earlier time? (the background test's pictures of them need the texture as well)
+        const uint64_t key = j->key = MapCacheKey(j->raw.data(), j->raw.size(), j->w, j->h, j->fmt);
+        const bool dump = g_test.on && g_test.surfDump;
+        if (!dump && MapCacheGet(key, j->map)) { Second(j); Handover(j); continue; }
         SurfacePicture p;
-        p.w = j->w; p.h = j->h;
-        p.px.resize((size_t)p.w * p.h);
-        if (j->fmt == D3DFMT_DXT1 || j->fmt == D3DFMT_DXT3 || j->fmt == D3DFMT_DXT5)
-            surface_detail::DecodeDxt(j->raw.data(), j->pitch, j->fmt == D3DFMT_DXT1 ? 1 : j->fmt == D3DFMT_DXT3 ? 3 : 5, p);
-        else for (int y = 0; y < p.h; ++y) for (int x = 0; x < p.w; ++x) {
-            const uint8_t* r = j->raw.data() + (size_t)y * j->pitch;
-            uint32_t c = 0;
-            if (j->fmt == D3DFMT_A8R8G8B8 || j->fmt == D3DFMT_X8R8G8B8) { std::memcpy(&c, r + x * 4, 4); if (j->fmt == D3DFMT_X8R8G8B8) c |= 0xFF000000u; }
-            else {
-                uint16_t v;
-                std::memcpy(&v, r + x * 2, 2);
-                auto e = [](int a, int most) { return (uint32_t)(a * 255 / most); };
-                if (j->fmt == D3DFMT_R5G6B5) c = 0xFF000000u | e(v >> 11, 31) << 16 | e((v >> 5) & 63, 63) << 8 | e(v & 31, 31);
-                else if (j->fmt == D3DFMT_A4R4G4B4) c = e(v >> 12, 15) << 24 | e((v >> 8) & 15, 15) << 16 | e((v >> 4) & 15, 15) << 8 | e(v & 15, 15);
-                else c = (j->fmt == D3DFMT_X1R5G5B5 || (v & 0x8000) ? 0xFF000000u : 0u) | e((v >> 10) & 31, 31) << 16 | e((v >> 5) & 31, 31) << 8 | e(v & 31, 31);
-            }
-            p.px[(size_t)y * p.w + x] = c;
-        }
+        Decode(*j, p);
         j->map = surface_detail::Build(p);
         MapCachePut(key, j->map);
         if (dump && !j->map.levels.empty()) SaveSheet(*j, p);
-        j->raw = {};
-        AcquireSRWLockExclusive(&g_lock);
-        g_done.push_back(j);
-        ReleaseSRWLockExclusive(&g_lock);
+        Second(j);
+        Handover(j);
     }
 }
 
-// a texture seen for the first time: its picture to the thread
-void Ask(IDirect3DTexture9* t) {
-    if (g_used > kSlots / 2) return;
+// a texture seen for the first time (or written to since): its picture to the thread
+void Ask(IDirect3DTexture9* t, Entry* old = nullptr) {
+    if (g_used > kSlots / 2 && !old) return;
     unsigned h = Slot(t);
-    while (g_maps[h].src) h = (h + 1) % kSlots;
-    t->AddRef();   // the address stays this texture's until we let it go
-    g_maps[h] = {t, nullptr, Has::None};
-    ++g_used;
+    if (old) { h = (unsigned)(old - g_maps); old->has = Has::None; }
+    else {
+        while (g_maps[h].src) h = (h + 1) % kSlots;
+        t->AddRef();   // the address stays this texture's until we let it go
+        g_maps[h] = {t, nullptr, Has::None};
+        ++g_used;
+    }
     D3DSURFACE_DESC d{};
     UINT level = 0;
     const UINT levels = t->GetLevelCount();
@@ -144,7 +195,9 @@ void Ask(IDirect3DTexture9* t) {
     D3DLOCKED_RECT r{};
     if (FAILED(t->LockRect(level, &r, nullptr, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK))) return;
     const size_t rows = dxt ? (d.Height + 3) / 4 : d.Height, row = dxt ? (d.Width + 3) / 4 * (d.Format == D3DFMT_DXT1 ? 8 : 16) : d.Width * (wide ? 4 : 2);
-    Job* j = new Job{t, d.Format, (int)d.Width, (int)d.Height, (int)row, std::vector<uint8_t>(rows * row), {}};
+    Job* j = new Job;
+    j->src = t; j->fmt = d.Format; j->w = (int)d.Width; j->h = (int)d.Height; j->pitch = (int)row; j->raw.resize(rows * row);
+    j->serial = g_maps[h].serial = ++g_serial; j->levels = level ? 0 : (int)levels;   // (0: already large)
     for (size_t y = 0; y < rows; ++y) std::memcpy(&j->raw[y * row], (const uint8_t*)r.pBits + y * r.Pitch, row);
     t->UnlockRect(level);
     g_maps[h].has = Has::Asked;
@@ -158,17 +211,39 @@ void Ask(IDirect3DTexture9* t) {
     SetEvent(g_wake);
 }
 
+}  // namespace
+bool SurfaceRead(IDirect3DTexture9* t, int most, SurfacePicture& p) {
+    D3DSURFACE_DESC d{};
+    UINT level = 0;
+    if (!t || FAILED(t->GetLevelDesc(0, &d)) || (d.Pool != D3DPOOL_MANAGED && !(FlipOn() && d.Pool == D3DPOOL_DEFAULT && !(d.Usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL))))) return false;
+    const UINT levels = t->GetLevelCount();
+    while ((int)std::max(d.Width, d.Height) > most && level + 1 < levels && SUCCEEDED(t->GetLevelDesc(level + 1, &d))) ++level;
+    const bool dxt = d.Format == D3DFMT_DXT1 || d.Format == D3DFMT_DXT3 || d.Format == D3DFMT_DXT5, wide = d.Format == D3DFMT_A8R8G8B8 || d.Format == D3DFMT_X8R8G8B8;
+    if ((!dxt && !wide && d.Format != D3DFMT_R5G6B5 && d.Format != D3DFMT_A4R4G4B4 && d.Format != D3DFMT_A1R5G5B5 && d.Format != D3DFMT_X1R5G5B5) || std::max(d.Width, d.Height) > 1024) return false;
+    D3DLOCKED_RECT r{};
+    if (FAILED(t->LockRect(level, &r, nullptr, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK))) return false;
+    const size_t rows = dxt ? (d.Height + 3) / 4 : d.Height, row = dxt ? (d.Width + 3) / 4 * (d.Format == D3DFMT_DXT1 ? 8 : 16) : d.Width * (wide ? 4 : 2);
+    Job j;
+    j.src = t; j.fmt = d.Format; j.w = (int)d.Width; j.h = (int)d.Height; j.pitch = (int)row; j.raw.resize(rows * row);
+    for (size_t y = 0; y < rows; ++y) std::memcpy(&j.raw[y * row], (const uint8_t*)r.pBits + y * r.Pitch, row);
+    t->UnlockRect(level);
+    Decode(j, p);
+    return true;
+}
+namespace {
 IDirect3DTexture9 *g_clods = nullptr;   // a dug up track
 IDirect3DTexture9 *g_flat = nullptr, *g_grain = nullptr;   // a map with nothing in it, for one texture of several that has none; the fine grain
 IDirect3DTexture9* MapOf(IDirect3DTexture9* t, bool several, bool& never) {
     if (!t) return nullptr;
-    if (const Entry* e = Find(t)) { never = e->has == Has::None; return e->map ? e->map : never && several ? g_flat : nullptr; }
-    if (g_askMs < 1.2 && t->GetType() == D3DRTYPE_TEXTURE) { const int64_t at = Now(); Ask(t); g_askMs += MsSince(at); }
+    if (Entry* e = Find(t); e && e->has != Has::Nothing) { never = e->has == Has::None; return e->map ? e->map : never && several ? g_flat : nullptr; }
+    if (g_askMs < 1.2 && t->GetType() == D3DRTYPE_TEXTURE) { const int64_t at = Now(); Ask(t, Find(t)); g_askMs += MsSince(at); }
     return nullptr;
 }
 
+struct Own { bool was = g_own; Own() { g_own = true; } ~Own() { g_own = was; } };
 bool Extras(IDirect3DDevice9* d) {
     if (g_flat && g_grain && g_clods) return true;
+    const Own own;
     D3DLOCKED_RECT r{};
     if (!g_flat) {
         if (FAILED(d->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_flat, nullptr)) || FAILED(g_flat->LockRect(0, &r, nullptr, 0))) return false;
@@ -207,19 +282,55 @@ void Bodywork(const SurfaceStats& s, Entry& e) {
     const float print = Step(0.35f, 0.7f, s.print), colour = Step(0.19f, 0.32f, s.sat);
     e.relief = s.metal > 0 ? 0.6f : (1 - print) * (1 - colour) * Step(0.20f, 0.30f, s.noise);   // (an engine's picture is busy, a seat's or a plate's is not)
     e.coat = s.metal > 0 ? 0.0f : std::max(print, 0.55f * colour);
+    e.made = s.made;
     // dirt one rides on: not metal, no print, no planks or ribs, some colour (concrete and asphalt have none), grainy
     e.soil = s.metal > 0 ? 0.0f : (1 - Step(0.35f, 0.65f, s.print)) * (1 - Step(0.45f, 0.7f, s.stripes)) * Step(0.09f, 0.17f, s.sat) * Step(0.08f, 0.2f, s.noise) * (1 - 0.5f * s.green);
 }
+// a sharper texture for the card
+IDirect3DTexture9* Upload(IDirect3DDevice9* d, const BigTexture& b) {
+    IDirect3DTexture9 *t = nullptr, *from = nullptr;
+    const D3DFORMAT f = b.alpha ? D3DFMT_DXT5 : D3DFMT_DXT1;
+    const UINT n = (UINT)b.levels.size();
+    const bool flip = FlipOn();   // (9Ex has no managed textures, and the stand-in would keep a second copy of each in the game's memory)
+    if (FAILED(d->CreateTexture(b.w, b.h, n, 0, f, flip ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED, &t, nullptr)) || !t) return nullptr;
+    if (flip && (FAILED(d->CreateTexture(b.w, b.h, n, 0, f, D3DPOOL_SYSTEMMEM, &from, nullptr)) || !from)) { t->Release(); return nullptr; }
+    IDirect3DTexture9* to = flip ? from : t;
+    bool ok = to->GetLevelCount() == n;
+    for (UINT i = 0; i < n && ok; ++i) {
+        D3DLOCKED_RECT r{};
+        ok = SUCCEEDED(to->LockRect(i, &r, nullptr, 0));
+        if (!ok) break;
+        const size_t rows = (std::max(b.h >> i, 1) + 3) / 4, row = b.levels[i].size() / rows;
+        for (size_t y = 0; y < rows; ++y) std::memcpy((uint8_t*)r.pBits + y * r.Pitch, &b.levels[i][y * row], row);
+        to->UnlockRect(i);
+    }
+    if (flip) { ok = ok && SUCCEEDED(d->UpdateTexture(from, t)); from->Release(); }
+    if (!ok) { t->Release(); return nullptr; }
+    return t;
+}
+size_t BytesOf(IDirect3DTexture9* t) {
+    D3DSURFACE_DESC s{};
+    t->GetLevelDesc(0, &s);
+    return (size_t)s.Width * s.Height * (s.Format == D3DFMT_DXT1 ? 2 : 4) / 3;
+}
+constexpr size_t kBigMost = 200u << 20;   // the game has 4 GB at most for everything
 // what the thread has finished, a few a frame
-void Collect(IDirect3DDevice9* d) {
+void Collect(IDirect3DDevice9* d, double ms) {
+    const Own own;
     const int64_t from = Now();
-    for (int k = 0; k < 32 && (k < 2 || MsSince(from) < 1.5); ++k) {
+    for (int k = 0; k < 2 || MsSince(from) < ms; ++k) {
         Job* j = nullptr;
         AcquireSRWLockExclusive(&g_lock);
         if (!g_done.empty()) { j = g_done.back(); g_done.pop_back(); }
         ReleaseSRWLockExclusive(&g_lock);
         if (!j) return;
         Entry* e = Find(j->src);
+        if (!e || e->serial != j->serial) { delete j; continue; }   // gone, or the game has written to it since
+        if (j->second) {
+            if (e && !e->big && !j->big.levels.empty() && g_bigBytes < kBigMost && (e->big = Upload(d, j->big)) != nullptr) g_bigBytes += BytesOf(e->big);
+            delete j;
+            continue;
+        }
         if (e) Bodywork(j->map.stats, *e);
         if (e && !j->map.levels.empty() && !j->map.cut) {
             IDirect3DTexture9* m = nullptr;
@@ -244,6 +355,7 @@ void Collect(IDirect3DDevice9* d) {
     }
 }
 
+IDirect3DBaseTexture9 *g_bigBound[4] = {}, *g_bigSrc[4] = {};   // a sharper texture the card has now, and the one the game believes it has
 // textures only we still hold (another level's) go, with their maps
 void Sweep() {
     static bool again = false;
@@ -254,17 +366,24 @@ void Sweep() {
     bool any = false;
     std::vector<Entry> keep;
     keep.reserve(g_used);
-    size_t bytes = 0;
-    int maps = 0;
+    size_t bytes = 0, bigBytes = 0;
+    int maps = 0, bigs = 0;
     for (Entry& e : g_maps) {
         if (!e.src) continue;
         e.src->AddRef();
         const ULONG n = e.src->Release();
-        if (n == 1 && e.has != Has::Asked) { if (e.map) e.map->Release(); e.src->Release(); any = true; continue; }
+        if (n == 1 && e.has != Has::Asked) {
+            if (e.map) e.map->Release();
+            if (e.big) e.big->Release();
+            for (int i = 0; i < 4; ++i) if (g_bigSrc[i] == e.src) g_bigSrc[i] = g_bigBound[i] = nullptr;
+            e.src->Release(); any = true; continue;
+        }
+        if (e.big) { bigBytes += BytesOf(e.big); ++bigs; }
         if (e.map) { D3DSURFACE_DESC d{}; e.map->GetLevelDesc(0, &d); bytes += (size_t)d.Width * d.Height * 16 / 3; ++maps; }
         keep.push_back(e);
     }
     g_bytes = bytes;
+    g_bigBytes = bigBytes;
     if (any) {
         for (Entry& e : g_maps) e = {};
         for (const Entry& e : keep) { unsigned h = Slot(e.src); while (g_maps[h].src) h = (h + 1) % kSlots; g_maps[h] = e; }
@@ -272,6 +391,14 @@ void Sweep() {
     }
     static int told = -1;
     if (maps > 20 && maps != told && !again) { told = maps; int found, made; double mb; MapCacheCounts(found, made, mb); Log("surface detail: %d textures with maps, %.0f MB (since the start %d from the disk, %d made; %.0f MB there)", maps, bytes / 1048576.0, found, made, mb); }
+    static int toldBig = 0;
+    static DWORD bigAt = 0;
+    if (std::abs(bigs - toldBig) >= 20 && now - bigAt > 10000) {
+        toldBig = bigs; bigAt = now;
+        int found, made; double mb;
+        BigCacheCounts(found, made, mb);
+        Log("surface detail: %d sharper textures, %.0f MB (since the start %d from the disk, %d made; %.0f MB there)", bigs, bigBytes / 1048576.0, found, made, mb);
+    }
 }
 
 // ---- the game's shaders ----------------------------------------------------------------------------------------------
@@ -346,7 +473,7 @@ bool Begin(IDirect3DDevice9* d) {   // the frame's first draw of ours: the light
     turn(up, g_want[3]);
     for (int i = 0; i < 3; ++i) { g_want[1][i] = l.sun[i]; g_want[2][i] = l.ambient[i]; }
     g_want[0][3] = 0.95f;
-    g_want[1][3] = 0.75f;
+    g_want[1][3] = 0.75f;   // (both for the riders; the world's in SurfaceWorld)
     g_want[2][3] = 1.0f;
     g_want[3][3] = 0.012f;
     std::memset(g_sent, 0x7F, sizeof g_sent);
@@ -411,7 +538,18 @@ bool Put(IDirect3DDevice9* d, bool rider, bool close, bool bike = false) {
         m[i] = MapOf(GameTex(i), k.layers > 1 || rider, never);
         if (!m[i]) { if (!never) ++g_waiting; return false; }
     }
-    if (!g_ready && !Begin(d)) return false;
+    if (!g_ready) {
+        if (!Begin(d)) return false;
+        if (!rider) { g_want[0][3] *= g_crisp; g_want[1][3] *= g_crisp; g_want[3][3] *= g_crisp; }   // (Begin has just put them back)
+    }
+    if (!rider) {
+        // Gates, banners, boards: roughness from their picture, hardly any bumps (user 2026-12-27: "some textures on the starting gate on some tracks are too
+        // sharp as if they were fed with DLSS5, can we tone them down and use roughness instead of normal mapping?")
+        float made = 1;
+        for (int i = 0; i < k.layers; ++i) if (const Entry* e = Find(GameTex(i))) made = std::min(made, e->made);
+        const float keep = 1 - 0.88f * made;
+        g_want[0][3] *= keep; g_want[3][3] *= keep; g_want[6][0] *= 1 - made;
+    }
     if (!rider && close) {
         float soil = 0;
         for (int i = 0; i < k.layers; ++i) if (const Entry* e = Find(GameTex(i))) soil = std::max(soil, e->soil * (i ? 0.85f : 1.0f));
@@ -448,7 +586,126 @@ float g_level[2][3];   // the level's own light, for the world after a rider
 
 }  // namespace
 
+
 bool SurfaceOn() { return g_on; }
+
+namespace {
+void DropChanged() {
+    AcquireSRWLockExclusive(&g_changedLock);
+    std::vector<const void*> c;
+    c.swap(g_changed);
+    ReleaseSRWLockExclusive(&g_changedLock);
+    std::sort(c.begin(), c.end());
+    c.erase(std::unique(c.begin(), c.end()), c.end());
+    for (const void* p : c) if (Entry* e = Find((const IDirect3DTexture9*)p)) {
+        if (e->map) e->map->Release();
+        if (e->big) e->big->Release();
+        for (int i = 0; i < 4; ++i) if (g_bigSrc[i] == e->src) g_bigSrc[i] = g_bigBound[i] = nullptr;
+        e->map = e->big = nullptr;
+        e->serial = ++g_serial;
+        e->has = ++e->turn > 12 ? Has::None : Has::Nothing;   // (one that changes all the time stays the game's own)
+    }
+}
+}  // namespace
+namespace {
+// the game's new textures to the thread. but: one still being filled
+void AskNew(const IDirect3DTexture9* but, double ms) {
+    std::vector<IDirect3DTexture9*> v;
+    AcquireSRWLockExclusive(&g_changedLock);
+    v.swap(g_new);
+    ReleaseSRWLockExclusive(&g_changedLock);
+    if (v.empty()) return;
+    const int64_t from = Now();
+    std::vector<IDirect3DTexture9*> later;
+    for (IDirect3DTexture9* t : v) {
+        if (t == but || MsSince(from) > ms) { later.push_back(t); continue; }
+        if (!Find(t)) Ask(t);
+        t->Release();
+    }
+    if (later.empty()) return;
+    AcquireSRWLockExclusive(&g_changedLock);
+    g_new.insert(g_new.begin(), later.begin(), later.end());
+    ReleaseSRWLockExclusive(&g_changedLock);
+}
+}  // namespace
+
+void SurfaceTextureChanged(const void* t);
+namespace {
+void HookSlot(void* obj, int slot, void* fn, void** orig) {
+    void** vt = *(void***)obj;
+    if (vt[slot] == fn) return;
+    *orig = vt[slot];
+    DWORD old;
+    VirtualProtect(&vt[slot], sizeof(void*), PAGE_READWRITE, &old);
+    vt[slot] = fn;
+    VirtualProtect(&vt[slot], sizeof(void*), old, &old);
+}
+using LockTex_t = HRESULT(STDMETHODCALLTYPE*)(IDirect3DTexture9*, UINT, D3DLOCKED_RECT*, const RECT*, DWORD);
+LockTex_t g_lockTex = nullptr;
+HRESULT STDMETHODCALLTYPE LockTexHook(IDirect3DTexture9* t, UINT level, D3DLOCKED_RECT* r, const RECT* part, DWORD flags) {
+    if (!(flags & D3DLOCK_READONLY)) SurfaceTextureChanged(t);
+    return g_lockTex(t, level, r, part, flags);
+}
+}  // namespace
+namespace {
+DWORD g_gap = 0;   // between the last two pictures of the world
+// switched off: nobody fetches what is asked for or finished
+void Drain() {
+    std::vector<IDirect3DTexture9*> n;
+    AcquireSRWLockExclusive(&g_changedLock);
+    n.swap(g_new);
+    ReleaseSRWLockExclusive(&g_changedLock);
+    for (IDirect3DTexture9* t : n) t->Release();
+    std::vector<Job*> all;
+    AcquireSRWLockExclusive(&g_lock);
+    for (std::vector<Job*>* v : {&g_todo, &g_todo2, &g_done}) { all.insert(all.end(), v->begin(), v->end()); v->clear(); }
+    ReleaseSRWLockExclusive(&g_lock);
+    if (all.empty()) return;
+    for (Job* j : all) delete j;
+    for (Entry& e : g_maps) if (e.src && e.has == Has::Asked) { e.has = Has::Nothing; e.serial = ++g_serial; }
+}
+}  // namespace
+// Each picture of the world, whatever is switched on (camera.cpp)
+void SurfaceFrame() {
+    const DWORD now = GetTickCount();
+    g_gap = now - g_worldAt;
+    g_worldAt = now;
+}
+// Before each Present. No world for a while: a loading screen, there is time for everything.
+void SurfaceIdle(IDirect3DDevice9* d) {
+    if (!d || !g_cfg.surfaceDetail) return;
+    if (!g_drawThread) g_drawThread = GetCurrentThreadId();
+    if (GetCurrentThreadId() != g_drawThread) return;
+    if (!FlipOn() && !g_lockTex) {   // (all textures share their functions; flip.cpp has its own hook)
+        IDirect3DTexture9* t = nullptr;
+        if (SUCCEEDED(d->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, nullptr)) && t) { HookSlot(t, 19, (void*)&LockTexHook, (void**)&g_lockTex); t->Release(); }
+    }
+    const bool idle = GetTickCount() - g_worldAt > 150;
+    g_hurry = idle;
+    AskNew(nullptr, idle ? 50.0 : 1.0);
+    if (idle) { DropChanged(); Sweep(); Collect(d, 8.0); }
+}
+
+void SurfaceTextureChanged(const void* t) {   // (from any thread)
+    if (!Find((const IDirect3DTexture9*)t)) {
+        if (g_own || !g_drawThread || !g_cfg.surfaceDetail || GetCurrentThreadId() != g_drawThread) return;
+        IDirect3DTexture9* n = (IDirect3DTexture9*)t;
+        static const void* last = nullptr;
+        if (t == last && !g_new.empty() && g_new.back() == n) return;   // its next size
+        last = t;
+        D3DSURFACE_DESC s{};
+        if (n->GetLevelCount() < 2 || FAILED(n->GetLevelDesc(0, &s)) || s.Width < 8 || s.Height < 8) return;   // menus' pictures have one size
+        AskNew(n, 1e9);   // those before it are complete
+        n->AddRef();
+        AcquireSRWLockExclusive(&g_changedLock);
+        if (std::find(g_new.begin(), g_new.end(), n) == g_new.end()) g_new.push_back(n); else n->Release();
+        ReleaseSRWLockExclusive(&g_changedLock);
+        return;
+    }
+    AcquireSRWLockExclusive(&g_changedLock);
+    g_changed.push_back(t);
+    ReleaseSRWLockExclusive(&g_changedLock);
+}
 
 // The game reads most of its textures one to four sizes too sharp (made for 640 x 480): from afar that is grain and flicker, whatever is done to the
 // picture later (user 2026-12-27: "i can still see pixellated textures that weren't properly blended from afar"). The right size now, and several
@@ -465,6 +722,24 @@ HRESULT STDMETHODCALLTYPE SetSsHook(IDirect3DDevice9* d, DWORD s, D3DSAMPLERSTAT
     } else if (g_inWorld && s < 4 && t == D3DSAMP_MINFILTER && v == D3DTEXF_LINEAR) v = D3DTEXF_ANISOTROPIC;
     return g_setSs(d, s, t, v);
 }
+// The sharper version of a texture while the world is drawn. Whoever asks the card what it has gets the game's own: some of our code reads it.
+using SetTex_t = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
+using GetTex_t = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9**);
+SetTex_t g_setTex = nullptr;
+GetTex_t g_getTex = nullptr;
+bool g_bigOn = false;
+HRESULT STDMETHODCALLTYPE SetTexHook(IDirect3DDevice9* d, DWORD s, IDirect3DBaseTexture9* t) {
+    if (s < 4) {
+        g_bigBound[s] = g_bigSrc[s] = nullptr;
+        if (g_bigOn && t) if (const Entry* e = Find((IDirect3DTexture9*)t); e && e->big) { g_bigBound[s] = e->big; g_bigSrc[s] = t; t = e->big; }
+    }
+    return g_setTex(d, s, t);
+}
+HRESULT STDMETHODCALLTYPE GetTexHook(IDirect3DDevice9* d, DWORD s, IDirect3DBaseTexture9** out) {
+    const HRESULT hr = g_getTex(d, s, out);
+    if (SUCCEEDED(hr) && s < 4 && out && *out && *out == g_bigBound[s]) { (*out)->Release(); *out = g_bigSrc[s]; (*out)->AddRef(); }
+    return hr;
+}
 void Filters(IDirect3DDevice9* d, bool world) {
     if (void** vt = *(void***)d; vt[69] != (void*)&SetSsHook) {
         g_setSs = (SetSs_t)vt[69];
@@ -477,7 +752,7 @@ void Filters(IDirect3DDevice9* d, bool world) {
     if (!world && !g_inWorld) return;
     g_inWorld = world;
     for (DWORD s = 0; s < 4; ++s) {
-        g_setSs(d, s, D3DSAMP_MAXANISOTROPY, world ? 4 : 1);
+        g_setSs(d, s, D3DSAMP_MAXANISOTROPY, !world ? 1 : g_test.on && g_test.bigAB && (GetTickCount() / 2000) % 2 == 0 ? 4 : RideBlurGuardLite() && !PhotoActive() ? 4 : 8);
         g_setSs(d, s, D3DSAMP_MINFILTER, world ? D3DTEXF_ANISOTROPIC : D3DTEXF_LINEAR);
     }
 }
@@ -485,11 +760,48 @@ void Filters(IDirect3DDevice9* d, bool world) {
 
 void SurfaceWorldBegin(IDirect3DDevice9* d) {
     if (d) Filters(d, true);
+    if (d) { HookSlot(d, 64, (void*)&GetTexHook, (void**)&g_getTex); HookSlot(d, 65, (void*)&SetTexHook, (void**)&g_setTex); DropChanged(); }
+    g_bigOn = d && g_cfg.surfaceDetail && (g_test.on && g_test.lighting >= 0 ? g_test.lighting > 0 : g_cfg.realisticLighting) && !(g_test.on && g_test.noBig) && (!(g_test.on && g_test.bigAB) || (GetTickCount() / 2000) % 2 != 0);
+    if (!FlipOn() && g_flat) HookSlot(g_flat, 19, (void*)&LockTexHook, (void**)&g_lockTex);   // (all textures share it; flip.cpp has its own)
     g_ready = g_held = false;
     g_draws = g_waiting = g_nClose = 0;
+    if (g_since) {
+        AcquireSRWLockShared(&g_lock);
+        const bool none = g_todo.empty() && g_todo2.empty() && g_done.empty();
+        ReleaseSRWLockShared(&g_lock);
+        if (none) { Log("surface detail: everything there %.1f s after the first picture", (GetTickCount() - g_since) / 1000.0); g_since = 0; }
+    }
     g_askMs = 0;
-    const bool want = g_test.on && g_test.surfAB ? (GetTickCount() / 2000) % 2 != 0 : g_test.on && g_test.surface >= 0 ? g_test.surface > 0 : g_cfg.surfaceDetail;
+    const bool want = g_test.on && g_test.surfAB && !g_test.bigAB ? (GetTickCount() / 2000) % 2 != 0 : g_test.on && g_test.surface >= 0 ? g_test.surface > 0 : g_cfg.surfaceDetail;
     g_on = d && want && !g_failed && LightingOn() && !TestOff(kOffSurface) && (PhotoActive() || !RideBlurGuardLightingOff());
+    if (d) Sweep();   // (also while it is off: the last track's textures must go)
+    const DWORD gap = g_gap;
+    if (d && !g_cfg.surfaceDetail) Drain();
+    if (d && g_cfg.surfaceDetail) {   // (also under Classic: Better is then there at once)
+        g_hurry = false;
+        const int64_t from = Now();
+        AskNew(nullptr, gap > 400 ? 60.0 : 1.0);
+        if (gap > 400) {   // a track's first picture: the loading screen is still up, a moment longer until they are there (a new track's are made over the next seconds)
+            g_hurry = true;
+            for (bool more = true; more && MsSince(from) < 900;) {
+                Collect(d, 50.0);
+                AcquireSRWLockShared(&g_lock);
+                more = !g_todo.empty() || !g_todo2.empty() || !g_done.empty() || g_busy;
+                const bool wait = g_done.empty();
+                ReleaseSRWLockShared(&g_lock);
+                if (more && wait) Sleep(1);
+            }
+            g_hurry = false;
+            g_worldAt = GetTickCount();   // (the wait itself is no loading screen: it went on and on)
+        } else Collect(d, 1.5);
+        if (gap > 400 && (g_since || MsSince(from) > 20)) {
+            AcquireSRWLockShared(&g_lock);
+            const size_t a = g_todo.size(), b = g_todo2.size(), c = g_done.size();
+            ReleaseSRWLockShared(&g_lock);
+            g_since = std::max(GetTickCount(), 1ul);
+            Log("surface detail: a track's first picture: %d textures known, still to come %zu maps, %zu sharper, %zu to hand over (waited %.0f ms)", g_used, a, b, c, MsSince(from));
+        }
+    }
     if (!g_on) return;
     g_worldToo = PhotoActive() || !RideBlurGuardSunOff();   // riders and bikes keep theirs: few pixels, and the first thing one looks at
     if (g_dev != d) {
@@ -503,13 +815,13 @@ void SurfaceWorldBegin(IDirect3DDevice9* d) {
         g_dev = d;
         if (!ok) { SurfaceRelease(); g_failed = true; g_on = false; Log("surface detail: this graphics card can't run it, off"); return; }
     }
-    Collect(d);
-    Sweep();
     static DWORD at = 0;
     const DWORD now = GetTickCount();
     const float dt = std::min((now - at) / 1000.0f, 0.1f);
     at = now;
     g_fine = PhotoActive() ? 1.0f : std::clamp(g_fine + (RideBlurGuardSunOff() ? -dt : dt), 0.0f, 1.0f);
+    const PlaceLook* look = LookHere();
+    g_crisp = look ? look->crisp : 1.0f;
     g_reach = PhotoActive() ? 1.0f : std::clamp(g_reach + (RideBlurGuardLite() ? -dt : dt), 0.0f, 1.0f);
 }
 
@@ -555,8 +867,11 @@ bool SurfaceWorld(IDirect3DDevice9* d, const unsigned char* mesh) {
         return false;
     }
     if (g_ready) { std::memcpy(g_want[1], g_level[0], 12); std::memcpy(g_want[2], g_level[1], 12); }
-    g_want[3][3] = 0.012f;
-    const float part[4] = {g_fine, SeenTo(), kClods, 1};
+    g_want[3][3] = 0.012f * g_crisp;
+    g_want[0][3] = 0.95f * g_crisp;
+    g_want[7][3] = std::max(1.0f - g_crisp, 0.0f) * 1.3f;   // mip levels
+    g_want[1][3] = 0.75f * g_crisp;
+    const float part[4] = {g_fine * g_crisp, SeenTo(), kClods, 1};
     std::memcpy(g_want[6], part, 16);
     const bool first = !g_ready;
     const bool ok = Put(d, false, close);
@@ -576,6 +891,8 @@ bool SurfaceRider(IDirect3DDevice9* d, const SurfacePart& p) {
     std::memcpy(g_want[7], more, sizeof more);
     std::memcpy(g_want[10], p.space, sizeof p.space);
     g_want[3][3] = p.byTexture;
+    g_want[0][3] = 0.95f;
+    g_want[1][3] = 0.75f;
     return Put(d, true, false, p.bike);
 }
 
@@ -591,6 +908,7 @@ void SurfaceDrop(IDirect3DDevice9* d) {
 
 void SurfaceWorldEnd(IDirect3DDevice9* d) {
     Filters(d, false);
+    g_bigOn = false;
     SurfaceDrop(d);
     if (!g_ready) return;
     g_ready = false;
@@ -656,6 +974,25 @@ void SurfaceProbe(IDirect3DDevice9* d, const unsigned char* mesh, unsigned prims
     }
     if (vs) vs->Release();
     if (ps) ps->Release();
+    if (world && mesh) {
+        static int said = 0;
+        IDirect3DBaseTexture9* own = nullptr;
+        d->GetTexture(0, &own);
+        if (own) own->Release();
+        DWORD dst = 0;
+        d->GetRenderState(D3DRS_DESTBLEND, &dst);
+        const uint32_t* m = *(const uint32_t* const*)(mesh + 0x14);
+        if (m && own && said < 40 && (dst != D3DBLEND_ZERO || said < 6)) {
+            ++said;
+            std::string l;
+            for (int i = 0; i < 48; ++i) {
+                char h[40]; sprintf_s(h, " %d:%X", i, m[i]); l += h;
+                if (m[i] > 0x10000 && !IsBadReadPtr((const void*)(uintptr_t)m[i], 64)) for (int j = 0; j < 16; ++j) if (((const void* const*)(uintptr_t)m[i])[j] == own) { sprintf_s(h, "<-tex+%d>", j); l += h; }
+                if ((const void*)(uintptr_t)m[i] == own) l += "<-is the texture>";
+            }
+            Log("material probe: dst %lu, mesh fvf %lX (+0x38 %X), stride %u:%s", dst, fvf, *(const uint32_t*)(mesh + 0x38), mesh[0x18], l.c_str());
+        }
+    }
     IDirect3DBaseTexture9* t0 = nullptr;
     for (DWORD s = 0; s < 4; ++s) {
         DWORD v[8] = {};

@@ -21,6 +21,11 @@ struct SurfacePart {
 };
 bool SurfaceRider(IDirect3DDevice9* d, const SurfacePart& part);
 void SurfaceDrop(IDirect3DDevice9* d);              // before any other draw: the game's shader again
+void SurfaceTextureChanged(const void* texture);    // the game writes to it: its map and its sharper version are old
+struct SurfacePicture;
+bool SurfaceRead(IDirect3DTexture9* t, int most, SurfacePicture& out);   // a texture's picture, from the first of its sizes that is no larger than most
+void SurfaceFrame();                                // each picture of the world, before anything else
+void SurfaceIdle(IDirect3DDevice9* d);              // before each Present: a loading track's textures
 void SurfaceRelease();                              // device reset
 
 void SurfaceProbe(IDirect3DDevice9* d, const unsigned char* mesh, unsigned prims, bool world, bool rider);   // background test matprobe=N
