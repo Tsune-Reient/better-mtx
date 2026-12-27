@@ -894,6 +894,14 @@ def photo_defs():
     o += N('SetCurrentSkaterProfile') + I(0) + EOL
     o += N('motox_change_level_from_menu') + kv('level', N('Load_Miami')) + kv('level_struct', N('level_Miami')) + EOL
     o += ENDSCRIPT + EOL
+    # a ghost race there (test option ghost: its second rider is hidden until there is a run to show)
+    o += SCRIPT + N('mtxe_test_ghost') + EOL
+    o += leave_menu
+    o += N('SetGameType') + N('MotoxExhibitionGhostModeRace') + EOL + N('SetCurrentGameType') + EOL
+    o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_race')) + EOL
+    o += N('SetCurrentSkaterProfile') + I(0) + EOL
+    o += N('motox_change_level_from_menu') + kv('level', N('Load_Miami')) + kv('level_struct', N('level_Miami')) + EOL
+    o += ENDSCRIPT + EOL
     # Rider Pose (the plugin runs it while paused, then updates the rider's animation): the pose's held trick loop,
     # with the bike's procedural IK the riding animation has (IK_PROC_BIKE_ALL: suspension, wheels, steering)
     o += SCRIPT + N('mtxe_photo_pose') + EOL

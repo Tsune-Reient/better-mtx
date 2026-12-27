@@ -151,6 +151,7 @@ void TestDoStep() {
         else CameraSetOverride(nullptr);
     }
     if (k == 'c') CameraSetRideIndex(std::atoi(arg));
+    if (k == 'q') g_test.guardStep = std::atoi(arg);   // qN: the 60 fps guard held at that step
     if (k == 'm') g_test.mud = (float)std::atof(arg);
     if (k == 's') g_test.surface = std::atoi(arg);
     if (k == '#') g_test.off = std::strtoul(arg, nullptr, 0);

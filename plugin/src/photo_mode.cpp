@@ -505,7 +505,7 @@ LONG CALLBACK TestCrashVeh(EXCEPTION_POINTERS* e) {
 }
 void TestStartRide() {
     if (g_test.level[0]) { EngineRunScript((std::string("mtxe_test_ride_") + g_test.level).c_str()); return; }
-    EngineRunScript(g_test.fs ? "mtxe_test_freestyle" : g_test.psp ? "mtxe_test_psp_track" : g_test.race ? "mtxe_test_race_sx" : g_test.sx ? "mtxe_test_free_ride_sx" : "mtxe_test_free_ride");
+    EngineRunScript(g_test.fs ? "mtxe_test_freestyle" : g_test.psp ? "mtxe_test_psp_track" : g_test.ghost ? "mtxe_test_ghost" : g_test.race ? "mtxe_test_race_sx" : g_test.sx ? "mtxe_test_free_ride_sx" : "mtxe_test_free_ride");
 }
 void TestRideStep() {
     static PVOID veh = AddVectoredExceptionHandler(1, &TestCrashVeh);

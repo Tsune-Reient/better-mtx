@@ -47,6 +47,8 @@ struct TestMode {
     bool sx = false;
     bool race = false;
     bool psp = false;
+    bool ghost = false;        // ghost: a ghost race at Los Angeles
+    int guardStep = -1;        // gstep=N: the 60 fps guard held at that step
     bool fs = false;           // fs: the test ride is a freestyle run at Nixon, with photos and the HUD's pieces in the log
     int menuAt = 0;            // menu=N: N s in (main menu), the Better MTX pages and the mouse on them, with photos (mouse.cpp)
     const char* shot = nullptr;   // a photo of the next frame shown, menus included
@@ -115,7 +117,7 @@ struct TestMode {
     bool keyPrompts = false;   // keys: keyboard key names instead of controller icons (ButtonPrompts=keyboard, not saved)
 };
 extern TestMode g_test;
-enum : unsigned { kOffWater = 1, kOffLight = 2, kOffTracks = 4, kOffRays = 8, kOffDirt = 16, kOffEdges = 32, kOffBlur = 64, kOffGloss = 128, kOffLooks = 256, kOffRelief = 512, kOffAo = 1024, kOffSurface = 2048, kOffPockets = 4096, kOffFog = 8192, kOffArena = 16384, kOffVig = 32768, kOffShadow = 65536, kOffClods = 131072, kOffFilter = 262144, kOffShade = 524288, kOffLeaves = 1048576, kOffRider = 2097152, kOffTrees = 4194304 };
+enum : unsigned { kOffWater = 1, kOffLight = 2, kOffTracks = 4, kOffRays = 8, kOffDirt = 16, kOffEdges = 32, kOffBlur = 64, kOffGloss = 128, kOffLooks = 256, kOffRelief = 512, kOffAo = 1024, kOffSurface = 2048, kOffPockets = 4096, kOffFog = 8192, kOffArena = 16384, kOffVig = 32768, kOffShadow = 65536, kOffClods = 131072, kOffFilter = 262144, kOffShade = 524288, kOffLeaves = 1048576, kOffRider = 2097152, kOffTrees = 4194304, kOffDeep = 8388608 };
 inline bool TestOff(unsigned what) { return g_test.on && (g_test.off & what); }
 
 void TestPhotoFolder();                           // the tests' photos go to BetterMTX-test-photos in the game folder

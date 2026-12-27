@@ -135,6 +135,8 @@ void TestRead() {
         else if (!std::strcmp(p, "nomask")) g_test.noMask = true;
         else if (!std::strcmp(p, "sx")) g_test.sx = true;
         else if (!std::strcmp(p, "race")) g_test.race = true;
+        else if (!std::strcmp(p, "ghost")) g_test.ghost = g_test.race = true;
+        else if (!std::strncmp(p, "gstep=", 6)) g_test.guardStep = std::atoi(p + 6);
         else if (!std::strcmp(p, "psp")) g_test.psp = true;
         else if (!std::strcmp(p, "fs")) g_test.fs = true;
         else if (!std::strcmp(p, "events")) g_test.events = true;
