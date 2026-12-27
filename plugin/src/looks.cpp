@@ -17,7 +17,7 @@ PlaceLook kLooks[] = {
     {"level_Compound",      {1.01f, 1.0f, 0.98f}, 0.14f, 0.94f, 0.25f, 1.0f, {0.66f, 0.72f, 0.74f}, 0.22f, 10000, 0.35f, 0.35f, 0.45f, 0.12f, 5200, 0.4f},   // a sunny private garden (user 2026-12-27: "just overly saturated", "looks weird if everything looks too sharpened")
     {"level_Everglades",    {1, 1, 0.95f}, 0.15f, 1.0f, 0.45f, 1.0f, {0.6f, 0.66f, 0.56f}, 0.3f, 9000, 0.5f, 0.35f, 0.65f, 0.2f, 1900, 0.4f},   // warm, wet air over the swamp
     {"level_RockQuarry",    {1.0f, 0.975f, 0.93f}, 0.06f, 1.12f, 0.3f, 0.97f, {0.66f, 0.61f, 0.53f}, 0.26f, 10000, 0.45f, 0.14f, 0.3f, 0.12f, 5200},   // stone dust; its ground is nearly white: held back (user 2026-12-27: "too overexposed")
-    {"level_Redwoods",      {1.03f, 1.06f, 0.97f}, 0.30f, 1.2f, 1.0f, 1.05f, {0.60f, 0.73f, 0.60f}, 0.24f, 7500, 0.35f, 0.5f, 1.55f, 0.45f, 1700},   // a forest park: green, warm, sun through the gaps (user 2026-12-27: "abit depressed in color")
+    {"level_Redwoods",      {1.02f, 1.0f, 0.99f}, 0.30f, 0.97f, 0.65f, 1.06f, {0.68f, 0.68f, 0.69f}, 0.24f, 7500, 0.35f, 0.5f, 1.55f, 0.45f, 1700},   // a forest park, sun through the gaps, in the game's own muted colours and a little more (user 2026-12-28: "colorgrade redwood like the classic one ... a bit more saturation than the og"; it was much greener; after their two photos of redwoods: grey mist, warm light, brown trunks, only the leaves vivid)
     // motocross
     {"level_BuddsCreek",    {1.06f, 1, 0.9f}, 0.3f, 1.16f, 0.5f, 1.04f, {0.74f, 0.67f, 0.52f}, 0.28f, 9000, 0.4f, 0.5f, 0.7f, 0.22f, 5200},   // a golden autumn day
     {"level_Broome",        {1, 1.02f, 1}, 0.18f, 1.13f, 0.8f, 1.04f, {0.68f, 0.76f, 0.80f}, 0.26f, 11000, 0.4f, 0.3f, 0.55f, 0.14f, 5200},   // clear air from the ocean
@@ -54,7 +54,7 @@ const struct Air { const char* level; float mist, high, wind, dust, most, rgb[3]
     {"level_Compound",    0.22f, 45, 10, 0.45f, 0.45f, {0.70f, 0.74f, 0.70f}, 0.035f, 420},
     {"level_Everglades",  0.95f, 42, 9,  0.15f, 0.62f, {0.66f, 0.70f, 0.62f}, 0.075f, 330},   // over the swamp
     {"level_Bayou",       0.90f, 46, 8,  0.15f, 0.60f, {0.62f, 0.66f, 0.55f}, 0.085f, 330},
-    {"level_Redwoods",    0.75f, 60, 10, 0.25f, 0.55f, {0.68f, 0.76f, 0.68f}, 0.075f, 520},   // under the trees
+    {"level_Redwoods",    0.75f, 60, 10, 0.25f, 0.55f, {0.73f, 0.73f, 0.74f}, 0.075f, 520},   // under the trees
     {"level_europe",      0.60f, 55, 12, 0.30f, 0.50f, {0.70f, 0.74f, 0.78f}, 0.07f, 480},
     {"level_BuddsCreek",  0.34f, 50, 12, 0.70f, 0.50f, {0.80f, 0.74f, 0.62f}, 0.05f, 430},   // an autumn morning
     {"level_RockQuarry",  0.80f, 62, 55, 1.00f, 0.66f, {0.80f, 0.73f, 0.61f}, 0.15f, 430},   // a mine at work: stone dust over the ground and in the air (user 2026-12-27: "so it looks like a dusty mining site")
