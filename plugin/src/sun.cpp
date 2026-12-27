@@ -54,13 +54,13 @@ float Dt() {
     was = n;
     return std::clamp(dt, 0.0f, 0.1f);
 }
-// the glow and the flares: nearly free, so the 60 fps guard leaves them (user 2026-12-27: "make the sun persistent"); only the rays go
+// the glow and the flares: nearly free, so the 60 fps guard leaves them (user 2026-12-27: "make the sun persistent")
 bool Glow() { return !TestOff(kOffRays) && (g_test.on && g_test.sun >= 0 ? g_test.sun > 0 : g_cfg.sunRays); }
 bool On() {
     if (TestOff(kOffRays)) return false;
     if (g_test.on && g_test.sunAB) return (GetTickCount() / 2000) % 2 != 0 && LightingOn();
     if (g_test.on && g_test.sun >= 0) return g_test.sun > 0 && LightingOn();
-    return g_cfg.sunRays && LightingOn() && (PhotoActive() || !RideBlurGuardSunOff());
+    return g_cfg.sunRays && LightingOn();   // (no longer the guard's: a tenth of a millisecond; user 2026-12-28: "lets make it persistent too")
 }
 void Direction(int e, int a, float out[3]) {   // grid place -> world direction
     const float az = std::atan2(g_light[0], g_light[2]) + (a - kAz / 2) * kStep * kDeg, el = (2.0f + e * kStep) * kDeg;
@@ -74,9 +74,20 @@ bool Project(const CamView& cv, float aspect, const float w[3], float uv[2]) {
     uv[1] = 0.5f - 0.5f * y * aspect / (z * cv.tanX);
     return true;
 }
+unsigned g_place = 0;   // counts the places: a look at the sky asked for in the one before says nothing here
 bool Light(LevelLight& l) {
     if (!LightingLevel(l)) return false;
-    if (l.toSun[0] * g_light[0] + l.toSun[1] * g_light[1] + l.toSun[2] * g_light[2] < 0.999f) {   // another level
+    // another level: another light, or another place with the same (from an arena to a track lit alike there was no sun: user 2026-12-28, "the sun sometimes
+    // never appears at all")
+    static const PlaceLook* was = nullptr;
+    static uint32_t wasLevel = 0;   // (levels without a look of their own all have the same none)
+    const PlaceLook* here = LookHere();
+    const uint8_t* sk = *(const uint8_t* const*)0x6D2C28;
+    const uint32_t level = sk ? *(const uint32_t*)(sk + 0x408) : 0;
+    if (here != was || level != wasLevel || l.toSun[0] * g_light[0] + l.toSun[1] * g_light[1] + l.toSun[2] * g_light[2] < 0.999f) {
+        was = here;
+        wasLevel = level;
+        ++g_place;
         for (int i = 0; i < 3; ++i) g_light[i] = g_dir[i] = g_want[i] = l.toSun[i];
         for (auto& r : g_lum) for (float& v : r) v = -1;
         g_seen = 0;
@@ -85,7 +96,7 @@ bool Light(LevelLight& l) {
         g_agreed = 0;
         g_since = GetTickCount();
     }
-    if (!g_fixed) if (const PlaceLook* p = LookHere(); p && (p->sunUp > 0 || p->arena > 0)) {   // measured once, for good (user 2026-12-27: "make the sun persistent so it wont disappear")
+    if (!g_fixed) if (const PlaceLook* p = here; p && (p->sunUp > 0 || p->arena > 0)) {   // measured once, for good (user 2026-12-27: "make the sun persistent so it wont disappear")
         g_fixed = true;
         g_painted = p->sunUp > 0;
         g_dayWant = g_painted && !p->overcast;
@@ -137,8 +148,9 @@ void Decide() {
     }
     else if (!g_painted) for (int i = 0; i < 3; ++i) g_want[i] = g_light[i];
     g_painted |= painted;
-    // a sky without a sun, most of it seen: where the light comes from. Never a second sun beside the painted one.
-    g_dayWant = g_painted || (mean > 0.24f && n > kEl * kAz * 6 / 10);
+    // a sky without a sun, most of it seen or looked at for a while (in a stadium most of it is hidden for good): where the light comes from. Never a second
+    // sun beside the painted one.
+    g_dayWant = g_painted || (mean > 0.24f && (n > kEl * kAz * 6 / 10 || (n >= 30 && GetTickCount() - g_since > 12000)));
     static float told[3] = {};
     if (n >= 40 && std::fabs(told[0] - g_want[0]) + std::fabs(told[1] - g_want[1]) + std::fabs(told[2] - g_want[2]) > 0.05f) {
         std::copy(g_want, g_want + 3, told);
@@ -295,12 +307,12 @@ void SunLook(IDirect3DDevice9* d) {
     static DWORD next = 0;
     static float uv[kEl * kAz][2];
     static uint32_t got[kEl * kAz];
-    static float forLight[3];   // the level they were asked in
+    static unsigned forPlace = 0;   // the place they were asked in
     LevelLight l;
     if (!d || !LightingOn() || !Light(l) || (g_fixed && !g_test.on)) return;
     const int r = PhotoFxSunProbe(d, nullptr, kAz, kEl, got);   // one under way?
     if (r == 1) return;
-    if (r == 2 && std::equal(g_light, g_light + 3, forLight)) {
+    if (r == 2 && forPlace == g_place) {
         for (int i = 0; i < kEl * kAz; ++i) {
             if (uv[i][0] < 0 || (got[i] >> 24) < 128) continue;
             const float lum = (((got[i] >> 16) & 255) * 0.3f + ((got[i] >> 8) & 255) * 0.59f + (got[i] & 255) * 0.11f) / 255.0f;
@@ -316,7 +328,7 @@ void SunLook(IDirect3DDevice9* d) {
     d->GetViewport(&vp);
     if (!vp.Height || !CameraView(cv)) return;
     int in = 0;
-    std::copy(g_light, g_light + 3, forLight);
+    forPlace = g_place;
     for (int e = 0; e < kEl; ++e)
         for (int a = 0; a < kAz; ++a) {
             float w[3], *o = uv[e * kAz + a];
