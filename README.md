@@ -136,7 +136,7 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 <img src="docs/images/race.jpg" width="100%" alt="Racing in Minneapolis Supercross: lap counter, position, timer and speedometer in the screen corners"><br>
 <sub>Mid-race on a wide screen, with the HUD in the corners</sub>
 
-<img src="docs/images/display-options.jpg" width="400" alt="Display page: button icons, stretch UI, game and UI brightness, Discord status, Skip Intro, Advanced Display"> <img src="docs/images/advanced-display.jpg" width="400" alt="Advanced Display page: window mode, window size, speed blur, soft shadows, smooth edges, vignette"><br>
+<img src="docs/images/display-options.jpg" width="400" alt="Display page: button icons, stretch UI, game and UI brightness, units, Discord status, Advanced"> <img src="docs/images/advanced-display.jpg" width="400" alt="Advanced Display page: window mode, window size, speed blur, soft shadows, smooth edges, vignette"><br>
 <sub>The Display page &nbsp;·&nbsp; Advanced Display: the window and the graphics extras</sub>
 
 ### Graphics
@@ -149,6 +149,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <img src="docs/images/la-classic.jpg" width="400" alt="Los Angeles in Classic: a rider in an evening stadium, even light and a grey sky"> <img src="docs/images/la-better.jpg" width="400" alt="The same spot in Better: the sun blazing over the stands, a lens flare, a long shadow and wheel tracks in the dirt"><br>
 <img src="docs/images/arena-classic.jpg" width="400" alt="An arena in Classic: a clean bike under flat floodlights"> <img src="docs/images/arena-better.jpg" width="400" alt="The same arena in Better: glowing floodlights, mist under the roof and mud on the bike"><br>
 <img src="docs/images/redwoods-classic.jpg" width="400" alt="The Redwoods in Classic: a dark forest floor"> <img src="docs/images/redwoods-better.jpg" width="400" alt="The same spot in Better: sunlight falling through the leaves onto the ground"><br>
+<img src="docs/images/compound-classic.jpg" width="400" alt="Travis Pastrana's compound in Classic: a flat green lawn in front of the house"> <img src="docs/images/compound-better.jpg" width="400" alt="The same spot in Better: grass with depth, the shadows of trees and the house on the lawn, light haze"><br>
 <sub>Left: Classic, the light of 2004 &nbsp;·&nbsp; Right: Better, in the same places</sub>
 
 <ul>
@@ -219,7 +220,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 <b>Gallery</b>, all taken in Photo Mode:
 
-<img src="docs/images/gallery-sunset.jpg" width="400" alt="A rider in mid-trick high above a stadium, dark against a bright evening sky"> <img src="docs/images/gallery-frame.jpg" width="400" alt="A rider with both feet up over the bars on a dirt slope, in a white frame"> <img src="docs/images/gallery-forest.jpg" width="400" alt="A rider leaning into a turn between tall redwoods"> <img src="docs/images/gallery-dust.jpg" width="400" alt="A rider seen from the side in a cloud of dust"> <img src="docs/images/gallery-slide.jpg" width="400" alt="A rider with one foot down, sliding through dirt in a stadium"> <img src="docs/images/gallery-compound.jpg" width="400" alt="A rider throwing up dirt out of a turn, trees blurred behind"> <img src="docs/images/gallery-bus.jpg" width="400" alt="A rider sliding past Travis Pastrana's bus"> <img src="docs/images/gallery-berm.jpg" width="400" alt="A rider in front of a dirt berm and tall trees, dust behind the bike"> <img src="docs/images/gallery-sun-jump.jpg" width="400" alt="A rider in mid-air over a stadium track, the evening sun flaring behind the bike">
+<img src="docs/images/gallery-sunset.jpg" width="400" alt="A rider in mid-trick high above a stadium, dark against a bright evening sky"> <img src="docs/images/gallery-frame.jpg" width="400" alt="A rider with both feet up over the bars on a dirt slope, in a white frame"> <img src="docs/images/gallery-forest.jpg" width="400" alt="A rider leaning into a turn between tall redwoods"> <img src="docs/images/gallery-dust.jpg" width="400" alt="A rider seen from the side in a cloud of dust"> <img src="docs/images/gallery-slide.jpg" width="400" alt="A rider with one foot down, sliding through dirt in a stadium"> <img src="docs/images/gallery-compound.jpg" width="400" alt="A rider throwing up dirt out of a turn, trees blurred behind"> <img src="docs/images/gallery-bus.jpg" width="400" alt="A rider sliding past Travis Pastrana's bus"> <img src="docs/images/gallery-berm.jpg" width="400" alt="A rider in front of a dirt berm and tall trees, dust behind the bike"> <img src="docs/images/gallery-sun-jump.jpg" width="400" alt="A rider in mid-air over a stadium track, the evening sun flaring behind the bike"> <img src="docs/images/gallery-compound-sun.jpg" width="400" alt="A rider on the lawn at Travis Pastrana's compound under a blue sky, the sun flaring over the trees">
 
 ### Camera
 
