@@ -11,6 +11,7 @@ bool EngineTimeFrozen();
 void EngineReturnToPauseMenu();
 // Runs a QB script with no parameters (game thread, outside a script call).
 void EngineRunScript(const char* name);
+bool EngineScripts16();   // Setup has put 1.6's scripts into the game (mtxe_wash, mtxe_konami)
 // The game's own motion blur (SetScreenBlur), 0 = off .. 255. False if it can't be driven.
 bool EngineScreenBlur(int amount);
 // The game is paused (PauseGame).

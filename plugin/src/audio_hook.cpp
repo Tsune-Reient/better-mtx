@@ -762,11 +762,29 @@ int AudioMixSpeaker(float* out, int n, const SpeakerRouting& r) {
     const float engTo = engWant < engGain ? engWant : std::min(engWant, engGain + n / 8000.0f);
     engGain = engTo;
     engGainMin = std::min(engGainMin, engTo);
+    // The announcer (user 2026-12-27: "The announcer doesnt sound on the con speakers"): his streams come as quiet as the game mixes them, under music
+    // on big speakers. Here his loud syllables are brought to kVoicePeak, and the engine steps back while he talks.
+    constexpr float kVoicePeak = 0.62f, kVoiceMost = 10.0f;
+    static float voiceEnv = 0, voiceGain = 1, voiceDuck = 1;
+    static int voiceHold = 0;
+    float voiceNow = 0;
+    for (int i = 0; i < n; ++i) voiceNow = std::max(voiceNow, std::fabs(mix[kVoice][i]));
+    voiceEnv = std::max(voiceNow, voiceEnv * std::exp(-n / (32000.0f * 2.5f)));
+    voiceHold = voiceNow > 0.004f ? 16000 : std::max(voiceHold - n, 0);   // half a second between words
+    const float voiceWant = voiceEnv > 0.004f ? std::clamp(kVoicePeak * std::min(r.voice, 1.0f) / voiceEnv, 0.25f, kVoiceMost) : voiceGain, voiceFrom = voiceGain;
+    voiceGain = voiceWant < voiceGain ? voiceWant : std::min(voiceWant, voiceGain + n / 3200.0f);   // down at once, up within a second
+    for (int i = 0; i < n; ++i) mix[kVoice][i] *= voiceWant < voiceFrom ? voiceGain : voiceFrom + (voiceGain - voiceFrom) * (i + 1) / n;
+    const float voiceTarget = voiceHold ? 0.35f : 1.0f;
     for (int i = 0; i < n; ++i) {
+        voiceDuck += (voiceTarget - voiceDuck) / 1600.0f;
+        mix[kEngine][i] *= voiceDuck;
         duck = duck > target ? std::max(target, duck - step) : std::min(target, duck + step);
         float g = engFrom + (engTo - engFrom) * (i + 1) / n;
         out[i] = mix[kUi][i] + mix[kEngine][i] * g * duck + mix[kVoice][i];
     }
+
+    static float peak[3] = {};   // loudest of each group since the last line in the log, as mixed
+    for (int k = 0; k < 3; ++k) for (int i = 0; i < n; ++i) peak[k] = std::max(peak[k], std::fabs(mix[k][i]));
 
     static DWORD lastStats = 0;
     static int ticks = 0, heard[3] = {}, engines = 0, revved = 0;
@@ -783,10 +801,11 @@ int AudioMixSpeaker(float* out, int n, const SpeakerRouting& r) {
         if (lastStats && ticks)
             Log("speaker mix (10 s): engine loop %d%%, revving %d%%, heard: engine %d%% menu %d%% announcer %d%%; "
                 "%d re-buffers, %d trims; engine layers <= %d, level %.2f..%.2f of peak %.2f, other loops <= %.2f, "
-                "engine limiter down to %.2f",
+                "engine limiter down to %.2f; loudest: engine %.2f, menu %.2f, announcer %.3f (raised x%.1f)",
                 engines * 100 / ticks, revved * 100 / ticks, heard[kEngine] * 100 / ticks,
                 heard[kUi] * 100 / ticks, heard[kVoice] * 100 / ticks, g_statUnderruns, g_statTrims, maxLayers,
-                maxEngNow > 0 ? minEngNow : 0.0f, maxEngNow, engPeak, maxOther, engGainMin);
+                maxEngNow > 0 ? minEngNow : 0.0f, maxEngNow, engPeak, maxOther, engGainMin, peak[kEngine], peak[kUi], peak[kVoice], voiceGain);
+        peak[0] = peak[1] = peak[2] = 0;
         maxOther = maxEngNow = 0; minEngNow = 1e9f; maxLayers = 0; engGainMin = 1.0f;
         lastStats = now;
         g_statUnderruns = g_statTrims = 0;

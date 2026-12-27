@@ -1,4 +1,5 @@
-// DualShock 4 speaker over Bluetooth: routed game sounds -> 32 kHz SBC -> HID output report 0x15.
+// DualShock 4 speaker over Bluetooth: routed game sounds -> 32 kHz SBC -> HID output report 0x15. On the cable (1.6): through its own sound
+// device (usb_pad.cpp).
 //
 // Report 0x15 (334 bytes). Layout from DS4AudioStreamer (Alberto Simon, GPL-2.0, https://github.com/asimonf/DS4AudioStreamer;
 // layout only, no code taken) and "Playing sound on DualShock4 from a computer" (a1ien_n3t, https://habr.com/ru/articles/302356/):
@@ -30,6 +31,7 @@ extern "C" {
 #include "config.h"
 #include "precise_wait.h"
 #include "log.h"
+#include "usb_pad.h"
 
 namespace {
 
@@ -184,6 +186,10 @@ DWORD WINAPI SpeakerThread(void*) {
     sbc_reset(&sbc);
 
     Link link;
+    UsbPad usb;
+    SpeakerResampler rs;
+    std::vector<float> src, cable;
+    float usbGain = -1;
     float hp = 0, hpPrev = 0;                  // one-pole high-pass (the speaker can't do bass)
     const float hpA = 0.96f;                   // ~200 Hz at 32 kHz
     uint16_t counter = 0;
@@ -203,10 +209,41 @@ DWORD WINAPI SpeakerThread(void*) {
 
     while (g_run) {
         DWORD now = GetTickCount();
+        if (!link.IsOpen() && usb.IsOpen()) {
+            const int n = usb.Rate() / 100, room = usb.Room(26);
+            if (room < 0) { lastScan = now; continue; }   // unplugged
+            if (room < n) { Sleep(3); continue; }
+            const bool mine = SpeakerMine(SonyPad::DualShock4);
+            usb.Tick(0, mine);
+            const int need = rs.Need(n, usb.Rate()), ch = usb.Channels();
+            src.assign(std::max(need, 1), 0.0f);
+            SpeakerRouting routing{g_cfg.speakerVoice, g_cfg.speakerUI, g_cfg.speakerEngine};
+            if (mine && usb.SpeakerFree() && AudioMixSpeaker(src.data(), need, routing) > 0) ++active;
+            const float pct = std::clamp(g_cfg.speakerVolume, 0, 79) / 79.0f, want = pct * pct * g_cfg.speakerGain;
+            if (usbGain < 0) usbGain = want;
+            for (int i = 0; i < need; ++i) {
+                usbGain += (want - usbGain) * 0.004f;
+                const float x = src[i] * usbGain;
+                hp = hpA * (hp + x - hpPrev);
+                hpPrev = x;
+                src[i] = std::tanh(hp * 1.2f) * 0.97f;
+            }
+            static std::vector<float> mono;   // this thread only
+            mono.assign(n, 0.0f);
+            rs.Run(src.data(), mono.data(), n, usb.Rate());
+            cable.assign((size_t)n * ch, 0.0f);
+            for (int i = 0; i < n; ++i) for (int c = 0; c < std::min(ch, 2); ++c) cable[(size_t)i * ch + c] = std::clamp(mono[i] * usb.Gain(), -1.0f, 1.0f);
+            if (usb.Write(cable.data(), n)) ++reports;
+            if (now - lastStats > 10000) {
+                if (lastStats) Log("speaker on the cable: %d blocks sent, %d with sound", reports, active);
+                lastStats = now; reports = active = 0;
+            }
+            continue;
+        }
         if (!link.IsOpen()) {
             if (now - lastScan < 3000) { Sleep(50); continue; }
             lastScan = now;
-            if (!link.Open()) continue;
+            if (!link.Open()) { usb.Open(SonyPad::DualShock4); continue; }
             lastArm = 0;
             ledSent = 0xFFFFFFFFu;   // re-send the colour over the control channel after a reconnect
             ledBurst = 0;
@@ -227,7 +264,8 @@ DWORD WINAPI SpeakerThread(void*) {
 
         int n = kFrameSamples * kFramesPerReport;
         SpeakerRouting routing{g_cfg.speakerVoice, g_cfg.speakerUI, g_cfg.speakerEngine};   // live (settings menu)
-        if (AudioMixSpeaker(pcm, n, routing) > 0) ++active;
+        if (!SpeakerMine(SonyPad::DualShock4)) std::fill(pcm, pcm + n, 0.0f);
+        else if (AudioMixSpeaker(pcm, n, routing) > 0) ++active;
         // Speaker Volume (0..79, the menu's 0..100 %) on the sound: squared, so each step is clearly heard
         // (50 % = -12 dB, 10 % = -40 dB). Volume changes ramp over the report to avoid a click.
         static float volGain = -1.0f;
@@ -272,6 +310,7 @@ DWORD WINAPI SpeakerThread(void*) {
         }
     }
     link.Close();
+    usb.Close();
     timeEndPeriod(1);
     return 0;
 }

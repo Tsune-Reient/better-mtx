@@ -53,13 +53,18 @@ void WriteDump() {
 
 DWORD WINAPI Thread(LPVOID) {
     bool dumped = false;
+    DWORD idle = GetTickCount();   // the last time no frames was fine
     for (;;) {
         Sleep(1000);
         DWORD beat = g_lastBeat;
         if (!beat || dumped) continue;
-        DWORD stalled = GetTickCount() - beat;
+        const DWORD now = GetTickCount(), stalled = now - beat;
         const char* why = "";
-        if (stalled < kStallMs || MayIdle(&why)) continue;
+        if (stalled < kStallMs) { idle = now; continue; }
+        // counted from when the game had to draw again: back from another program it needs a moment for its first frame
+        // (2026-12-22: 27 s away in fullscreen, and a dump the second it was in front again)
+        if (MayIdle(&why)) { idle = now; continue; }
+        if (now - idle < kStallMs && IsWindow(g_gameWnd) && !IsHungAppWindow(g_gameWnd)) continue;
         Log("watchdog: no frame drawn for %lu s (game thread %lu, %s), writing a dump", stalled / 1000,
             (unsigned long)g_gameThread, why);
         WriteDump();

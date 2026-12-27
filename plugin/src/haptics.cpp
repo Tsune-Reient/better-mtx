@@ -10,6 +10,7 @@
 #include "ds5_haptics.h"
 #include "log.h"
 #include "patches.h"
+#include "switch_hd.h"
 
 namespace {
 
@@ -63,6 +64,19 @@ void SendDS5Triggers(SDL_Gamepad* pad, HapticOutput& out, const Uint8 r[11], con
     std::memcpy(out.ds5TriggerL, l, 11);
     out.ds5Sent = true;
     out.lastSend = now;
+}
+
+void SendRumble(SDL_Gamepad* pad, HapticOutput& out, Uint16 low, Uint16 high) {
+    if (out.hid) out.hid->Set(low / 65535.0f, high / 65535.0f);
+    else SDL_RumbleGamepad(pad, low, high, low || high ? 250 : 0);
+}
+
+bool SendHd(SDL_Gamepad* pad, HapticOutput& out, const HdGrip& left, const HdGrip& right) {
+    if (out.hd) return out.hd->Send(left, right);
+    Uint8 p[10] = {0x10};   // SwitchCommonOutputPacket_t: SDL numbers the packet
+    HdEncode(left, p + 2);
+    HdEncode(right, p + 6);
+    return SDL_SendGamepadEffect(pad, p, sizeof p);
 }
 
 }  // namespace
@@ -223,21 +237,61 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
         f.impactBig = gameHeavy;
         f.impactSmall = gameLight;
         Ds5HapticsFeed(f);
+        out.ds5Fed = true;
         if (Ds5HapticsLive()) heavy = light = 0;
     }
     // Xbox with impulse triggers: the grips as a DualShock's (above), the engine and brakes in the triggers too (below).
     // Body rumble: the game drives the two motors separately (PS2 DualShock actuators 1 and 0).
     // Sent at most every 12 ms so Bluetooth isn't flooded (stopping is always sent at once).
     // DualShock 4: its motors are much stronger than the others' (user, 2026-12-19: too strong).
-    if (kind == PadKind::DualShock4) { heavy *= 0.65f; light *= 0.65f; }
+    // On the cable the same numbers feel weaker (user, 2026-12-27: "the dualshock on wired has weaker rumble ... same goes to dualshock 4").
+    if (kind == PadKind::DualShock4) { const float k4 = in.wired ? 0.95f : 0.65f; heavy = std::min(heavy * k4, 1.0f); light = std::min(light * k4, 1.0f); }
+    // A DualSense without the waveform (HD Haptics off, or its sound device in use): SDL halves the motors of older firmware
+    if (kind == PadKind::DualSense && in.wired) { heavy = std::min(heavy * 1.6f, 1.0f); light = std::min(light * 1.6f, 1.0f); }
+    // Switch Pro Controller: HD Rumble (joined Joy-Cons through out.hd; Switch 2 over USB: plain). The engine in the right grip, its tone rising with the revs, with the rear
+    // wheel's ground over it; brake and front wheel in the left; landings and the game's own rumble in both.
+    if (kind == PadKind::Switch && !g_cfg.switchHdRumble && out.switchOn && SendHd(pad, out, {}, {})) out.switchOn = false;
+    // Steam Controllers get the same two sides through their own sink.
+    if ((kind == PadKind::Switch ? g_cfg.switchHdRumble : out.hd != nullptr) && out.switchHd != HapticOutput::HdNo) {
+        if (out.switchHd == HapticOutput::HdUnknown) {
+            out.switchHd = SendHd(pad, out, {}, {}) || out.hd ? HapticOutput::HdYes : HapticOutput::HdNo;
+            if (kind == PadKind::Switch) Log("Switch HD Rumble: %s", out.switchHd == HapticOutput::HdYes ? "yes" : "not on this controller / connection, plain rumble");
+        }
+        if (out.switchHd == HapticOutput::HdYes) {
+            if (now - out.lastRumble < 30) return;   // SDL's own pace for these
+            HdGrip l, r;
+            l.lo.hz = 70; l.hi.hz = 210; r.hi.hz = 250;
+            r.lo.hz = 55 + 110 * in.revs;
+            if (riding && g_cfg.engineRumble) r.lo.amp = (0.10f * g_cfg.engineIdle + t * (0.22f + 0.28f * in.revs)) * firing * g_cfg.engineRumbleScale;
+            if (riding && g_cfg.brakeGrind && b > 0) l.lo.amp = (0.10f + 0.28f * b) * moving * std::min(out.grind, 1.3f);
+            float thump = gameHeavy;
+            if (riding && g_cfg.groundRumble) {
+                r.hi.amp = 0.7f * std::min(1.0f, terrGas);
+                l.hi.amp = 0.7f * std::min(1.0f, terrBrk);
+                thump = std::max(thump, 0.8f * out.landEnv);
+            }
+            for (HdGrip* g2 : {&l, &r}) {
+                if (thump > g2->lo.amp) g2->lo = {60, thump};
+                if (gameLight > g2->hi.amp) g2->hi = {170, gameLight};
+                for (HdTone* tone : {&g2->lo, &g2->hi}) tone->amp = tone->amp < 0.02f ? 0 : std::min(tone->amp, 0.9f);
+            }
+            const bool on = l.lo.amp > 0 || l.hi.amp > 0 || r.lo.amp > 0 || r.hi.amp > 0;
+            if (on || out.switchOn) {
+                if (SendHd(pad, out, l, r)) out.switchOn = on;   // the stop is sent again if it didn't go out
+                out.lastRumble = now;
+            }
+            return;
+        }
+    }
     Uint16 low = U16(heavy), high = U16(light);
     bool changed = low != out.low || high != out.high;
     bool stopping = !low && !high && (out.low || out.high);
     if ((changed && (stopping || now - out.lastRumble >= 12)) || ((low || high) && now - out.lastRumble > 150)) {
-        SDL_RumbleGamepad(pad, low, high, 250);
+        SendRumble(pad, out, low, high);
         out.low = low; out.high = high;
         out.lastRumble = now;
     }
+    if (out.hid) out.hid->Pump();
 
     // Lightbar (DualShock 4 / DualSense); resent now and then in case another app changed it. Off = dark (the
     // settings menu switches it while playing, so the last colour mustn't stay lit).
@@ -310,7 +364,7 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
             Uint8* r = eff[in.gasTrigger];
             if (g > 0.2f) {
                 // Impact / crash: the throttle trigger shakes with the hit.
-                int amp = 2 + (int)(g * 6);
+                int amp = 4 + (int)(g * 4);
                 int zones[10]; std::fill(zones, zones + 10, amp);
                 ZoneEffect(r, 0x26, zones, (Uint8)(25 + g * 20));
             } else {
@@ -319,21 +373,23 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
                 // to limit traffic). The trigger can't resist and buzz at once, so it switches at the step
                 // (with some overlap so it doesn't flicker). Clutch / gear change: the buzz stops until the revs
                 // climb again (out.cut).
-                if (t > 0.35f) out.r2Buzz = true;
-                else if (t < 0.25f) out.r2Buzz = false;
+                if (t > 0.30f) out.r2Buzz = true;
+                else if (t < 0.20f) out.r2Buzz = false;
                 if (out.r2Buzz && !out.cut) {
-                    int amp = 3 + (int)(in.revs * 3.0f + t * 2.0f);
+                    // 1.6 (user, 2026-12-27: "strengthen the adaptive triggers ... a bit so the engine feel is more pronounced"): was
+                    // 3 + 3 * revs + 2 * pull at 30..78 Hz. Low revs beat slower now, so single strokes are felt.
+                    int amp = 5 + (int)(in.revs * 2.0f + t * 1.6f);
                     int zones[10]; std::fill(zones, zones + 10, amp);
-                    ZoneEffect(r, 0x26, zones, (Uint8)(30 + 6 * (int)(in.revs * 8.0f)));
+                    ZoneEffect(r, 0x26, zones, (Uint8)(22 + 7 * (int)(in.revs * 8.0f)));
                 } else {
-                    const int step[10] = {0, 2, 4, 6, 6, 3, 3, 3, 4, 4};
+                    const int step[10] = {0, 3, 6, 8, 8, 4, 4, 4, 5, 5};
                     ZoneEffect(r, 0x21, step);
                 }
             }
         }
         if (inPlay && in.brakeTrigger >= 0 && in.brakeTrigger != in.gasTrigger) {
             // Brake: soft travel, then a firm lever near the end of the pull.
-            const int brake[10] = {0, 0, 1, 1, 2, 3, 5, 6, 7, 8};
+            const int brake[10] = {0, 1, 2, 2, 3, 5, 6, 8, 8, 8};
             ZoneEffect(eff[in.brakeTrigger], 0x21, brake);
         }
         SendDS5Triggers(pad, out, eff[1], eff[0], now);
@@ -348,7 +404,10 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
 void HapticsReset(SDL_Gamepad* pad, PadKind kind, HapticOutput& out) {
     out.landEnv = 0;
     out.bumpEnv[0] = out.bumpEnv[1] = 0;
-    if (out.low || out.high) { SDL_RumbleGamepad(pad, 0, 0, 0); out.low = out.high = 0; }
+    if (out.low || out.high) { SendRumble(pad, out, 0, 0); out.low = out.high = 0; }
+    if (out.hid) out.hid->Pump();
+    if (kind == PadKind::DualSense && out.ds5Fed) { out.ds5Fed = false; Ds5HapticsFeed({}); }   // another controller is played with now
+    if (out.switchOn && SendHd(pad, out, {}, {})) out.switchOn = false;
     if (out.trigL || out.trigR) { SDL_RumbleGamepadTriggers(pad, 0, 0, 0); out.trigL = out.trigR = 0; }
     if (kind == PadKind::DualSense && out.ds5Sent) {
         Uint8 off[11];

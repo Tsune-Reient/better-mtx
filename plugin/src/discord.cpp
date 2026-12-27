@@ -19,6 +19,7 @@
 #include <mutex>
 #include <string>
 
+#include "camera.h"
 #include "config.h"
 #include "test.h"
 #include "log.h"
@@ -132,6 +133,11 @@ std::string LevelName(uint8_t* skate) {
         Log("discord: level %08X has no name (global type %d)", level, e ? e[1] : -1);
     }
     return {};
+}
+
+bool LevelNow(const char* level) {
+    uint8_t* skate = *(uint8_t**)0x6D2C28;
+    return skate && IsLevel(*(uint32_t*)(skate + 0x408), level);
 }
 
 long long Now() { return (long long)time(nullptr); }
@@ -265,6 +271,8 @@ DWORD WINAPI DiscordThread(void*) {
 }
 
 }  // namespace
+
+bool LevelIs(const char* level) { return LevelNow(level); }
 
 void DiscordStart() {
     if (!g_cfg.discordEnable) { Log("discord: off ([Discord] Enable=0)"); return; }
@@ -400,6 +408,7 @@ std::string Ordinal(int n) {
 // Menu the player is in, from MTXE_MenuTitle (game thread only, like DiscordPoll).
 static std::string g_menuTitle;
 static std::atomic<bool> g_menuOpen{false};   // for the speaker mixer thread
+static std::atomic<bool> g_closeUp{false};    // ... and it shows a rider or a bike close
 
 // Script CFunction, called from the menu scripts (hooks added by Setup, tools\menu_settings.py HOOKS):
 //   MTXE_MenuTitle <...>                     in motox_create_julie_vmenu: title_text = the menu's title
@@ -412,10 +421,45 @@ bool __cdecl MTXE_MenuTitle(void* params, void* /*script*/) {
     if (params && ((GetText_t)0x4113E0)(params, nullptr, kTitle, &s, 0) && s && *s) g_menuTitle.assign(s, strnlen(s, 60));
     else g_menuTitle.clear();
     g_menuOpen = !g_menuTitle.empty();
+    bool close = false;   // "Select Rider 1", "Edit Rider", "New Career Rider", "Custom Rider ", "Select Bike", "Bike Shop", "Trick Book"
+    for (const char* w : {"Rider", "Select Bike", "Bike Shop", "Trick Book"}) close = close || g_menuTitle.find(w) != std::string::npos;
+    g_closeUp = close;
     SettingsMenuTitle(g_menuTitle);   // settings changes left behind with Start: apply them
     return true;
 }
+int GameRacePhase() {
+    __try {
+        uint8_t* skate = *(uint8_t**)0x6D2C28;
+        uint8_t *rm = skate ? *(uint8_t**)(skate + 0x4B0) : nullptr, *sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+        if (!rm || !rm[4] || !sk || *(uint32_t*)sk != 0x61E720) return -1;
+        uint8_t* lc = *(uint8_t**)(sk + 0x39C);
+        if (!lc || *(uint32_t*)lc != 0x61E4AC) return -1;
+        return std::clamp(*(int*)(lc + 0x24), 0, 9) * 100 + std::clamp(*(int*)(lc + 0x2C), 0, 99);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
 bool GameMenuOpen() { return g_menuOpen; }
+// Select Rider, Select Bike and the Trick Book build their title bar without the hook above (user 2026-12-27: "the speed blur still persists on the
+// character select screen, sometimes its background dims too"): told by their own pieces, and by the camera, which the game parks 13,000 inches
+// under the track behind each of these pages (motox_set_paddock_camera_to_nowhere). Game thread.
+bool GameCloseUpMenu() {
+    static DWORD at = 0;
+    static bool is = false;
+    if (const DWORD now = GetTickCount(); now != at) {
+        at = now;
+        is = g_closeUp;
+        if (void* reg = *(void**)0x66F688; reg && !is)
+            for (uint32_t id : {Crc("select_rider_hmenu"), Crc("select_rider_model"), Crc("select_bike_model"), Crc("bikeshop_section")})
+                is = is || ((void*(__fastcall*)(void*, void*, uint32_t))0x4209C0)(reg, nullptr, id);
+        CamView cv;
+        if (!is && CameraView(cv)) is = cv.pos[1] < -11000;
+        static bool was = false;
+        if (g_test.on && is != was) Log("close-up page: %s", is ? "open" : "closed");
+        was = is;
+    }
+    return is;
+}
 
 // Game thread.
 // Discord shows: MTX Mototrax / details / state, the logo's tooltip = rider and bike.

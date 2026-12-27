@@ -10,5 +10,8 @@ bool KeysFront();                    // the game is the program in front (clears
 bool KeyDown(int vk);                // the table alone: after KeysFront(), for loops over all keys
 // Mouse movement in screen pixels and wheel clicks (120 per notch) since the last call (game thread).
 void KeysTakeMouse(int& dx, int& dy, int& wheel);
+// Where the pointer was last seen (screen) and how often the left / right button went down so far; false before the first
+// mouse message (game thread).
+bool KeysMouse(POINT& p, unsigned& left, unsigned& right);
 // Puts the pointer at (x, y) on screen without that jump counting as movement (game thread).
 void KeysMouseRecenter(int x, int y);

@@ -26,6 +26,7 @@ Probe_t g_probe = nullptr;
 
 SRWLOCK g_lock = SRWLOCK_INIT;
 TerrainSample g_acc;
+DirtSample g_dirt;
 DWORD g_lastSeen = 0;
 bool g_wasTouching[2] = {true, true};
 uintptr_t g_prevBike = 0;   // bike the per-tick state below belongs to
@@ -80,9 +81,17 @@ void __fastcall ProbeHook(void* bp, void* /*edx*/) {
     }
     if (g_prevAir > 0 && air <= 0) {
         float impact = std::fabs(At<float>(b, 0xAF8));
-        if (std::isfinite(impact)) g_acc.landing = std::max(g_acc.landing, impact);
+        if (std::isfinite(impact)) { g_acc.landing = std::max(g_acc.landing, impact); g_dirt.impact = impact; ++g_dirt.landings; }
     }
     g_prevAir = air;
+    const float slip = std::fabs(At<float>(b + kWheel[0], 0x08));
+    g_dirt.speed = speed;
+    g_dirt.inAir = air > 0;
+    g_dirt.rear = g_acc.touching[0];
+    g_dirt.front = g_acc.touching[1];
+    if (g_acc.terrain[0] >= 0) g_dirt.terrain = g_acc.terrain[0];
+    g_dirt.slide = std::isfinite(slip) ? slip : 0;
+    for (int w = 0; w < 2; ++w) std::memcpy(g_dirt.at[w], (const void*)(b + kWheel[w] + 0x100), 12);   // the ground point of the wheel's probe
     ++g_acc.ticks;
     g_lastSeen = GetTickCount();
     ReleaseSRWLockExclusive(&g_lock);
@@ -111,6 +120,14 @@ void InstallTerrainHook() {
     VirtualProtect((void*)(kSite + 1), 4, old, &old);
     FlushInstructionCache(GetCurrentProcess(), (void*)kSite, 5);
     Log("terrain hook installed");
+}
+
+DirtSample TerrainDirt() {
+    AcquireSRWLockShared(&g_lock);
+    DirtSample s = g_dirt;
+    s.valid = g_probe && GetTickCount() - g_lastSeen < 250;
+    ReleaseSRWLockShared(&g_lock);
+    return s;
 }
 
 bool TerrainHookActive() { return g_probe != nullptr; }

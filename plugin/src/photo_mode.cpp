@@ -28,9 +28,12 @@
 #include <cstring>
 #include <string>
 
+#include "brightness.h"
 #include "camera.h"
 #include "config.h"
 #include "keys.h"
+#include "dirt.h"
+#include "lighting.h"
 #include "log.h"
 #include "pads.h"
 #include "patches.h"
@@ -126,7 +129,8 @@ bool g_valInit = false;
 int g_preset[O_COUNT];
 void ApplyRidePresets() {
     const int blur = RideBlurChosen(), vig = VignetteChosen();
-    const int want[3][2] = {{O_Motion, blur > 0 ? 2 + std::min(blur, 3) : 0}, {O_Vignette, (vig & 1) ? 5 : 0},
+    const int want[3][2] = {{O_Motion, blur > 0 ? std::max(1, (int)std::lround(4 * std::sqrt(blur / 10.0f))) : 0},   // 10 -> 4; its exposure goes with the square
+{O_Vignette, (vig & 1) ? 5 : 0},
                             {O_TopShade, (vig & 2) ? 5 : 0}};
     for (const auto& w : want) {
         if (g_val[w[0]] == g_preset[w[0]]) g_val[w[0]] = w[1];
@@ -473,15 +477,33 @@ LONG CALLBACK TestCrashVeh(EXCEPTION_POINTERS* e) {
     const DWORD* sp = (const DWORD*)c->Esp;
     Log("test: exception %08X at %08X (address %08X) eax %08X ebx %08X ecx %08X edx %08X esi %08X edi %08X ebp %08X",
         code, c->Eip, (DWORD)e->ExceptionRecord->ExceptionInformation[1], c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp);
-    char buf[512];
+    char buf[512] = "";
     int n = 0;
+    auto where = [](DWORD a, char (&out)[80]) {   // module + offset
+        HMODULE m = nullptr;
+        char path[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(uintptr_t)a, &m) && m)
+            GetModuleFileNameA(m, path, MAX_PATH);
+        else return false;
+        const char* s = std::strrchr(path, '\\');
+        sprintf_s(out, "%.60s+%X", s ? s + 1 : path, a - (DWORD)(uintptr_t)m);
+        return true;
+    };
+    char mod[80] = "?";
+    where(c->Eip, mod);
+    Log("test:   in %s, thread %lu", mod, GetCurrentThreadId());
     for (int i = 0; i < 40 && n < 480; ++i) {
         const DWORD v = sp[i];
         if (v >= 0x401000 && v < 0x620000) n += sprintf_s(buf + n, sizeof buf - n, " %08X", v);
+        else if (n < 400 && where(v, mod)) n += sprintf_s(buf + n, sizeof buf - n, " %s", mod);
     }
     Log("test: return addresses on the stack:%s", buf);
     LogFlush();
     return EXCEPTION_CONTINUE_SEARCH;
+}
+void TestStartRide() {
+    if (g_test.level[0]) { EngineRunScript((std::string("mtxe_test_ride_") + g_test.level).c_str()); return; }
+    EngineRunScript(g_test.fs ? "mtxe_test_freestyle" : g_test.psp ? "mtxe_test_psp_track" : g_test.race ? "mtxe_test_race_sx" : g_test.sx ? "mtxe_test_free_ride_sx" : "mtxe_test_free_ride");
 }
 void TestRideStep() {
     static PVOID veh = AddVectoredExceptionHandler(1, &TestCrashVeh);
@@ -504,18 +526,63 @@ void TestRideStep() {
             GetModuleFileNameW(nullptr, dir, MAX_PATH);
             if (wchar_t* s = wcsrchr(dir, L'\\')) *s = 0;
             PhotoSaveSetFolder(std::wstring(dir) + L"\\BetterMTX-test-photos");
-            EngineRunScript(g_test.psp ? "mtxe_test_psp_track" : g_test.race ? "mtxe_test_race_sx" : g_test.sx ? "mtxe_test_free_ride_sx" : "mtxe_test_free_ride");
+            TestStartRide();
             Log("ride test: free ride started");
         }
+        if (static bool tapped = false; g_test.race && !tapped && t >= g_test.rideAt + 13) { tapped = true; g_test.startUntil = GetTickCount() + 150; Log("ride test: Start (past the race's intro)"); }
         static int tog = 0;
         if (g_test.toggleAt && tog == 0 && t >= g_test.rideAt + g_test.toggleAt) { tog = 1; g_cfg.speedBlur = 0; g_cfg.softShadows = 0; g_cfg.smoothEdges = false; Log("ride test: blur, shadows, edges off"); }
-        if (tog == 1 && t >= g_test.rideAt + g_test.toggleAt + 2) { tog = 2; g_cfg.speedBlur = 2; g_cfg.softShadows = 1; g_cfg.smoothEdges = true; Log("ride test: blur, shadows, edges on"); }
+        if (tog == 1 && t >= g_test.rideAt + g_test.toggleAt + 2) { tog = 2; g_cfg.speedBlur = 10; g_cfg.softShadows = 1; g_cfg.smoothEdges = true; Log("ride test: blur, shadows, edges on"); }
+        if (g_test.fs) {   // the freestyle HUD: photos and the pieces' places
+            static int k = 0;
+            // the score on (as in a freestyle event), then a trick's points flying up to it
+            static const struct { float at; const char *shot, *run; } kSteps[] = {
+                {17, nullptr, "mtxe_test_fs_score"}, {18, "freestyle score", nullptr}, {18.5f, nullptr, "mtxe_test_fs_trick"},
+                {19.5f, "freestyle trick", nullptr}, {20, nullptr, "mtxe_test_fs_land"}, {20.3f, "points flying 1", nullptr},
+                {20.65f, "points flying 2", nullptr}, {21, "points flying 3", nullptr}, {22, "freestyle score after", nullptr}};
+            if (k < (int)std::size(kSteps) && t >= g_test.rideAt + kSteps[k].at) {
+                if (kSteps[k].run) { EngineRunScript(kSteps[k].run); Log("ride test: %s", kSteps[k].run); }
+                else { g_test.shot = kSteps[k].shot; g_test.uiDump = true; }
+                ++k;
+            }
+        }
+        if (g_test.events) {   // what a race puts over the picture, and the HUD's pieces round it
+            static int k = 0;
+            static const struct { float at; const char *shot, *run; } kSteps[] = {
+                {6, "race: before the start", nullptr}, {20, "race: riding", nullptr}, {21, nullptr, "mtxe_test_holeshot"}, {21.7f, "race: holeshot", nullptr}, {22.6f, "race: holeshot, later", nullptr},
+                {27, nullptr, "mtxe_test_race_over"}, {28.5f, "race: finished", nullptr}, {30, "race: finished, later", nullptr}};
+            if (k < (int)std::size(kSteps) && t >= g_test.rideAt + kSteps[k].at) {
+                if (kSteps[k].run) { EngineRunScript(kSteps[k].run); Log("ride test: %s", kSteps[k].run); }
+                else { g_test.shot = kSteps[k].shot; g_test.uiDump = true; }
+                ++k;
+            }
+        }
+        if (static bool put = false; g_test.place && !put && t >= g_test.rideAt + 14.5f) { put = true; EngineRunScript("mtxe_test_place"); Log("ride test: beside the pond"); }
+        if (step == 2 && g_test.views) {   // view=: here the seconds after the gas for pictures of the ride (x of each)
+            static int k = 0;
+            if (k < g_test.views && t >= g_test.rideAt + 16 + g_test.view[k][0]) {
+                ++k; g_test.shot = "ride";
+                CamView c;
+                if (CameraView(c)) Log("ride test: seen from view=%.0f:%.0f:%.0f:%.3f:%.3f", c.pos[0], c.pos[1], c.pos[2], std::atan2(-c.fwd[0], c.fwd[2]), std::asin(std::clamp(c.fwd[1], -1.0f, 1.0f)));
+            }
+        }
         if (step == 1 && t >= g_test.rideAt + 16) {
             step = 2;
-            g_test.holdRt = 1.0f;
+            g_test.holdRt = (g_test.cost & 1) || g_test.sweep ? 0.0f : 1.0f;
             if (g_test.cam >= 0) CameraSetRideIndex(g_test.cam);
             float rp[8][3];
             Log("ride test: gas held%s, %d riders", g_test.cam >= 0 ? ", camera set" : "", CameraRiderPositions(rp, 8));
+        }
+        if (step == 2 && g_test.takeoff) {   // 0.12, 0.3 and 0.6 s after each take-off, and pulling away
+            static int of = 0, part = 0, shots = 0;
+            static const char* const kNames[] = {"take-off 1", "take-off 2", "take-off 3"};
+            static const DWORD kAt[] = {120, 300, 600};
+            unsigned long at = 0;
+            const int n = DirtTakeoffs(&at);
+            if (n != of && shots < 12) { of = n; part = 0; }
+            if (of && part < 3 && shots < 12 && GetTickCount() - at >= kAt[part]) { g_test.shot = kNames[part++]; ++shots; Log("ride test: picture %d, take-off %d", shots, of); }
+            static int pull = 0;
+            if (pull < (g_test.race ? 8 : 3) && t >= g_test.rideAt + (g_test.race ? 19.0f : 16.4f) + 0.7f * pull) { ++pull; g_test.shot = "pulling away"; }
         }
         if (step == 2 && g_test.revAt > 0 && t >= g_test.rideAt + 16 + g_test.revAt) {
             step = 3;
@@ -531,7 +598,7 @@ void TestRideStep() {
         GetModuleFileNameW(nullptr, dir, MAX_PATH);
         if (wchar_t* s = wcsrchr(dir, L'\\')) *s = 0;
         PhotoSaveSetFolder(std::wstring(dir) + L"\\BetterMTX-test-photos");
-        EngineRunScript(g_test.psp ? "mtxe_test_psp_track" : g_test.race ? "mtxe_test_race_sx" : g_test.sx ? "mtxe_test_free_ride_sx" : "mtxe_test_free_ride");
+        TestStartRide();
         Log("photo test: free ride started");
     }
     if (step == 1 && t >= p - 5) { step = 2; g_test.holdRt = 1.0f; Log("photo test: gas"); }
@@ -546,6 +613,49 @@ void TestRideStep() {
         g_testRun = true;
         Log("photo test: game paused %d", (int)EngineGamePaused());
         EngineRunScript("mtxe_photo_mode");
+    }
+    if (g_test.viewOff && !g_test.views) { g_test.views = 1; g_test.view[0][0] = 1e9f; }   // viewoff alone: from where the game looks
+    if (g_test.views && step == 4) {   // look with view=...: photos from those places
+        static int k = 0;
+        static const unsigned kOffs[] = {0, kOffAo, kOffRelief, kOffLooks, kOffLight, kOffEdges};   // viewoff: each view with one thing off in turns
+        const int each = g_test.viewOff ? (int)std::size(kOffs) : 1;
+        if (k < g_test.views * each * 2 && t >= p + 0.5f + 0.4f * k) {
+            const float* w = g_test.view[k / 2 / each];
+            if (g_test.viewOff) g_test.off = kOffs[k / 2 % each];
+            if (k % 2 == 0) {
+                g_val[O_Mode] = 1; g_val[O_Motion] = g_val[O_BgBlur] = 0;
+                if (w[0] < 1e8f) {
+                    for (int i = 0; i < 3; ++i) g_pose.pos[i] = w[i];
+                    g_pose.yaw = w[3]; g_pose.pitch = w[4]; g_pose.hfov = g_fov = 80;
+                }
+            } else shot("view");
+            ++k;
+        }
+        return;
+    }
+    if (g_test.look && step == 4) {   // look: from above and zoomed out (user 2026-12-26: "weird pixels when i zoom out"), then the sky
+        static int k = 0;
+        static CamPose from;
+        LevelLight l{};
+        LightingLevel(l);
+        const float sunYaw = std::atan2(-l.toSun[0], l.toSun[2]), sunPitch = std::asin(std::clamp(l.toSun[1], -1.0f, 1.0f));
+        if (k < 16 && t >= p + 0.5f + 0.4f * k) {
+            if (k == 0) { from = g_pose; g_val[O_Motion] = g_val[O_BgBlur] = 0; }
+            const int i = k / 2;
+            if (k % 2 == 0) {
+                if (i < 3) { g_orbDist = i == 1 ? 1500.0f : 700.0f; g_orbPitch = i == 2 ? -0.35f : -0.75f; g_orbYaw += 0.8f; OrbitApply(); }
+                else { g_val[O_Mode] = 1; g_val[O_Motion] = g_val[O_BgBlur] = 0; g_pose = from; g_pose.pos[1] += g_test.sx || g_test.fs ? 350.0f : 1300.0f; g_pose.yaw = sunYaw + (i == 3 ? 0 : (i - 4) * 1.5708f); g_pose.pitch = i == 3 ? sunPitch * 0.7f : 0.3f; g_pose.hfov = g_fov = 110; }
+            } else {
+                static const char* n[8] = {"zoomed out", "far out", "low", "at the light", "sky 1 (light's side)", "sky 2", "sky 3", "sky 4"};
+                const float w[3] = {g_pose.pos[0] + l.toSun[0] * 5000, g_pose.pos[1] + l.toSun[1] * 5000, g_pose.pos[2] + l.toSun[2] * 5000};
+                float u = -1, v = -1;
+                CameraProject(w, 16.0f / 9.0f, u, v);
+                Log("look test: light %.2f %.2f %.2f at uv %.2f %.2f", l.toSun[0], l.toSun[1], l.toSun[2], u, v);
+                shot(n[i]);
+            }
+            ++k;
+        }
+        return;
     }
     if (step == 4 && t >= p + 0.5f && t < p + 1.4f) { g_orbYaw += 1.6f / 60; OrbitApply(); }   // round to the side
     if (step == 4 && t >= p + 1.5f) {
@@ -1081,8 +1191,9 @@ void PhotoBeforeUi(IDirect3DDevice9* dev) {
         rt->Release();
         if (d.Height) aspect = (float)d.Width / d.Height;
     }
-    const PhotoFxParams p = Params(aspect);
-    PhotoFxApply(dev, p, false);
+    PhotoFxParams p = Params(aspect);
+    p.exposure *= GameExposure();   // Game Brightness and Exposure add up in stops, in one pass
+    if (!PhotoFxApply(dev, p, false)) BrightnessBlend(dev, std::clamp(p.exposure, 0.0f, 2.0f));
     PhotoWatermark wm;
     wm.style = g_val[O_WmStyle];
     wm.logo = g_val[O_WmLogo];

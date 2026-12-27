@@ -1,7 +1,11 @@
 #pragma once
 #include <SDL3/SDL.h>
 
+#include <memory>
+
+#include "hid_rumble.h"
 #include "pads.h"
+#include "switch_hd.h"
 
 // Inputs the haptics engine mixes from (filled by the SDL thread each tick).
 struct HapticInputs {
@@ -15,6 +19,7 @@ struct HapticInputs {
     float revs = 0;         // 0..1 engine revs
     bool onBike = false;    // engine running (riding)
     unsigned ledColor = 0;  // 0xRRGGBB lightbar
+    bool wired = false;     // on the cable
     bool lightbar = true;   // lightbar enabled for this controller kind
     bool triggerMotors = false;   // Xbox One/Series impulse triggers available (and enabled)
     // Terrain (player 1's bike physics, see terrain.h). Wheel 0 = rear, 1 = front.
@@ -30,8 +35,13 @@ struct HapticInputs {
 // Per-controller output state, owned by the SDL thread.
 struct HapticOutput {
     Uint16 low = 0, high = 0, trigL = 0, trigR = 0;
+    std::shared_ptr<HidRumble> hid;   // controllers SDL has no rumble for: ours
+    std::shared_ptr<HdSink> hd;       // Joy-Cons: HD Rumble without SDL; Steam Controllers (steam_haptics.h)
+    enum { HdUnknown, HdYes, HdNo } switchHd = HdUnknown;   // Switch: does SDL take HD Rumble packets for it?
+    bool switchOn = false;            // HD Rumble playing
     unsigned char ds5TriggerR[11]{}, ds5TriggerL[11]{};
     bool ds5Sent = false;
+    bool ds5Fed = false;
     Uint64 lastSend = 0;
     Uint64 lastRumble = 0, lastLed = 0;
     unsigned led = 0xFFFFFFFF;

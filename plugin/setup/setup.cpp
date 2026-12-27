@@ -39,7 +39,7 @@ void Log(const char*, ...) {}
 
 namespace {
 
-const char* kVersion = "1.5.0";
+const char* kVersion = "1.6.0";
 const char* kExeOrig = "01fe3db57a64097185fb8991954ef8021971a8d74bd2e259e35869dd126abd21";
 const char* kExeLaa = "36dafab235753363b4746626e42cbda0402ddca3977cb2ccd97482af8c29bf20";
 const char* kQbOrig = "a8700d598a024f792a72c5b004684cd2189eea20f25304b17e83478f556ea3be";
@@ -47,8 +47,11 @@ const char* kQbBright = "8c764866158f01276da1d28f9828df5565d69a54e9ec64ef42944a4
 const char* kQbFull = "b8a1474b9b131625a53a5c6ca2963b0f527c80322af090b4c4eb1580002d0d44";     // + brightness sliders (1.1)
 // The retail 2004 data (compressed archive; the v0.1 community data above is a rebuilt copy).
 const char* kQbRetail = "a4b258867eb4ff6950d3b3a4156388c519828996e0ba7a795370cfca6e15c189";
-const char* kQbRetailFull = "3df85d606797eedf41da7bec2e05b16002a38b505e7566342ae34dcdd51a2be9";   // retail + all (1.5: Camera page, Photo Mode pages)
-const char* kQbFull2 = "b48d99760acd285e04745e44cb5f7d06c10d50905a6f85442db456cf192a0caf";    // + Better MTX settings page (1.5: Camera page, Photo Mode pages)
+const char* kQbRetailFull = "9b04583ae36868a980c940803d7fbd32ad18cd6611068fe7185a27e3d9d37792";   // retail + all (1.6: Units, Trigger Calibration, the logo)
+const char* kQbFull2 = "69df02d1ad17effb7edb0bd5bf7a249626e6d56eb3acf1d20b8c123e598d4a48";    // + Better MTX settings page (1.6: Units, Trigger Calibration, the logo)
+// 1.5.0 / 1.5.1 results (uninstall knows them as ours; install updates the page)
+const char* kQbFull2V150 = "b48d99760acd285e04745e44cb5f7d06c10d50905a6f85442db456cf192a0caf";
+const char* kQbRetailFullV150 = "3df85d606797eedf41da7bec2e05b16002a38b505e7566342ae34dcdd51a2be9";
 // 1.4.1 / 1.5.0 test build results (Steering, Gyro Sensitivity; uninstall knows them as ours; install updates the page)
 const char* kQbFull2V141 = "641a603c4dd39e834d33ef6c19be99a4e37645cd66cdec6efdcfe8301df0001f";
 const char* kQbRetailFullV141 = "7ea0317906a9ce0ce94fd7c86e0fc5c68eef0e5b7eae42ad3b82e5f41d79c265";
@@ -628,7 +631,46 @@ bool HasOldSettingsPage(const Bytes& pre) {
     return page && old;
 }
 
+// The logo on the Better MTX options page (1.6): one of the game's loose menu textures, loaded by our menu scripts.
+#include "logo_texture.h"
+std::string MenuLogoPath(const std::string& game) {
+    return game + "\\data\\images\\TPPMXSprites\\NewShell\\MainMenu\\BetterMTXLogoZimg";
+}
+void WriteMenuLogo(const std::string& game) {
+    const std::string p = MenuLogoPath(game);
+    Bytes want(kMenuLogo, kMenuLogo + sizeof kMenuLogo), have;
+    if (ReadFileAll(p, have) && have == want) return;
+    SHCreateDirectoryExA(nullptr, Dir(p).c_str(), nullptr);
+    ClearReadOnly(p);
+    if (WriteFileAll(p, want)) Say("  menu logo added");
+    else Fail("could not write the menu logo: %s", ErrText(g_lastErr).c_str());
+}
+
 #include "psp_import.h"
+
+bool IsOurQb(const std::string& path, const std::string& hash);
+
+// Updating patches the original again, so what another mod put into qb.pre after our install would go: take over the
+// files it changed or added (textures, bikes, riders...). Not the few we patch ourselves: those are ours in the player's file.
+int KeepModFiles(const Bytes& cur, Bytes& orig) {
+    uint16_t v, v2;
+    std::vector<PreEntry> now, es;
+    if (!ParsePre(cur, v, now) || !ParsePre(orig, v2, es)) return 0;
+    auto lower = [](std::string s) { for (char& c : s) c = (char)tolower((unsigned char)c); return s; };
+    auto data = [](const PreEntry& e) { return e.csize ? Lzss(e.raw.data(), e.raw.size(), e.size) : e.raw; };
+    int kept = 0;
+    for (const PreEntry& e : now) {
+        bool ours = false;
+        for (const char* f : {"\\motoxgenericvmenu.qb", "\\motoxmenusmain.qb", "\\trackeditor.qb", "\\skater_sfx.qb"}) ours |= EndsWith(e.name, f);
+        for (const MenuHook& k : kMenuHooks) ours |= EndsWith(e.name, k.file);
+        if (ours) continue;
+        auto it = std::find_if(es.begin(), es.end(), [&](const PreEntry& o) { return lower(o.name) == lower(e.name); });
+        if (it == es.end()) { es.push_back(e); ++kept; }
+        else if (data(*it) != data(e)) { *it = e; ++kept; }
+    }
+    if (kept) orig = BuildPre(v2, es);
+    return kept;
+}
 
 void PatchQb(const std::string& game) {
     std::string path = game + "\\data\\pre\\qb.pre";
@@ -644,6 +686,7 @@ void PatchQb(const std::string& game) {
         }
     }
     bool upgrade = false;
+    int modFiles = 0;   // the original then becomes the original with the mod
     if (HasOldSettingsPage(b)) {   // update the page: patch the original again (the backup stays as it is)
         Bytes orig;
         if (!ReadFileAll(path + ".mtxe-backup", orig) || HasSettingsPage(orig)) {
@@ -651,6 +694,13 @@ void PatchQb(const std::string& game) {
             return;
         }
         b.swap(orig);
+        if (!IsOurQb(path, h)) {   // changed since we patched it: another mod
+            const std::string copy = path + ".before-update";
+            if (!WriteFileAll(copy, orig)) { Fail("could not write %s: %s", copy.c_str(), ErrText(g_lastErr).c_str()); return; }
+            modFiles = KeepModFiles(orig, b);
+            Say("  qb.pre: changed by another mod since the last install; %d of its files kept", modFiles);
+            Say("    (changes to the menu scripts " BMTX_NAME " patches are not; your file is saved as qb.pre.before-update)");
+        }
         h = Sha256(b);
         upgrade = true;
         DeleteFileA(PatchedMarker(path).c_str());
@@ -723,7 +773,7 @@ void PatchQb(const std::string& game) {
         if (!ParsePre(out, v2, chk) || chk.size() != es.size()) { Fail("qb.pre result failed verification; left unchanged"); return; }
     }
     // From an earlier install the current file is already ours: keep the original backup.
-    if (!(ourOld && Exists(path + ".mtxe-backup")) && !Backup(path, b)) return;
+    if (!(ourOld && !modFiles && Exists(path + ".mtxe-backup")) && !Backup(path, b)) return;
     if (!WriteFileAll(path, out)) { Fail("cannot write qb.pre: %s", ErrText(g_lastErr).c_str()); return; }
     std::string marker = PatchedMarker(path);
     if (known) DeleteFileA(marker.c_str());
@@ -756,6 +806,17 @@ bool IsOurExe(const Bytes& cur, const Bytes& bak) {
     return (*(const uint16_t*)&cur[chOff] & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0;
 }
 
+// A result of ours, this version's or an earlier one's, by its hash (or the marker of a modded / PSP patched file).
+bool IsOurQb(const std::string& path, const std::string& hc) {
+    const std::string mk = ReadMarker(path);
+    Bytes pm;
+    if (ReadFileAll(PspMarker(path), pm) && std::string(pm.begin(), pm.end()) == hc) return true;
+    return hc == kQbBright || hc == kQbFull || hc == kQbFull2 || hc == kQbRetailFull || hc == kQbFull2Old ||
+           hc == kQbRetailFullOld || hc == kQbFull2V12 || hc == kQbRetailFullV12 || hc == kQbFull2V13 || hc == kQbRetailFullV13 ||
+           hc == kQbFull2V14 || hc == kQbRetailFullV14 || hc == kQbFull2V141 || hc == kQbRetailFullV141 ||
+           hc == kQbFull2V150 || hc == kQbRetailFullV150 || hc == kQbFull2V150t || hc == kQbRetailFullV150t || hc == kQbFull2V150t2 || hc == kQbRetailFullV150t2 || hc == kQbFull2V150t3 || hc == kQbRetailFullV150t3 || (!mk.empty() && hc == mk);
+}
+
 void Restore(const std::string& path, const char* label, bool isExe) {
     std::string bak = path + ".mtxe-backup";
     if (!Exists(bak)) return;
@@ -763,12 +824,7 @@ void Restore(const std::string& path, const char* label, bool isExe) {
     bool ours = !Exists(path);
     if (!ours && ReadFileAll(path, cur)) {
         if (isExe) ours = ReadFileAll(bak, old) && IsOurExe(cur, old);
-        else { std::string hc = Sha256(cur), mk = ReadMarker(path); ours = hc == kQbBright || hc == kQbFull || hc == kQbFull2 || hc == kQbRetailFull || hc == kQbFull2Old ||
-                                                                hc == kQbRetailFullOld || hc == kQbFull2V12 || hc == kQbRetailFullV12 || hc == kQbFull2V13 || hc == kQbRetailFullV13 ||
-                                                                hc == kQbFull2V14 || hc == kQbRetailFullV14 || hc == kQbFull2V141 || hc == kQbRetailFullV141 ||
-                                                                hc == kQbFull2V150t || hc == kQbRetailFullV150t || hc == kQbFull2V150t2 || hc == kQbRetailFullV150t2 || hc == kQbFull2V150t3 || hc == kQbRetailFullV150t3 || (!mk.empty() && hc == mk);
-               Bytes pm;
-               if (!ours && ReadFileAll(PspMarker(path), pm) && std::string(pm.begin(), pm.end()) == hc) ours = true; }
+        else ours = IsOurQb(path, Sha256(cur));
     }
     if (!ours) {
         Say("  %s was changed after " BMTX_NAME " patched it; keeping your current file", label);
@@ -869,7 +925,7 @@ void RestoreRegistry(const std::string& game) {
 // Settings, their backups and the logs (BetterMTX.* or, from before the rename, MTXEnhanced.*).
 const char* const kUserFileTails[] = {".ini", ".ini.v1-backup", ".ini.v2-backup", ".ini.v3-backup", ".ini.v4-backup",
                                       ".ini.v5-backup", ".ini.v6-backup", ".ini.v7-backup", ".ini.v8-backup", ".ini.tmp", ".log",
-                                      ".prev.log", "-hang.dmp"};
+                                      ".prev.log", "-hang.dmp", "-maps.cache"};
 
 void RemoveUserData(const std::string& game) {
     for (auto& d : DataDirs(game)) {
@@ -883,6 +939,8 @@ void UninstallFiles(const std::string& game) {
     Restore(game + "\\MTX.exe", "MTX.exe", true);
     Restore(game + "\\data\\pre\\qb.pre", "qb.pre", false);
     RemovePspContent(game);
+    ClearReadOnly(MenuLogoPath(game));
+    if (Exists(MenuLogoPath(game)) && !DeleteFileA(MenuLogoPath(game).c_str())) Fail("could not delete the menu logo: %s", ErrText(GetLastError()).c_str());
     for (const char* f : {BMTX_FILE ".asi", BMTX_OLD_FILE ".asi", "SDL3.dll"}) {
         std::string p = game + "\\" + f;
         ClearReadOnly(p);
@@ -1003,6 +1061,7 @@ void Install(const std::string& game, const std::string& self) {
     for (const char* f : {"winmm.dll", "dinput8.dll", "dsound.dll", "version.dll", "d3d8.dll"}) loader |= Exists(game + "\\" + f);
     if (!loader) Fail("no ASI loader found (winmm.dll); copy it from the " BMTX_NAME " zip into the game folder");
     PatchExe(game);
+    WriteMenuLogo(game);   // before the menu scripts that load it
     PatchQb(game);
     if (HasPspContent(game)) ApplyPspLayer(game);
     if (Exists(game + "\\" kWsFix ".asi")) {
@@ -1026,7 +1085,7 @@ void PrepareSettings(const std::string& game) {
             else Say("  settings: could not write %s; the game creates it on first start", ini.c_str());
             return;
     }
-    Say("  window mode: %s (change it in the game: Options > " BMTX_NAME " > Display > Advanced Display)", g_cfg.windowMode.c_str());
+    Say("  window mode: %s (change it in the game: Options > " BMTX_NAME " > Display > Advanced)", g_cfg.windowMode.c_str());
 }
 
 // A running program's exe can't be opened for writing.

@@ -25,8 +25,11 @@
 #include "camera.h"
 #include "config.h"
 #include "terrain.h"
+#include "perf.h"
+#include "lighting.h"
 #include "log.h"
 #include "photo_engine.h"
+#include "discord.h"
 #include "photo_fx.h"
 #include "patches.h"
 #include "photo_mode.h"
@@ -69,19 +72,23 @@ double Now() {
 
 // the level chosen (ini, menu or test); Level(): what runs, 0 while the 60 fps guard has the blur off
 int Chosen() {
+    if (TestOff(kOffBlur)) return 0;
     if (g_test.on && g_test.speedBlur >= 0) {
         if (g_test.blurAB) return (GetTickCount() / 1000) % 2 ? g_test.speedBlur : 0;   // background test: on / off by second
         return g_test.speedBlur;
     }
-    return std::clamp(g_cfg.speedBlur, 0, 3);
+    return std::clamp(g_cfg.speedBlur, 0, 10);
 }
-int g_step = 0;   // the 60 fps guard (below): 0 all on, 1 fewer taps, 2 + Smooth Edges off, 3 + Speed Blur off
-int Level() { return g_step >= 3 ? 0 : Chosen(); }
+int g_step = 0;   // the 60 fps guard (below): 0 all on, 1 fewer taps and the light at a third of the size, 2 + Sun Rays and the relief off, 3 + the light smaller still, 4 + Realistic Lighting and Extra Dirt off, 5 + Speed Blur and Smooth Edges off
+constexpr int kLastStep = 5;
+// No streaks where the rider or the bike is shown close (user 2026-12-27: "the character select also has that motion blur, same goes to trick
+// book and bike select, can we turn them off for that scenarios only?")
+int Level() { return g_step >= 5 || GameCloseUpMenu() ? 0 : Chosen(); }
 
 // The camera's velocity over about the last 0.1 s, from where it was drawn each frame. A jump (a cut, a respawn)
 // starts again.
 void TrackCamera(const CamView& v) {
-    const double t = Now();
+    const double t = CameraGameClock();
     if (g_histN > 0) {
         const Sample& a = g_hist[g_head];
         const double dt = t - a.t;
@@ -142,25 +149,51 @@ bool g_lastBlur = false;
 // scenes where the game itself is near the limit (Everglades: 49-55 fps with the GPU busy 13-16 ms a frame): Smooth
 // Edges off, then Speed Blur off; each comes back the same way, one step at a time. Lone stalls (a 50 ms frame every
 // few seconds) stay under the 10 % and don't move it; back up after up to 4 late frames in 120 (those stalls).
+// User 2026-12-26: "sometimes the effects disappear when i play too much". Their log: 57 fps with lone long waits for the screen (35-56 ms) while
+// the graphics card had time to spare; every few minutes that passed the 10 %, the lighting and dirt went, nothing got better, and they
+// never came back. So now: (1) nothing is switched off while the graphics card's own time for a frame is under kGpuRoom; (2) a step that
+// didn't bring clearly fewer late frames is taken back, and not tried again for 10 minutes (then 20, 40); (3) the lighting and the dirt
+// go late, after what is hardly seen. Smooth Edges go last of all (user 2026-12-27: "some areas look pixellated still": it was off just then).
+// User 2026-12-27: "i am having dips". Their log: 35 fps at the quarry's pond while the timers in the frame said 4.6 ms: the card's time slows
+// down with it, and what the desktop and other programs take isn't in there. So (4) the first step, which is hardly seen, goes by the late
+// frames alone. (A rule 5, "under 53 fps the card counts as full", was wrong: that was the wait for the screen, see display.cpp.)
+constexpr float kGpuRoom = 12.0f, kGpuFull = 15.5f;   // ms of the 16.7
+double g_gSum = 0;
+double g_gWorse = 0, g_gHold = 0, g_gHoldFor = 600;   // % late when the first step down was taken; no steps until then
+int g_gFrom = 0;                                      // ... and the step it was taken from
 int g_quality = 0;   // what the blur draws with: 0 all taps, 1 fewer (g_step >= 1)
 int g_gN = 0, g_gMiss = 0, g_gBadRun = 0;
-double g_gCleanSince = 0, g_gUpWait = 30, g_gUpAt = -1e9, g_gFailAt = -1e9;
+double g_gCleanSince = 0, g_gUpWait = 15, g_gUpAt = -1e9, g_gFailAt = -1e9;
 bool g_gUpTrying = false;   // a step up in its first minute
 
 const char* StepName(int s) {
-    static const char* n[] = {"everything on", "Speed Blur with fewer taps", "fewer taps, Smooth Edges off", "Speed Blur and Smooth Edges off"};
-    return n[std::clamp(s, 0, 3)];
+    static const char* n[] = {"everything on", "everything on, drawn more cheaply", "fewer taps, Sun Rays and the ground's Surface Detail off", "fewer taps, the light rougher, Sun Rays and the ground's Surface Detail off",
+                              "fewer taps, Better Lighting and Extra Dirt off", "all effects off"};
+    return n[std::clamp(s, 0, kLastStep)];
 }
+double g_rideAt = -1e9;   // when this ride began
 void GuardFrame(double ms) {
+    if (g_test.on && g_test.noGuard) { g_step = g_quality = 0; return; }
     const double now = Now();
     ++g_gN;
     g_gMiss += ms > 25.0;
+    g_gSum += std::min(ms, 34.0);   // (a lone stall is no slow game)
     if (g_gN < 120) return;
-    const double pct = 100.0 * g_gMiss / g_gN;
+    const double mean = g_gSum / g_gN;
+    // In a window a picture doesn't wait for the next refresh: too much work makes every one of them 20 ms, and none is "late" (user's log
+    // 2026-12-27: 47 fps for 80 s with everything on, and nothing happened here).
+    if (mean > 17.4) g_gMiss = std::max(g_gMiss, 5);
+    if (mean > 17.7) g_gMiss = std::max(g_gMiss, 13);
+    const double pct = std::max(100.0 * g_gMiss / g_gN, std::min((mean - 16.67) * 12, 100.0));
+    g_gSum = 0;
+    float gpu = g_test.on && g_test.lagMs ? 14.0f : LightingGpuMs();   // lag= plays a card near its limit
+    const bool full = PerfCardFull();
     if (g_gMiss <= 4) {
         if (g_gCleanSince == 0) g_gCleanSince = now;
-        if (now - g_gFailAt > 300) g_gUpWait = 30;   // 5 minutes without a failed step up: back to the short wait
-        if (g_step > 0 && now - g_gCleanSince > g_gUpWait) {
+        if (now - g_gFailAt > 300) g_gUpWait = 15;   // 5 minutes without a failed step up: back to the short wait
+        float at[8][3];   // a race: not before the field has spread out
+        const bool crowd = now - g_rideAt < 45 && CameraRiderPositions(at, 8) >= 5;
+        if (g_step > 0 && !crowd && now - g_gCleanSince > g_gUpWait) {
             --g_step;
             g_gCleanSince = now;
             g_gUpAt = now;
@@ -173,20 +206,43 @@ void GuardFrame(double ms) {
     g_gBadRun = g_gMiss > 12 ? g_gBadRun + 1 : 0;
     if (g_gUpTrying && now - g_gUpAt >= 60) g_gUpTrying = false;
     if (g_gUpTrying && g_gBadRun >= 1) {   // the step up didn't hold: wait longer next time
-        g_gUpWait = std::min(g_gUpWait * 2, 480.0);
+        g_gUpWait = std::min(std::max(g_gUpWait, 30.0) * 2, 480.0);
         g_gUpTrying = false;
         g_gFailAt = now;
-        g_step = std::min(g_step + 1, 3);
+        g_step = std::min(g_step + 1, kLastStep);
         g_gBadRun = 0;
         Log("60 fps guard: down to %s again, next try in %.0f s", StepName(g_step), g_gUpWait);
-    } else if (g_step < 3 && g_gBadRun >= 2) {
+    } else if (g_step >= 1 && g_gBadRun >= 2 && gpu > 0 && gpu < kGpuRoom && !full) {
+        static double told = -1e9;
+        g_gBadRun = 0;
+        if (now - told > 60) { told = now; Log("60 fps guard: %.0f %% of frames late, but the graphics card needs only %.1f ms a frame: not the effects, they stay", pct, gpu); }
+    } else if (g_step >= 3 && g_step > g_gFrom && g_gBadRun >= 2 && pct > g_gWorse * 0.6 && (g_step == kLastStep || !(gpu > kGpuFull))) {
+        g_step = g_gFrom;
+        g_gBadRun = 0;
+        g_gHold = now + g_gHoldFor;
+        Log("60 fps guard: still %.0f %% late (%.0f %% before): switching effects off didn't help, back to %s for %.0f minutes", pct, g_gWorse, StepName(g_step), g_gHoldFor / 60);
+        g_gHoldFor = std::min(g_gHoldFor * 2, 2400.0);
+    } else if (g_step < kLastStep && g_gBadRun >= 2 && now >= g_gHold) {
+        static double lastDown = -1e9;
+        if (now - lastDown > 30) { g_gFrom = g_step; g_gWorse = pct; }
+        lastDown = now;
         ++g_step;
         g_gBadRun = 0;
         g_gCleanSince = 0;
-        Log("60 fps guard: %s, the game misses 60 fps (%.0f %% of frames late)", StepName(g_step), pct);
+        Log("60 fps guard: %s, the game misses 60 fps (%.0f %% of frames late, %.1f ms on the average, the graphics card %.1f%s)", StepName(g_step), pct, mean, gpu, full ? ", and full with what Windows draws" : "");
     }
     g_quality = g_step >= 1 ? 1 : 0;
     g_gN = g_gMiss = 0;
+}
+// A ride's first seconds are its heaviest: a race's eight bikes side by side in their own dirt (user 2026-12-27: "the starting gave me frame
+// slowdowns"; 41 fps for the ten seconds it took to notice). So every ride starts at the first step, which is hardly seen, and goes up when it runs.
+void GuardRideStart() {
+    if (g_step == 0) { g_step = 1; g_gCleanSince = 0; g_gUpWait = std::max(g_gUpWait, 15.0); }
+    g_rideAt = Now();
+    g_quality = 1;
+    g_gN = g_gMiss = g_gBadRun = 0;
+    g_gSum = 0;
+    g_gUpTrying = false;
 }
 DWORD g_reportAt = 0;
 
@@ -267,7 +323,17 @@ void Report() {
 
 int RideBlurChosen() { return Chosen(); }
 
-bool RideBlurGuardEdgesOff() { return g_step >= 2; }
+bool RideBlurGuardEdgesOff() { return g_step >= 5; }
+bool RideBlurGuardRough() { return g_step >= 3; }
+bool RideBlurGuardLightingOff() { return g_step >= 4; }
+bool RideBlurGuardSunOff() { return g_step >= 2; }
+bool RideBlurGuardCrowd() {
+    if (g_step >= 2) return true;
+    if (g_step < 1 || Now() - g_rideAt > 45) return false;
+    float at[8][3];
+    return CameraRiderPositions(at, 8) >= 5;
+}
+bool RideBlurGuardLite() { return g_step >= 1 || (g_test.on && g_test.blurLite); }
 
 bool RideBlurFrameStart() {
     g_want = false;
@@ -294,13 +360,17 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     }
     {
         const double now = Now(), dt = (now - g_lastCall) * 1000.0;
+        static bool inside = false;   // a ride's world, paused or not
+        const bool in = !GameInFrontEnd();   // (a fall isn't a new ride)
+        if (in && (!inside || dt > 1500) && !g_test.blurAB && !g_test.cost) GuardRideStart();
+        inside = in;
         if (g_lastCall > 0 && dt < 100 && PlayerRiding() && !GameInFrontEnd() && !EngineGamePaused() && !PhotoActive() &&
-            (Chosen() > 0 || g_cfg.smoothEdges || g_test.blurAB)) {
+            (Chosen() > 0 || g_cfg.smoothEdges || g_cfg.realisticLighting || g_cfg.extraDirt || g_test.blurAB)) {
             if (g_test.on) {
                 FrameStat& s = g_ft[g_lastBlur ? 1 : 0];
                 s.sum += dt; ++s.n; s.over18 += dt > 18.0;
             }
-            if (!g_test.blurAB) GuardFrame(dt);
+            if (!g_test.blurAB && !g_test.cost) GuardFrame(dt);
         }
         g_lastCall = now;
         g_lastBlur = false;
@@ -313,7 +383,7 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     if (g_frozen) {
         // paused: the camera stands still; the last streaks over the paused picture. The next moving frame carries on
         // from here (no gap in the smoothing)
-        g_prevViewT = Now();
+        g_prevViewT = CameraGameClock();
         if (!g_want) return;
         GpuTimer* q = QueryBegin(dev);
         const bool ok = PhotoFxRideBlur(dev, g_lastParams, q ? q->m : nullptr);
@@ -330,7 +400,7 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     if (!CameraView(cv)) { g_histN = 0; g_havePrevView = false; g_lastValid = false; PhotoFxSceneEnd(dev); return; }   // no camera (split screen: none)
     TrackCamera(cv);
     // the camera of the frame before, for the reprojection; this frame's becomes it
-    const double tNow = Now();
+    const double tNow = CameraGameClock();
     const CamView pv = g_prevView;
     const bool havePrev = g_havePrevView;
     const double frameDt = tNow - g_prevViewT;
@@ -345,7 +415,7 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
                                  (cv.pos[2] - pv.pos[2]) * (cv.pos[2] - pv.pos[2]));
     const float turn = cv.fwd[0] * pv.fwd[0] + cv.fwd[1] * pv.fwd[1] + cv.fwd[2] * pv.fwd[2];
     if (frameDt <= 0 || frameDt > 0.1 || jump > 3000.0 * frameDt + 30.0 || turn < 0.906f) { g_sValid = false; g_lastValid = false; return; }   // > 25 degrees
-    const double c0 = tNow;
+    const double c0 = Now();
     const int level = Level();
     // Exposure time (the same blur at any frame rate): Low 1/120 s (a 180 degree shutter at 60 fps), Medium 1/80,
     // High 1/50. Longest streak (the soft limit's ceiling) 5 / 7.5 / 10 % of the picture height.
@@ -353,8 +423,10 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     // motion blur really isnt that noticeable when i go straight riding and only becomes noticeable when i only
     // turn". True to life, going straight moves the picture little (only near the edges), so racing games
     // exaggerate the speed part; turns already looked right ("okay when i turn the camera with RS").
-    const float shutter[4] = {0, 1.0f / 120, 1.0f / 80, 1.0f / 50}, maxLen[4] = {0, 0.07f, 0.11f, 0.15f};
-    const float boost[4] = {0, 2.0f, 2.5f, 3.0f};
+    // 1.6 (user 2026-12-26: "adjustable motion blur, with current being the max"): 1-10, 10 = that Medium. Exposure
+    // time and longest streak go down together, so a lower step is the same picture with shorter streaks.
+    const float amount = std::min(level, 10) * 0.1f;
+    const float shutter = amount / 80, maxLen = 0.11f * amount, boost = 2.5f;
     RideBlurParams p;
     D3DVIEWPORT9 vp{};
     dev->GetViewport(&vp);
@@ -387,8 +459,8 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     g_sValid = true;
     // the motion during the exposure, in the current view: the speed boost on the horizontal travel only (the drop
     // and bounce of a landing as they are)
-    const float sh = shutter[level];
-    const float d[3] = {g_sVel[0] * sh * boost[level], g_sVel[1] * sh, g_sVel[2] * sh * boost[level]};
+    const float sh = shutter;
+    const float d[3] = {g_sVel[0] * sh * boost, g_sVel[1] * sh, g_sVel[2] * sh * boost};
     float tc[3], wc[3];
     for (int j = 0; j < 3; ++j) {
         tc[j] = d[0] * cur[j][0] + d[1] * cur[j][1] + d[2] * cur[j][2];
@@ -410,6 +482,19 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     for (int i = 0; i < 3; ++i) {
         for (int j = 0; j < 3; ++j) p.toPrev[i][j] = Rs[i][j];
         p.toPrev[i][3] = Rs[i][0] * tc[0] + Rs[i][1] * tc[1] + Rs[i][2] * tc[2];
+    }
+    // clear ahead: where the camera is going, in the picture; not when it looks elsewhere
+    {
+        static float at[3] = {0.5f, 0.45f, 0};
+        const float n = std::sqrt(tc[0] * tc[0] + tc[1] * tc[1] + tc[2] * tc[2]);
+        float want[3] = {0.5f, 0.45f, 0};
+        if (haveRider && n > 1e-4f && tc[2] > 0.5f * n) {
+            want[0] = std::clamp(0.5f + 0.5f * tc[0] / (tc[2] * p.tan[0]), 0.25f, 0.75f);
+            want[1] = std::clamp(0.5f - 0.5f * tc[1] / (tc[2] * p.tan[1]), 0.34f, 0.56f);
+            want[2] = 0.72f * std::clamp((tc[2] / n - 0.5f) * 4, 0.0f, 1.0f);
+        }
+        const float k = 1.0f - std::exp(-(float)frameDt / 0.15f);
+        for (int i = 0; i < 3; ++i) p.ahead[i] = at[i] += (want[i] - at[i]) * k;
     }
     // no rider (the front end): no ellipsoid (axes for a 0.01 in one, far away)
     const float centre[3] = {haveRider ? rider[0] : cv.pos[0], haveRider ? rider[1] + 35.0f : cv.pos[1] - 1e6f, haveRider ? rider[2] : cv.pos[2]};
@@ -437,7 +522,7 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
         ToView(cv, dirs[k], false, p.axes[k]);
         for (float& a : p.axes[k]) a /= radii[k];
     }
-    p.maxLen = maxLen[level];
+    p.maxLen = maxLen;
     CameraRiderMask(cv, aspect, p.mask);
     p.quality = g_test.on && g_test.blurLite ? 1 : g_quality;
     GpuTimer* q = QueryBegin(dev);
@@ -454,11 +539,11 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
 
 // background test: photos of the blurred picture (bshot=N: N and N+2 s in), after the vignette (the finished picture)
 void RideBlurTestShot(IDirect3DDevice9* dev) {
-    if (g_test.on && g_test.blurShotAt > 0 && g_lastBlur) {
+    if (g_test.on && g_test.blurShotAt > 0 && (g_lastBlur || Level() == 0)) {
         static int shots = 0;
         static double lastShot = 0;
         const double t = (GetTickCount() - g_test.t0) / 1000.0;
-        if (shots < 2 && t >= (shots ? lastShot + (g_test.shadowAB ? 1.0 : 2.0) : (double)g_test.blurShotAt)) {
+        if (shots < g_test.blurShots && t >= (shots ? lastShot + (g_test.shadowAB ? 1.0 : 2.0) : (double)g_test.blurShotAt)) {
             ++shots;
             lastShot = t;
             const float sp = std::sqrt(g_vel[0] * g_vel[0] + g_vel[1] * g_vel[1] + g_vel[2] * g_vel[2]);

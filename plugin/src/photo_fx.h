@@ -1,11 +1,13 @@
 #pragma once
 #include <d3d9.h>
+#include <cstdint>
 
 #include "camera.h"   // RiderMask
+#include "sun.h"
 
 // Photo mode filters (photo_fx.cpp): one post-process over the 3D picture, before the game's 2D drawing.
 struct PhotoFxParams {
-    float exposure = 1.0f;         // multiplier
+    float exposure = 1.0f;         // factor (2^stops), Expose() in photo.hlsl
     float contrast = 1.0f;
     float saturation = 1.0f;
     float vignette = 0.0f;         // 0..1, the race vignette's curve (darker towards the corners)
@@ -77,6 +79,7 @@ struct RideBlurParams {
     float radii[3] = {96, 88, 48};   // those radii (in): along the travel, up, across
     float riderUv[2] = {0.5f, 0.5f}, riderRadius = 0;   // the rider on screen (uv, picture heights), 0 = not on screen
     RiderMask mask = {{0, 0, 0, 1e6f}};   // ground cut and nearby riders (camera.h)
+    float ahead[3] = {0.5f, 0.45f, 0};   // where one rides towards (uv), and how much of the streaks goes there (0..1)
     float maxLen = 0.05f;      // longest streak (picture heights; streaks taper towards it)
     int quality = 0;           // 0 normal (6 x 4 taps), 1 fewer taps (4 x 3); the size is fixed (about 270 rows)
 };
@@ -87,12 +90,49 @@ bool PhotoFxSceneBegin(IDirect3DDevice9* dev);
 // The game brightness (factor, 1 = none) for the redirect's last pass to multiply in; false (and nothing kept) if the
 // world isn't redirected this frame, so the caller blends it itself.
 bool PhotoFxDeferBrightness(float factor);
+// The game brightness on the bound target when the world wasn't redirected (anti-aliasing): a copy, then one pass. False if
+// it couldn't (nothing drawn).
+bool PhotoFxExpose(IDirect3DDevice9* dev, float factor);
 void PhotoFxSceneEnd(IDirect3DDevice9* dev);
+// The particle layer (1.5.1): a particle draw between Begin and End goes into its own see-through texture, against the
+// world's depth, and is laid over the picture after the streaks. additive: the draw adds light (blend ONE). Begin is false when
+// this frame has no streaks to keep it out of (then draw as usual, without End).
+bool PhotoFxParticlesBegin(IDirect3DDevice9* dev, bool additive);
+void PhotoFxParticlesEnd(IDirect3DDevice9* dev);
+// Realistic Lighting (lighting.cpp): the pass over the world's picture (PS_Relight), on whatever the world was drawn into.
+// Riders' and bikes' pixels stay as they are. After PhotoFxDepthEnd. False if it couldn't.
+// view: the camera, for the water (water.h) and the wheel tracks (tracks.h), drawn into the same light.
+// a state block put away and back, counted (background tests: how long that takes)
+void SbCapture(IDirect3DStateBlock9* s);
+void SbApply(IDirect3DStateBlock9* s);
+double SbMs(int& times);   // since the last call
+struct RelightParams { float toSun[3], sun[3], sky[3], up[3]; float tanX = 1, nearZ = 1, farZ = 1000, relief = 1; SunView rays; CamView view; bool water = true, tracks = true, lite = false, plain = false, onlyTracks = false; float ao = 0, floor = 0; };   // directions in view space; ao: ambient occlusion 0..1
+bool PhotoFxRelight(IDirect3DDevice9* dev, const RelightParams& p);
+// plain: Surface Detail has the bumps and the shine; onlyTracks: Classic lighting, nothing without wheel tracks in the picture.
+float PhotoFxArena(const float at[3]);   // how much of a floodlight's pool lies there 0..1 (0: no arena)
+float PhotoFxPocket(const float at[3], const float toSun[3]);   // the light through the leaves there 0..1 (the place's look)
+// lite: drawn at a third of the size instead of half, and the water's reflections looked for in fewer steps (the 60 fps guard's first step).
+// The place's own light and air from now on (looks.h), null = none.
+struct PlaceLook;
+void PhotoFxLook(const PlaceLook* look);
+// Extra Dirt (dirt.cpp): textured triangles in the world, into the particle layer while the world's depth is bound.
+struct DirtVertex { float p[3]; D3DCOLOR c; float u, v; };
+void PhotoFxDirtDraw(IDirect3DDevice9* dev, const DirtVertex* v, int tris, IDirect3DTexture9* tex, const D3DMATRIX& view, const D3DMATRIX& proj);
+// Sun Rays (sun.cpp). Cover: a square of 2r pixels in the sky's depth, not visible (for an occlusion query). Flares: added light, over
+// everything. Probe: the picture's colours at w x h places (uv, -1 = none), a >= 128 where there is sky; with uv it starts one,
+// without it asks: 0 none under way, 1 not ready yet, 2 the colours are in out. which: 0 the sun's, 1 the ground's (dirt.cpp), 2 the sky's and the horizon's (water.cpp), 3 the depth instead of colours: r * 256 + g of 65535 = 4096 inches (fog.cpp).
+struct FlareVertex { float x, y, z, rhw; D3DCOLOR c; float u, v; };
+void PhotoFxSunCover(IDirect3DDevice9* dev, float x, float y, float r);
+void PhotoFxFlareDraw(IDirect3DDevice9* dev, const FlareVertex* v, int tris, IDirect3DTexture9* tex);
+constexpr int kProbeDepth = 3;
+int PhotoFxSunProbe(IDirect3DDevice9* dev, const float (*uv)[2], int w, int h, uint32_t* out, int which = 0);
 // Smooth Edges (Advanced Display, [Display] SmoothEdges): FXAA on the world picture, before the HUD. It rides on the
 // redirect above: in the Speed Blur's one composite pass, or in place of the plain copy when the frame isn't blurred.
 bool PhotoFxSmoothEdges();
 // Race vignette (vignette.cpp): darkens the 3D picture's sides (photo mode's vignette) and / or its top, strengths 0..1,
 // on the game's target before the HUD. Call after PhotoFxSceneEnd.
 void PhotoFxVignette(IDirect3DDevice9* d, float sides, float top);
+// First person's glass (lens.cpp): fringe at the corners (uv), n specks of xy uv, z radius, w cover.
+void PhotoFxLens(IDirect3DDevice9* d, float fringe, const float* specks, int n);
 // marks (background tests, may be null): two timestamp queries issued after the shrink and after the streaks.
 bool PhotoFxRideBlur(IDirect3DDevice9* dev, const RideBlurParams& p, IDirect3DQuery9* const* marks = nullptr);

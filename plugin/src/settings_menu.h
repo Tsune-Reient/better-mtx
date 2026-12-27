@@ -6,6 +6,7 @@
 // which mtxe_create_menu runs when a page is left (Done or Back).
 
 void SettingsInit();   // after the settings file is loaded
+void SettingsMapperWarningOff();   // Don't Show Again (mapper.cpp): here too, or the next page left would turn it on again
 void SettingsSave();   // write BetterMTX.ini from the current settings (game thread)
 
 // Other ways off a page (Start jumps straight to the pause menu, unpausing): pending changes are also applied

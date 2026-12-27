@@ -1,6 +1,7 @@
 #include "patches.h"
 #include "discord.h"
 #include "unplug.h"
+#include "mapper.h"
 
 #include <windows.h>
 #include <setupapi.h>
@@ -21,13 +22,18 @@
 #include "audio_hook.h"
 #include "bikecolor.h"
 #include "terrain.h"
+#include "water.h"
 #include "throttle.h"
+#include "units.h"
+#include "mouse.h"
 #include "intro.h"
 #include "psp_music.h"
 #include "brightness.h"
 #include "display.h"
 #include "perf.h"
 #include "keys.h"
+#include "konami.h"
+#include "dirt.h"
 #include "test.h"
 #include "photo_mode.h"
 #include "shadows.h"
@@ -244,14 +250,14 @@ void PollFrontEnd() {
     if (g_frontEnd.exchange(fe) != fe) Log("front end / demo: %s", fe ? "yes (no rumble, speaker menu sounds only)" : "no");
 }
 
-void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
+void PadUpdate(uint8_t* self, void* edx, int arg) {
     int player = *(int*)(self + 0xC);
     if (player == 0) g_gasPressure = 0;
     ThrottleSet(player, 1.0f, 1.0f);   // full torque unless a trigger below says otherwise
     self[0xE0] = 0;
     g_padUpdate(self, edx, arg);
     PerfScope perfScope(kPerfPad);   // the rest is Better MTX's own work
-    if (player == 0) { BikeColorPoll(); PollFrontEnd(); DiscordPoll(); UnplugPoll(); UpdatePrompts(); }   // game thread, outside any script call (see bikecolor.cpp)
+    if (player == 0) { BikeColorPoll(); PollFrontEnd(); DiscordPoll(); UnplugPoll(); MapperPoll(); UpdatePrompts(); MousePoll(); }   // game thread, outside any script call (see bikecolor.cpp)
     if (player == 0) TestTracePad(self);
     if (PhotoBlocksInput()) {   // photo mode reads the controller and keyboard itself: the game sees nothing pressed
         self[0x1E] = self[0x1F] = 0xFF;
@@ -269,6 +275,14 @@ void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
         return;
     }
     if (!self[0xE0]) return;  // game skipped the read (window inactive, input locked, ...)
+    if (const uint32_t m = player == 0 ? MouseMenuPad() : 0) {   // the mouse in a menu: as controller presses
+        static const struct { int bit, b1bit, off; } kDir[] = {{0, 4, 0x26}, {1, 5, 0x24}, {2, 6, 0x27}, {3, 7, 0x25}};
+        for (auto& k : kDir)
+            if (m >> k.bit & 1) { self[0x1E] &= ~(1 << k.b1bit); self[k.off] = 0xFF; }
+        if (m & 16) { self[0x1F] &= ~(1 << 5); self[0x29] = 0xFF; }
+        if (m & 32) { self[0x1F] &= ~(1 << 6); self[0x2A] = 0xFF; self[0xED] = 1; }
+        self[0xEC] = 1;
+    }
     if (player < 0 || player >= PadsVirtualCount()) return;
     PadState s = PadsGet(player);
     if (!s.connected) return;
@@ -346,6 +360,10 @@ void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
     if (b1 != 0xFF || b2 != 0xFF || self[0x30]) self[0xEC] = 1;
     if (!(b1 & 0x08) || !(b2 & 0x40)) self[0xED] = 1;
     if (player == 0 && !(b2 & 0x08)) g_gasPressure = std::max<uint8_t>(self[0x2D], 0x40);
+}
+void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
+    PadUpdate(self, edx, arg);
+    if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); }
 }
 // ---- console button prompts ------------------------------------------------------------------
 // Glyph (as a hex-digit char) for a controller button. Both fonts: 0 Y/Triangle, 1 X/Square, 2 B/Circle,
@@ -488,6 +506,35 @@ static void PatchStringPool() {
     Log("string pool enlarged to %u bytes, %u entries", bytes, entries);
 }
 
+// Two crashes in the game's script engine, from crash dumps (1.5.1).
+//  * ForEachIn (0x4F4730, table entry 0x65B30C) with a list that doesn't exist reads address 8 (0x4F47FA; Paddock with a save
+//    that refers to content the data doesn't have). Now nothing to go through: the script goes on.
+//  * 0x4103B0 drops a script from the cache; when the cache's table is already gone (quitting) it reads next to address 0
+//    (0x4103D3). The game's own check there tests the entry's address, which is never 0: it now tests the table's
+//    (test eax,eax -> test edx,edx), and returns as for a script that isn't in it.
+using CFunc_t = bool(__cdecl*)(void* params, void* script);
+static bool __cdecl ForEachInHook(void* params, void* script) {
+    void* list = nullptr;
+    using GetArray_t = bool(__fastcall*)(void* cstruct, void* edx, uint32_t name, void** out, int required);
+    ((GetArray_t)0x411010)(params, nullptr, 0, &list, 0);
+    if (!list) {
+        static int told = 0;
+        if (told < 5) { ++told; Log("scripts: ForEachIn without its list, skipped (this crashed the game)"); }
+        return true;
+    }
+    return ((CFunc_t)0x4F4730)(params, script);
+}
+static void PatchScriptCrashes() {
+    int ok = 0;
+    if (Matches(0x65B30C, "\x30\x47\x4F\x00", 4) && Matches(0x4F4730, "\x6A\xFF\x68\x2B\x12\x61\x00", 7)) {
+        const uint32_t fn = (uint32_t)(uintptr_t)&ForEachInHook;
+        Write(0x65B30C, &fn, 4);
+        ++ok;
+    }
+    if (Matches(0x4103CC, "\x8D\x04\x82\x85\xC0\x74\x3A", 7)) { Write(0x4103CF, "\x85\xD2", 2); ++ok; }
+    Log("script crash fixes: %d/2", ok);
+}
+
 void ApplyGamePatches() {
     char exe[MAX_PATH];
     GetModuleFileNameA(nullptr, exe, MAX_PATH);
@@ -511,18 +558,21 @@ void ApplyGamePatches() {
     }
     PatchPrompts();
     PatchStringPool();
-    InstallFrameLimiter();
-    InstallAudioHooks();
-    InstallBikeColorHook();
-    InstallTerrainHook();
-    InstallThrottleHook();
-    InstallIntroHook();
-    InstallPspMusic();
-    InstallBrightness();
-    InstallDisplayMode();
-    InstallCamera();        // photo mode's free camera, Field of View, more ride cameras
-    InstallPhotoEngine();   // photo mode: frozen texture animation, pause menu, game motion blur
-    InstallShadows();       // soft shadow edges
+    PatchScriptCrashes();
+    if (!(g_test.skip & 0x1)) InstallFrameLimiter();
+    if (!(g_test.skip & 0x2)) InstallAudioHooks();
+    if (!(g_test.skip & 0x4)) InstallBikeColorHook();
+    if (!(g_test.skip & 0x8)) InstallTerrainHook();
+    if (!(g_test.skip & 0x100)) InstallWater();
+    if (!(g_test.skip & 0x10)) InstallThrottleHook();
+    if (!(g_test.skip & 0x20)) InstallUnits();
+    if (!(g_test.skip & 0x40)) InstallIntroHook();
+    if (!(g_test.skip & 0x80)) InstallPspMusic();
+    if (!(g_test.skip & 0x100)) InstallBrightness();
+    if (!(g_test.skip & 0x200)) InstallDisplayMode();
+    if (!(g_test.skip & 0x400)) InstallCamera();        // photo mode's free camera, Field of View, more ride cameras
+    if (!(g_test.skip & 0x800)) InstallPhotoEngine();   // photo mode: frozen texture animation, pause menu, game motion blur
+    if (!(g_test.skip & 0x1000)) InstallShadows();       // soft shadow edges
 }
 
 bool HookImportThunk(uintptr_t thunk, uintptr_t slot, void* hook) {

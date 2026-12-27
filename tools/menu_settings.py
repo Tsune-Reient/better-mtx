@@ -52,9 +52,16 @@ def texts(*labels): return [l for l in labels]
 
 OPTION_LISTS = {
     'mtxe_arr_off_on': ['Off', 'On'],
+    'mtxe_arr_units': ['Imperial', 'Metric'],
+    'mtxe_arr_lighting': ['Classic', 'Better'],
+    'mtxe_arr_blur': ['Off'] + [str(v) for v in range(1, 11)],               # 11 (10 = 1.5's look)
+    'mtxe_arr_trig_start': [str(v) for v in range(0, 46, 5)],                # 10, percent of the pull
+    'mtxe_arr_trig_full': [str(v) for v in range(50, 101, 5)],               # 11
+    'mtxe_arr_trig_now': [str(v) for v in range(0, 101, 5)],                 # 21
     'mtxe_arr_vignette': ['Off', 'Sides', 'Top', 'Both'],
     'mtxe_arr_window': ['Windowed', 'Borderless', 'Fullscreen'],
     'mtxe_arr_winsize': ['Fit Screen', '720p', '900p', '1080p', '1440p', '2160p', 'Custom'],
+    'mtxe_arr_render': ['Window', 'Full'],
     'mtxe_arr_icons': ['Auto', 'PlayStation', 'Xbox', 'Keyboard'],
     'mtxe_arr_layout': ['Triggers', 'Classic', 'PS2'],
     'mtxe_arr_pct': ['Off'] + [str(v) for v in range(10, 151, 10)],          # 16
@@ -97,6 +104,16 @@ def option_item(idx, text, opt, arr):
     o += kv('option_write_script', N('MTXE_SetOption')) + EOL
     o += kv('generic_params', LB + kv('mtxe_opt', N(opt)) + RB) + EOL
     return o + RB + EOL
+
+
+def reading_item(idx, text, opt, arr):
+    """An option row that only shows a value (the plugin keeps it up to date): no left / right."""
+    o = option_item(idx, text, opt, arr)
+    for k in ('pad_left_script', 'pad_right_script'):
+        a = kv(k, N('motox_array_option_update'))
+        assert o.count(a) == 1
+        o = o.replace(a, kv(k, N('nullscript')))
+    return o
 
 
 def brightness_item(idx, text, which):
@@ -143,38 +160,73 @@ def items_def(name, items):
 
 
 # (page id, title, restart note, items). Every setting applies when its page is left: no restart notes.
+# At most 7 items: with Done that is 8 rows; a 9th pushes the first one up under the title bar.
 PAGES = [
     ('display', 'Display', False, [
         option_item(1, 'Button Icons', 'button_icons', 'mtxe_arr_icons'),
         option_item(2, 'Stretch UI', 'stretch_ui', 'mtxe_arr_off_on'),
         brightness_item(3, 'Game Brightness', 'game'),
         brightness_item(4, 'UI Brightness', 'ui'),
-        option_item(5, 'Discord Status', 'discord', 'mtxe_arr_off_on'),
-        option_item(6, 'Skip Intro', 'skip_intro', 'mtxe_arr_off_on'),
-        link_item(7, 'Advanced Display', 'mtxe_create_menu_advanced', 'mtxe_create_menu_display'),
+        option_item(5, 'Units', 'units', 'mtxe_arr_units'),
+        option_item(6, 'Discord Status', 'discord', 'mtxe_arr_off_on'),
+        link_item(7, 'Advanced', 'mtxe_create_menu_advanced', 'mtxe_create_menu_display'),   # 'Advanced Display' is cut off at the 4:3 edge here
     ]),
     # user 2026-12-21: a sub-page of Display (its last item) with the window settings and the graphics extras,
-    # simply on / off (the Speed Blur is tuned already)
+    # simply on / off; the Speed Blur 0-10 since 1.6 (user 2026-12-26: "adjustable motion blur")
     ('advanced', 'Advanced Display', False, [
         option_item(1, 'Window Mode', 'window_mode', 'mtxe_arr_window'),
         option_item(2, 'Window Size', 'window_size', 'mtxe_arr_winsize'),
-        option_item(3, 'Speed Blur', 'speed_blur', 'mtxe_arr_off_on'),
-        option_item(4, 'Soft Shadows', 'soft_shadows', 'mtxe_arr_off_on'),
-        option_item(5, 'Smooth Edges', 'smooth_edges', 'mtxe_arr_off_on'),
-        option_item(6, 'Vignette', 'vignette', 'mtxe_arr_vignette'),
+        option_item(3, 'Render Size', 'render_size', 'mtxe_arr_render'),   # user 2026-12-27: dips; at the next start
+        option_item(4, 'Skip Intro', 'skip_intro', 'mtxe_arr_off_on'),
+        link_item(5, 'Lighting', 'mtxe_create_menu_lighting', 'mtxe_create_menu_advanced'),
+        link_item(6, 'Effects', 'mtxe_create_menu_effects', 'mtxe_create_menu_advanced'),
+        link_item(7, 'Alerts', 'mtxe_create_menu_alerts', 'mtxe_create_menu_advanced'),
+    ]),
+    # user 2026-12-26: "lets add alerts as one of the features": the two warning boxes (unplug.cpp, mapper.cpp)
+    ('alerts', 'Alerts', False, [
+        option_item(1, 'Controller Lost', 'alert_lost', 'mtxe_arr_off_on'),
+        option_item(2, 'Controller Apps', 'alert_apps', 'mtxe_arr_off_on'),
+    ]),
+    # user 2026-12-27: "an option whether the player wants to play the classic lighting (the one that came with the vanilla game) and
+    # better (which is what we have now)". Surface Detail (surface.cpp) and Sun Rays belong to Better.
+    ('lighting', 'Lighting', False, [
+        option_item(1, 'Lighting', 'real_lighting', 'mtxe_arr_lighting'),
+        option_item(2, 'Surface Detail', 'surface_detail', 'mtxe_arr_off_on'),
+        option_item(3, 'Sun Rays', 'sun_rays', 'mtxe_arr_off_on'),
+        option_item(4, 'Ground Fog', 'ground_fog', 'mtxe_arr_off_on'),   # user 2026-12-27: "volumetric fog" (fog.cpp)
+    ]),
+    # the graphics extras, a page of their own since 1.6 (they didn't fit under Advanced)
+    ('effects', 'Effects', False, [
+        option_item(1, 'Extra Dirt', 'extra_dirt', 'mtxe_arr_off_on'),
+        option_item(2, 'Speed Blur', 'speed_blur', 'mtxe_arr_blur'),
+        option_item(3, 'Soft Shadows', 'soft_shadows', 'mtxe_arr_off_on'),
+        option_item(4, 'Smooth Edges', 'smooth_edges', 'mtxe_arr_off_on'),
+        option_item(5, 'Vignette', 'vignette', 'mtxe_arr_vignette'),
     ]),
     ('controls', 'Controls', False, [
         option_item(1, 'Layout', 'layout', 'mtxe_arr_layout'),
         option_item(2, 'Split Players', 'split_players', 'mtxe_arr_off_on'),
         option_item(3, 'Stick Deadzone', 'stick_deadzone', 'mtxe_arr_deadzone'),
-        option_item(4, 'Trigger Point', 'trigger_point', 'mtxe_arr_trigger'),
-        option_item(5, 'Analog Triggers', 'analog_triggers', 'mtxe_arr_off_on'),
+        option_item(4, 'Analog Triggers', 'analog_triggers', 'mtxe_arr_off_on'),
+        link_item(5, 'Trigger Calibration', 'mtxe_create_menu_triggers', 'mtxe_create_menu_controls'),
         option_item(6, 'Steering', 'steering', 'mtxe_arr_steering'),
         option_item(7, 'Gyro Sensitivity', 'gyro_sensitivity', 'mtxe_arr_gyro_sens'),
+    ]),
+    # user 2026-12-26: "lt r2 brake calibration (all controllers)". Start / Full: the part of the pull that counts; Now:
+    # what the game gets from the trigger with the values on this page (settings_menu.cpp, title and rows 3 / 6)
+    ('triggers', 'Trigger Calibration', False, [
+        option_item(1, 'Gas Start', 'gas_start', 'mtxe_arr_trig_start'),
+        option_item(2, 'Gas Full', 'gas_full', 'mtxe_arr_trig_full'),
+        reading_item(3, 'Gas Now', 'gas_now', 'mtxe_arr_trig_now'),
+        option_item(4, 'Brake Start', 'brake_start', 'mtxe_arr_trig_start'),
+        option_item(5, 'Brake Full', 'brake_full', 'mtxe_arr_trig_full'),
+        reading_item(6, 'Brake Now', 'brake_now', 'mtxe_arr_trig_now'),
+        option_item(7, 'Trigger Point', 'trigger_point', 'mtxe_arr_trigger'),
     ]),
     ('camera', 'Camera', False, [
         option_item(1, 'Field of View', 'field_of_view', 'mtxe_arr_fov'),
         option_item(2, 'More Cameras', 'extra_cameras', 'mtxe_arr_off_on'),
+        option_item(3, 'Camera Motion', 'camera_motion', 'mtxe_arr_blur'),   # user 2026-12-27: 'make the camera move slightly with the bike'
     ]),
     ('vibration', 'Vibration', False, [
         option_item(1, 'Game Rumble', 'game_rumble', 'mtxe_arr_pct'),
@@ -217,7 +269,7 @@ def help_def():
     return o + RA + EOL + RB + EOL
 
 
-def create_script(name, title, focus, items, help_name, previous, apply=False):
+def create_script(name, title, focus, items, help_name, previous, apply=False, logo=None):
     """Clone of motox_create_sound_options_menu. previous=None: remember the caller like the game's pages.
     apply: run MTXE_ApplySettings on entry too (a page with a sub-page: back from it, its changes apply)."""
     o = N(focus) + EQ + I(0) + EOL
@@ -246,6 +298,8 @@ def create_script(name, title, focus, items, help_name, previous, apply=False):
     o += kv('create_previous_menu', prev) + EOL
     o += kv('pad_start_params', LOCAL + N('pad_start_params')) + EOL
     o += kv('title_text', S(title)) + EOL
+    if logo:   # shown instead of the title (hooks in motox_create_julie_vmenu_top_bar)
+        o += kv('title_texture', N(logo)) + EOL
     o += kv('floater_offset', N('motox_julie_options_menu_offset')) + EOL
     o += RB + EOL
     o += N('motox_create_help_text') + N(help_name) + EOL
@@ -342,6 +396,72 @@ def unplug_def():
     o += ENDIF + EOL
     o += N('MTXE_ControllerPopupClosed') + EOL
     o += ENDSCRIPT + EOL
+    return o
+
+
+# Controller mapper warning (plugin\src\mapper.cpp runs mtxe_mapper_warning on an open menu): the same box with two buttons;
+# the text comes from the plugin (it names the programs). mtxe_mapper_popup tells the plugin these scripts are there.
+# Not through motox_show_system_error: that pauses the game, and on the main menu the buttons then never get the focus.
+# Its backdrop is made here instead.
+def mapper_def():
+    anchor = N('mtxe_mapper_anchor')
+    vmenu = N('mtxe_mapper_vmenu')
+    back = N('mtxe_mapper_backdrop')
+    lt = kv('just', LA + N('left') + N('top') + RA)
+
+    def morph(alpha):
+        return N('DoScreenElementMorph') + kv('id', N('root_window')) + kv('alpha', I(alpha)) + EOL
+
+    def event(what):
+        return (IF + N('ScreenElementExists') + kv('id', N('current_menu')) + EOL
+                + N('FireEvent') + kv('type', N(what)) + kv('target', N('current_menu')) + EOL + ENDIF + EOL)
+
+    def sprite(texture, y, scale, rgba, z):
+        return (N('CreateScreenElement') + LB + EOL + kv('type', N('SpriteElement')) + EOL + kv('parent', back) + EOL
+                + kv('texture', N(texture)) + EOL + kv('pos', P(0, y)) + EOL + kv('scale', P(*scale)) + EOL + lt + EOL
+                + kv('rgba', rgba) + EOL + kv('z_priority', I(z)) + EOL + RB + EOL)
+
+    o = N('mtxe_mapper_popup') + EQ + I(1) + EOL
+    o += SCRIPT + N('mtxe_mapper_warning') + EOL
+    o += IF + N('ScreenElementExists') + kv('id', anchor) + EOL + RETURN + EOL + ENDIF + EOL
+    o += IF + N('MTXE_MapperText') + EOL
+    o += event('unfocus') + morph(0)
+    o += N('SetScreenElementLock') + kv('id', N('core_window')) + N('off') + EOL
+    o += N('CreateScreenElement') + LB + EOL + kv('type', N('ContainerElement')) + EOL + kv('parent', N('core_window')) + EOL
+    o += kv('id', back) + EOL + kv('pos', P(0, 0)) + EOL + kv('dims', P(640, 448)) + EOL + lt + EOL + kv('z_priority', I(900)) + EOL + RB + EOL
+    o += sprite('LineH', 0, (80, 120), LA + I(24) + I(24) + I(24) + I(128) + RA, 901)
+    for y in range(0, 448, 64):
+        o += sprite('DialogueBoxM64', y, (160, 1), N('motox_menu_icon_color_neutral'), 902)
+    o += N('motox_create_system_error_dialog_box') + LB + EOL
+    o += kv('parent_id', N('core_window')) + EOL
+    o += kv('anchor_id', anchor) + EOL
+    o += kv('vmenu_id', vmenu) + EOL
+    o += kv('helper_text_anchor_id', N('mtxe_mapper_help')) + EOL
+    o += kv('helper_text_bg_rgba', LA + I(0) + I(0) + I(0) + I(128) + RA) + EOL
+    o += kv('title', S('Warning !')) + EOL
+    o += kv('text', LOCAL + N('mapper_text')) + EOL
+    o += kv('buttons', LA + EOL
+            + LB + kv('text', S('OK')) + kv('pad_action_script', N('mtxe_mapper_ok')) + RB + EOL
+            + LB + kv('text', S("Don't Show Again")) + kv('pad_action_script', N('mtxe_mapper_never')) + RB + EOL + RA) + EOL
+    o += kv('z_priority', I(1000)) + EOL
+    o += kv('dialog_width', I(480)) + EOL
+    o += kv('delay_input_time', I(1000)) + EOL
+    o += N('error_box') + EOL
+    o += N('do_not_change_start_key_binding') + EOL
+    o += kv('create_dialog_in_background', I(0)) + EOL
+    o += RB + EOL
+    o += ENDIF + EOL
+    o += ENDSCRIPT + EOL
+    for name, never in (('mtxe_mapper_ok', 0), ('mtxe_mapper_never', 1)):
+        o += SCRIPT + N(name) + EOL
+        o += IF + N('ScreenElementExists') + kv('id', anchor) + EOL
+        o += N('motox_destroy_dialog_box') + kv('anchor_id', anchor) + N('no_pad_start') + EOL
+        o += IF + N('ScreenElementExists') + kv('id', back) + EOL + N('DestroyScreenElement') + kv('id', back) + EOL + ENDIF + EOL
+        o += morph(1) + event('focus')
+        o += N('DeBounce') + N('X') + kv('time', F(0.3)) + EOL
+        o += ENDIF + EOL
+        o += N('MTXE_MapperClosed') + kv('never', I(never)) + EOL
+        o += ENDSCRIPT + EOL
     return o
 
 
@@ -674,7 +794,12 @@ def photo_defs():
     o += ENDSCRIPT + EOL
     # background test only (ride=N; the plugin runs it from the main menu): a Free Ride at Travis Compound, as
     # Exhibition > Free Ride > ... > Select Level would start it. Nothing else runs it.
+    # First the menu and its textures go, as the game's demo mode does it before a level: without that the menu was drawn
+    # with textures the level change had freed (d3d9 crash in 3 of 4 test runs, also with 1.5.0; 2026-12-26).
+    leave_menu = (N('ScreenElementSystemCleanup') + EOL + N('motox_unload_temporary_textures') + EOL
+                  + N('remove_motox_julie_vmenu_textures_from_ram') + EOL)
     o += SCRIPT + N('mtxe_test_free_ride') + EOL
+    o += leave_menu
     o += N('SetGameType') + N('MotoxExhibitionFreeRide') + EOL + N('SetCurrentGameType') + EOL
     o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_free_ride')) + EOL
     o += N('SetCurrentSkaterProfile') + I(0) + EOL
@@ -682,20 +807,88 @@ def photo_defs():
     o += ENDSCRIPT + EOL
     # the same at Los Angeles (a Supercross stadium; test option sx: the player's bike went missing in a stadium race)
     o += SCRIPT + N('mtxe_test_free_ride_sx') + EOL
+    o += leave_menu
     o += N('SetGameType') + N('MotoxExhibitionFreeRide') + EOL + N('SetCurrentGameType') + EOL
     o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_free_ride')) + EOL
     o += N('SetCurrentSkaterProfile') + I(0) + EOL
     o += N('motox_change_level_from_menu') + kv('level', N('Load_Miami')) + kv('level_struct', N('level_Miami')) + EOL
     o += ENDSCRIPT + EOL
+    # free rides at the tracks with water, and the Everglades (test option level=NAME), and in the quarry the start beside its pond
+    # (test option place)
+    # (the rest: for the light of each place, 2026-12-27)
+    for lv in ('RockQuarry', 'Everglades', 'Bayou', 'BuddsCreek', 'Australia', 'Europe', 'Hawaii', 'Portland', 'Redwoods', 'GhostTown', 'Phoenix', 'Denver',
+               'Minneapolis', 'Atlanta', 'SaintLouis', 'Daytona', 'Broome', 'Southwick', 'Washougal', 'Freestyle_1', 'Freestyle_2', 'Freestyle_3', 'Freestyle_4', 'Freestyle_5'):
+        o += SCRIPT + N('mtxe_test_ride_' + lv) + EOL
+        o += leave_menu
+        o += N('SetGameType') + N('MotoxExhibitionFreeRide') + EOL + N('SetCurrentGameType') + EOL
+        o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_free_ride')) + EOL
+        o += N('SetCurrentSkaterProfile') + I(0) + EOL
+        o += N('motox_change_level_from_menu') + kv('level', N('Load_' + lv)) + kv('level_struct', N('level_' + lv)) + EOL
+        o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_test_place') + EOL
+    o += N('MX_ResetRider') + kv('rider', I(0)) + kv('Node_Name', N('TRG_G_FollowTheLeader_Event06')) + N('on') + EOL
+    o += ENDSCRIPT + EOL
+    # freestyle at Nixon (test option fs: the score's place on a wide screen)
+    o += SCRIPT + N('mtxe_test_freestyle') + EOL
+    o += leave_menu
+    o += N('SetGameType') + N('MotoxExhibitionFreestyle') + EOL + N('SetCurrentGameType') + EOL
+    o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_free_style')) + EOL
+    o += N('SetCurrentSkaterProfile') + I(0) + EOL
+    o += N('motox_change_level_from_menu') + kv('level', N('load_FreeStyle_2')) + kv('level_struct', N('level_Freestyle_2')) + EOL
+    o += ENDSCRIPT + EOL
+    # test option fs, during that ride: the score as in a freestyle event, a trick with its points, the points landing
+    o += SCRIPT + N('mtxe_test_fs_score') + EOL
+    o += N('change') + kv('motox_hud_score', I(1)) + EOL + N('motox_destroy_hud_trick_text') + EOL + N('motox_create_HUD') + EOL
+    o += N('SetScreenElementProps') + kv('id', N('total_score_text')) + kv('text', S('1,234,567')) + EOL
+    o += N('SetScreenElementProps') + kv('id', N('multiplier_text')) + kv('text', S('X 12')) + EOL
+    o += ENDSCRIPT + EOL
+    ids = (kv('trick_text_container_id', N('trick_text_container')) + kv('the_trick_text_id', N('da_trick_text'))
+           + kv('the_score_pot_text_id', N('the_score_pot_text')) + kv('the_multiplier_id', N('multiplier_text')))
+    o += SCRIPT + N('mtxe_test_fs_trick') + EOL   # as the game does it (0x4DFB50)
+    o += N('SetScreenElementProps') + kv('id', N('da_trick_text')) + kv('text', S('Superman Seat Grab + Heel Clicker + Nac Nac + One Hander')) + EOL
+    o += N('SetScreenElementProps') + kv('id', N('the_score_pot_text')) + kv('text', S('12,500 X 12')) + EOL
+    o += N('trick_text_pulse') + ids + EOL
+    o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_test_fs_land') + EOL   # 0x4DFC70
+    o += N('trick_text_landed') + ids + kv('total_text_id', N('total_score_text')) + kv('score_string', S('1,384,567')) + EOL
+    o += N('perfect_text_land') + kv('text', S('Perfect!')) + EOL
+    o += ENDSCRIPT + EOL
+    # test option events, during a race: the holeshot's sign and the end-of-race box as the game shows them (script holeShot,
+    # motox_create_hud_end_of_race_message)
+    o += SCRIPT + N('mtxe_test_holeshot') + EOL
+    o += N('motox_display_goal_message') + LB + EOL + kv('pos', P(300, 82)) + EOL + kv('timeout', N('RACEINFO_MESSAGE_TIME')) + EOL
+    o += kv('align_top', I(215)) + EOL + kv('message_font', N('MainSmall')) + EOL + kv('backdrop', N('holeShot')) + EOL + kv('fadeTime', I(1)) + EOL
+    o += kv('backdrop_pos', P(0, -40)) + EOL + N('no_scale_backdrop') + EOL + kv('backdrop_width', I(302)) + EOL
+    o += kv('message_rgba', N('motox_menu_info_color_white')) + EOL + kv('message_scale', P(0.75, 1)) + EOL
+    o += kv('message_array', LA + EOL + LB + kv('text', S('Travis Pastrana')) + RB + EOL + RA) + EOL + RB + EOL
+    o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_test_race_over') + EOL
+    o += N('motox_create_message_box') + LB + EOL + kv('parent_id', N('motox_hud_rider0')) + EOL + kv('anchor_id', N('motox_hud_race_over0')) + EOL
+    o += kv('title_text', S('You finished third!')) + EOL + kv('title_rgba', N('motox_menu_text_color_focused')) + EOL
+    o += kv('subtitle_text', S('Press \\bm to continue')) + EOL + kv('subtitle_rgba', N('motox_menu_info_color_white')) + EOL
+    o += kv('align_right', I(599)) + EOL + kv('align_bottom', I(411)) + EOL + kv('overall_scale', I(1)) + EOL + RB + EOL
+    o += ENDSCRIPT + EOL
     # a race on the first MTX Racing Track (test option psp; only where the player imported their PSP disc: the
     # player's bike went missing there)
     o += SCRIPT + N('mtxe_test_psp_track') + EOL
+    o += leave_menu
     o += N('SetGameType') + N('TrackEditorRace') + EOL + N('SetCurrentGameType') + EOL
     o += N('SetCurrentSkaterProfile') + I(0) + EOL
+    # as after a look at Select Rider with your own rider: loaded again, and the bike taken off for the 3D picture
+    o += N('SelectCurrentSkater') + kv('name', N('custom')) + N('even_if_already_selected') + EOL
+    o += N('motox_remove_bike_parts_from_appearance') + EOL
     o += N('motox_read_pre_created_track_and_launch') + kv('track', S('Simple01.prk')) + EOL
+    o += ENDSCRIPT + EOL
+    # Select Rider, as Exhibition > Single Race opens it (test option riders: the mouse there)
+    o += SCRIPT + N('mtxe_test_cheats') + EOL
+    o += N('motox_create_cheat_keyboard') + kv('launch_previous_menu', N('motox_create_options_menu')) + kv('keyboard_title', S('Enter Cheat Code')) + EOL
+    o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_test_riders') + EOL
+    o += N('motox_start_new_exhibition') + kv('motox_gamemode', N('MotoxExhibitionRace')) + EOL
     o += ENDSCRIPT + EOL
     # an exhibition race there (test option race: 6 riders, the player's bike went missing in a race)
     o += SCRIPT + N('mtxe_test_race_sx') + EOL
+    o += leave_menu
     o += N('SetGameType') + N('MotoxExhibitionRace') + EOL + N('SetCurrentGameType') + EOL
     o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_race')) + EOL
     o += N('SetCurrentSkaterProfile') + I(0) + EOL
@@ -711,6 +904,17 @@ def photo_defs():
     # Rider: Hide / Show (photo_mode.cpp RiderBody): the game's HideRiderBody / ShowRiderBody without the bike's parts
     o += SCRIPT + N('mtxe_photo_rider_hide') + EOL
     o += N('ForEachIn') + N('master_editable_list') + kv('do', N('mtxe_photo_rider_part')) + kv('params', LB + N('off') + RB) + EOL
+    o += ENDSCRIPT + EOL
+    # first person: the arms and hands on the handlebar (camera.cpp runs it once the game has hidden the whole rider for the head camera)
+    o += SCRIPT + N('mtxe_first_person_arms') + EOL
+    parts = ('body', 'motox_rider_m_chest', 'motox_rider_m_shirt', 'motox_rider_m_gloves', 'motox_rider_m_elbow_pads', 'motox_rider_m_pants', 'motox_rider_m_boots', 'motox_rider_m_knee_pads')
+    for part in parts:
+        o += N('skater') + b'\x42' + N('SwitchOnLOD') + N(part) + EOL
+        o += N('skater') + b'\x42' + N('SwitchOnAtomic') + N(part) + EOL
+    o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_first_person_no_arms') + EOL   # thrown off: hidden again, he would be seen without his head
+    for part in parts:
+        o += N('skater') + b'\x42' + N('SwitchOffAtomic') + N(part) + EOL
     o += ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_photo_rider_show') + EOL
     o += N('ForEachIn') + N('master_editable_list') + kv('do', N('mtxe_photo_rider_part')) + EOL
@@ -736,16 +940,99 @@ def photo_defs():
     return o
 
 
+# 1.6 (user 2026-12-27): the secret code (konami.cpp) opens everything, as the game's own switch for it does, with a flash and the PDA's email sound;
+# and a bath takes the dirt off the rider's clothes that the game puts there when he falls (dirt.cpp), as MOTOX_ResetRiderState does
+def extras_def():
+    flash = N('mtxe_flash')
+
+    def dirt(name):
+        return N('skater') + b'\x42' + N('Obj_ReplaceTexture') + kv('src', S('RiderDirt_001.png')) + kv('dest', S('textures/Dirt/' + name)) + EOL
+
+    gone = IF + N('ScreenElementExists') + kv('id', flash) + EOL + N('DestroyScreenElement') + kv('id', flash) + EOL + ENDIF + EOL
+    o = N('mtxe_scripts_16') + EQ + I(1) + EOL
+    o += SCRIPT + N('mtxe_konami') + EOL
+    o += N('ChangeGlobal') + LB + EOL + kv('path', LB + kv('root', N('motox_cheat_flags')) + RB) + EOL + kv('field', N('unlock_all')) + EOL + kv('value', I(1)) + EOL + RB + EOL
+    o += N('loadsound') + S('shared\\goals\\CMP_EML_01') + EOL
+    o += N('PlaySound') + N('CMP_EML_01') + kv('vol', I(200)) + EOL
+    o += N('spawnscript') + N('mtxe_konami_flash') + EOL
+    o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_konami_flash') + EOL + gone
+    o += N('SetScreenElementLock') + kv('id', N('core_window')) + N('off') + EOL
+    o += (N('CreateScreenElement') + LB + EOL + kv('type', N('SpriteElement')) + EOL + kv('parent', N('core_window')) + EOL + kv('id', flash) + EOL
+          + kv('texture', N('LineH')) + EOL + kv('pos', P(0, 0)) + EOL + kv('scale', P(80, 120)) + EOL + kv('just', LA + N('left') + N('top') + RA) + EOL
+          + kv('rgba', LA + I(255) + I(255) + I(255) + I(110) + RA) + EOL + kv('z_priority', I(5000)) + EOL + RB + EOL)
+    o += N('DoScreenElementMorph') + kv('id', flash) + kv('alpha', I(0)) + kv('time', F(0.45)) + EOL
+    o += N('wait') + F(0.5) + N('seconds') + EOL + gone + ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_wash') + EOL + dirt('RiderDirt_001') + N('change') + N('MOTOX_Bail_Count') + EQ + I(0) + EOL + ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_test_fallen') + EOL + dirt('RiderMud_004') + ENDSCRIPT + EOL
+    return o
+
+
 def build_defs():
     o = EOL + b''.join(list_def(n, l) for n, l in OPTION_LISTS.items())
     o += help_pages_def()
     o += unplug_def()
+    o += mapper_def()
+    o += extras_def()
     o += photo_defs()
     main_items = [link_item(i + 1, t, 'mtxe_create_menu_' + p) for i, (t, p) in enumerate(MAIN_LINKS)]
-    parent = {'advanced': 'display'}   # sub-pages: back goes to this page
+    parent = {'advanced': 'display', 'lighting': 'advanced', 'effects': 'advanced', 'alerts': 'advanced', 'triggers': 'controls'}   # sub-pages: back goes to this page
     o += items_def('mtxe_menu_items', main_items)
     o += create_script('mtxe_create_menu', NAME, 'mtxe_menu_focus', 'mtxe_menu_items',
-                       'motox_generic_help_text_up_down_back', None)
+                       'motox_generic_help_text_up_down_back', None, logo='BetterMTXLogo')
+    # Mouse (mouse.cpp runs it): select the item under the pointer, as motox_switch_to_menu_and_select_first does
+    o += SCRIPT + N('mtxe_mouse_focus') + EOL
+    o += IF + N('MTXE_MouseTarget') + EOL
+    # the controller mapper warning lies over the open menu
+    o += IF + N('ScreenElementExists') + kv('id', N('mtxe_mapper_vmenu')) + EOL
+    o += N('MTXE_MouseFocused') + EOL
+    o += N('FireEvent') + kv('type', N('unfocus')) + kv('target', N('mtxe_mapper_vmenu')) + EOL
+    o += N('FireEvent') + kv('type', N('focus')) + kv('target', N('mtxe_mapper_vmenu'))
+    o += kv('data', LB + kv('child_id', LOCAL + N('item')) + RB) + EOL
+    o += N('motox_generic_menu_pad_up_down_sound') + N('up') + EOL
+    o += ELSE + EOL
+    # not a greyed out one (locked rider, bike class the rider has no bike in, unlock-first menu items)
+    o += LOCAL + N('item') + b'\x42' + N('GetTags') + EOL
+    o += IF + NOT + N('GotParam') + N('tag_not_focusable') + EOL + N('MTXE_MouseFocused') + EOL
+    o += N('FireEvent') + kv('type', N('unfocus')) + kv('target', N('current_menu')) + EOL
+    # the on-screen keyboard (cheat codes, names): rows of keys, selected as its own jump to Done does
+    o += IF + N('GotParam') + N('row') + EOL
+    o += N('SetScreenElementProps') + kv('id', LOCAL + N('row')) + kv('focus_child_id', LOCAL + N('item')) + EOL
+    o += N('FireEvent') + kv('type', N('focus')) + kv('target', N('current_menu'))
+    o += kv('data', LB + kv('child_id', LOCAL + N('row')) + RB) + EOL
+    o += N('keyboard_change_key_sound') + EOL
+    o += ELSE + EOL
+    o += N('FireEvent') + kv('type', N('focus')) + kv('target', N('current_menu'))
+    o += kv('data', LB + kv('child_id', LOCAL + N('item')) + RB) + EOL
+    # Select Rider: its focus script ignores a focus that didn't come from a left / right press, once a rider is shown
+    o += IF + N('ScreenElementExists') + kv('id', N('select_rider_hmenu')) + EOL
+    o += N('GetGlobalChecksum') + N('motox_selected_rider_name') + kv('id', N('mtxe_shown_rider')) + EOL
+    o += IF + NOT + N('ChecksumEquals') + kv('a', LOCAL + N('item')) + kv('b', LOCAL + N('mtxe_shown_rider')) + EOL
+    o += N('RunScriptOnScreenElement') + kv('id', LOCAL + N('item')) + N('motox_select_rider_hmenu_item_recv_focus')
+    o += kv('params', LB + N('increment') + RB) + EOL
+    o += ENDIF + EOL + ENDIF + EOL
+    # the sound the controller makes there: left / right on Select Rider and Select Bike, up / down elsewhere
+    o += LOCAL + N('mtxe_row') + EQ + I(0) + EOL
+    for row in ('select_rider_hmenu', 'bikeshop_hmenu'):
+        o += IF + N('ScreenElementExists') + kv('id', N(row)) + EOL + LOCAL + N('mtxe_row') + EQ + I(1) + EOL + ENDIF + EOL
+    o += IF + b'' + LOCAL + N('mtxe_row') + EQ + I(1) + b'' + EOL
+    o += N('motox_generic_menu_pad_left_right_sound') + N('right') + EOL
+    o += ELSE + EOL
+    o += N('motox_generic_menu_pad_up_down_sound') + N('up') + EOL
+    o += ENDIF + EOL
+    o += ENDIF + EOL   # GotParam row
+    o += ENDIF + EOL
+    o += ENDIF + EOL   # the warning
+    o += ENDIF + EOL
+    o += ENDSCRIPT + EOL
+    # Trigger Calibration: the readings (the plugin runs it when one changes)
+    o += SCRIPT + N('mtxe_refresh_triggers') + EOL
+    for row, opt in ((3, 'gas_now'), (6, 'brake_now')):
+        item = N('MotoxVmenuItem%d' % row)
+        o += IF + N('ScreenElementExists') + kv('id', item) + EOL
+        o += N('RunScriptOnScreenElement') + kv('id', item) + N('motox_array_option_update')
+        o += kv('params', LB + kv('mtxe_opt', N(opt)) + RB) + EOL + ENDIF + EOL
+    o += ENDSCRIPT + EOL
     for pid, title, restart, items in PAGES:
         o += items_def('mtxe_items_' + pid, items)
         o += create_script('mtxe_create_menu_' + pid, title, 'mtxe_focus_' + pid, 'mtxe_items_' + pid,
@@ -790,7 +1077,29 @@ HELP_ITEM = (N('motox_add_item_to_julie_vmenu') + LB + EOL
              + kv('pad_choose_params', LB + EOL + kv('launch_previous_menu', N('motox_create_pause_menu')) + EOL
                   + kv('next_menu_script', N('motox_create_help_menu')) + EOL + RB) + EOL
              + RB + EOL)
+
+
+def logo_sprite(pos, rgba, z):
+    return cse(kv('type', N('SpriteElement')), kv('parent', LOCAL + N('container_id')), kv('texture', LOCAL + N('title_logo')),
+               kv('pos', pos), kv('Scale', F(1.0)), kv('just', arr('left', 'center')), kv('rgba', N(rgba)), kv('z_priority', I(z)))
+
+
 HOOKS = [
+    # A menu's own logo in the title bar (1.6, the Better MTX page's: user 2026-12-26 "better mtx icon on menu just like
+    # homepage"): motox_create_julie_vmenu hands title_texture on as title_logo, but the bar only knows a title or MTXLogo.
+    #   if GotParam title_logo -> our two sprites, placed like MTXLogo; else -> the game's title code; endif
+    ('scripts\\MotoX\\MotoxJulieVmenu.qb',
+     IF + N('GotParam') + N('title_text') + EOL + N('GetUpperCaseString'),
+     IF + N('GotParam') + N('title_logo') + EOL
+     + logo_sprite(P(30, 65), 'motox_menu_info_color_white', 6) + logo_sprite(P(33, 68), 'motox_menu_text_shadow_color', 5)
+     + ELSE + EOL, False),
+    # (two line ends: "endif, line end" alone is already in front of it, which setup would take for this hook)
+    ('scripts\\MotoX\\MotoxJulieVmenu.qb',
+     N('GetScreenElementDims') + kv('id', LOCAL + N('id')) + EOL,
+     ENDIF + EOL + EOL, False),
+    ('scripts\\MotoX\\MotoxMenus.qb',
+     N('LoadTexture') + N('no_vram_alloc') + S('TPPMXSprites/NewShell/MainMenu/MTXLogo') + EOL,
+     N('LoadTexture') + N('no_vram_alloc') + S('TPPMXSprites/NewShell/MainMenu/BetterMTXLogo') + EOL, True),
     ('scripts\\MotoX\\MotoxJulieVmenu.qb',          # create: right before 'if GotParam create_previous_menu'
      IF + N('GotParam') + N('create_previous_menu') + EOL,
      N('MTXE_MenuTitle') + ELLIPSIS + EOL, False),
@@ -803,6 +1112,14 @@ HOOKS = [
     ('scripts\\MotoX\\MotoxMenusLaptop.qb',         # and closes
      SCRIPT + N('motox_exit_laptop_hub_menu') + EOL,
      N('MTXE_MenuTitle') + N('mtxe_menu_closed') + EOL, True),
+    # Created tracks and the PSP's MTX Racing Tracks start without Select Bike. Select Rider and Edit Rider take the
+    # bike off a custom rider for the 3D picture, so the player rode without one there (the game's own bug; user
+    # 2026-12-21 and 2026-12-26). Give it back as the Track Editor does; split screen has chosen both bikes.
+    ('scripts\\MotoX\\MotoxMenusMain.qb',
+     N('motox_change_level_from_menu') + kv('level', N('Load_TrackEditorPlayLevel')),
+     IF + NOT + N('TestGameType') + N('Motox2PlayerTrackEditor') + EOL
+     + N('motox_set_rider_bike_appearance') + kv('player', I(0)) + N('from_career') + N('apply_career_upgrades') + EOL
+     + ENDIF + EOL, False),
     # Pause menu > Help (the game's own help pages; only its demo build's pre-race hints opened them), right
     # after the Options item (item_index 10; 12 is Dirt Wurx USA).
     ('scripts\\MotoX\\MotoxMenusMain.qb',
@@ -824,6 +1141,11 @@ HOOKS = [
           + kv('next_menu_script', N('mtxe_photo_mode')) + EOL + RB) + EOL
      + RB + EOL
      + ENDIF + EOL + ENDIF + EOL, True),
+    # The board behind Select Rider, Select Bike and the Trick Book is made for 4:3: on a wide screen the track looked out at both sides (user
+    # 2026-12-27: "the trick book looks weird").
+    ('scripts\\MotoX\\Paddock.qb',
+     kv('CameraZ', I(-480)) + EOL + kv('anglex', I(0)) + EOL,   # (it is given Scale = 3 above this; the later one counts)
+     kv('Scale', F(4.2)) + EOL, True),
     # motox_display_help_screen: pick the pages for player 1's controller (after the platform switch, which on PC
     # leaves the PS2 set): PlayStation pad -> the PS2 retail pages, anything else -> the Xbox pages.
     ('scripts\\MotoX\\MotoxMenusMain.qb',

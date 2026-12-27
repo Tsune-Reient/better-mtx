@@ -12,6 +12,8 @@
 // Speaker: report 0x36 every 10.67 ms with the speaker state, one Opus frame and the haptics block (see Speaker
 // and HapticsThread); silence: haptics-only 0x32. Layout and the 45 kHz playback rate from daidr/dualsense-tester
 // (Xuezhou Dai, MIT; layout only, no code taken). Confirmed gap-free by the user 2026-12-19.
+//
+// On the cable (1.6): the same waveform and the same sounds through the controller's own sound device (usb_pad.cpp).
 #include "ds5_haptics.h"
 
 #include <windows.h>
@@ -33,6 +35,7 @@
 #include "config.h"
 #include "precise_wait.h"
 #include "log.h"
+#include "usb_pad.h"
 
 namespace {
 
@@ -140,7 +143,7 @@ struct Synth {
     unsigned rng = 0x2545F491u;
     float Noise() { rng = rng * 1664525u + 1013904223u; return ((rng >> 8) & 0xFFFF) / 32767.5f - 1.0f; }
 
-    void Render(const Ds5HapticFeed& want, int8_t* out) {
+    void Render(const Ds5HapticFeed& want, float* out) {   // -1..1, left and right in turns
         const float dt = 1.0f / kRate, k = std::clamp(g_cfg.ds5HapticStrength, 0.0f, 2.0f);
         for (int i = 0; i < kFrames; ++i) {
             auto glide = [](float& v, float w) { v += (w - v) * 0.02f; };   // ~15 ms, no clicks
@@ -178,8 +181,8 @@ struct Synth {
             both += grip + bar;
             float r = (0.9f * eng + 1.4f * p.gasTex * lpR + both) * k;
             float l = (0.6f * eng + 1.4f * p.brakeTex * lpL + both) * k;
-            out[i * 2] = (int8_t)std::lround(std::tanh(l) * 127.0f);
-            out[i * 2 + 1] = (int8_t)std::lround(std::tanh(r) * 127.0f);
+            out[i * 2] = std::tanh(l);
+            out[i * 2 + 1] = std::tanh(r);
         }
     }
 };
@@ -210,6 +213,28 @@ struct Speaker {
         Log("ds5 speaker: ready (Opus, %d bytes per frame)", kOpusBytes);
     }
     ~Speaker() { if (enc) opus_encoder_destroy(enc); }
+
+    SpeakerResampler rs;                    // the cable's
+    // On the cable: n frames at the device's rate. False: silence.
+    bool Cable(float* out, int n, int hz) {
+        std::fill(out, out + n, 0.0f);
+        const int need = std::min(rs.Need(n, hz), (int)std::size(pcm));
+        SpeakerRouting routing{g_cfg.speakerVoice, g_cfg.speakerUI, g_cfg.speakerEngine};
+        const int playing = AudioMixSpeaker(pcm, need, routing);
+        const DWORD now = GetTickCount();
+        if (playing > 0) lastSound = now;
+        const float volPct = std::clamp(g_cfg.speakerVolume, 0, 79) / 79.0f, volWant = volPct * volPct * std::clamp(g_cfg.ds5SpeakerBoost, 0.0f, 8.0f) * g_cfg.speakerGain;
+        if (volGain < 0) volGain = volWant;
+        for (int i = 0; i < need; ++i) {
+            volGain += (volWant - volGain) * 0.004f;
+            const float x = pcm[i] * volGain;
+            hp = 0.96f * (hp + x - hpPrev);   // ~200 Hz at 32 kHz
+            hpPrev = x;
+            pcm[i] = std::tanh(hp * 1.2f) * 0.97f;
+        }
+        rs.Run(pcm, out, n, hz);
+        return lastSound && now - lastSound < 300;
+    }
 
     // One frame (10.67 ms of sound), or nullptr when nothing has played for 0.3 s (then only haptics are sent).
     const uint8_t* Frame() {
@@ -261,8 +286,12 @@ DWORD WINAPI HapticsThread(void*) {
     Link link;
     Synth syn;
     Speaker spk;
+    UsbPad usb;
+    std::vector<float> cable, sound;
+    float lastHap[2] = {};
     uint8_t rep[kBigLen];
     int8_t hap[64];
+    float wave[64];
     uint8_t seq = 0, counter = 0;
     DWORD lastScan = 0, lastStats = 0;
     int sent = 0, busy = 0, withSound = 0;
@@ -281,11 +310,52 @@ DWORD WINAPI HapticsThread(void*) {
 
     while (g_run) {
         DWORD now = GetTickCount();
+        if (!link.h && usb.IsOpen()) {
+            // One block of the waveform at a time (10.67 ms), so that about 25 ms wait in the device
+            const int n = usb.Rate() * kFrames / kRate;
+            const int room = usb.Room(26);
+            if (room < 0) { g_lastOk = 0; lastScan = now; continue; }   // unplugged
+            if (room < n) { Sleep(3); continue; }
+            const bool haptics = g_cfg.ds5HdHaptics && usb.Channels() >= 4;
+            std::memset(wave, 0, sizeof wave);
+            if (haptics) {
+                Ds5HapticFeed want;
+                { std::lock_guard<std::mutex> lk(g_feedLock); want = g_feed; }
+                syn.Render(want, wave);
+                for (float s : wave) if (std::fabs(s) > 0.004f) { ++busy; break; }
+            }
+            const bool wantSound = g_cfg.speakerEnable && SpeakerMine(SonyPad::DualSense);
+            usb.Tick(g_cfg.ds5SpeakerPreGain, wantSound);
+            sound.assign(n, 0.0f);
+            if (wantSound && usb.SpeakerFree() && spk.Cable(sound.data(), n, usb.Rate())) ++withSound;
+            const int ch = usb.Channels();
+            cable.assign((size_t)n * ch, 0.0f);
+            for (int i = 0; i < n; ++i) {
+                float* f = &cable[(size_t)i * ch];
+                f[0] = std::clamp(sound[i] * usb.Gain(), -1.0f, 1.0f);
+                if (ch > 1) f[1] = f[0];
+                if (ch < 4) continue;
+                const float at = (i + 1) * ((float)kFrames / n);   // the 3 kHz waveform, straight lines between its points
+                const int k = std::min((int)at, kFrames - 1);
+                for (int s = 0; s < 2; ++s) {
+                    const float a = k ? wave[(k - 1) * 2 + s] : lastHap[s], b = wave[k * 2 + s];
+                    // a little more than on Bluetooth: the cable felt weaker (user 2026-12-27)
+                    f[2 + s] = std::clamp((a + (b - a) * std::min(at - k, 1.0f)) * usb.Gain() * 1.2f, -1.0f, 1.0f);
+                }
+            }
+            lastHap[0] = wave[62]; lastHap[1] = wave[63];
+            if (usb.Write(cable.data(), n)) { ++sent; if (haptics) g_lastOk = GetTickCount64(); }
+            if (now - lastStats > 10000) {
+                if (lastStats && sent) Log("ds5 on the cable: %d blocks sent, %d with a haptics waveform, %d with sound", sent, busy, withSound);
+                lastStats = now; sent = busy = withSound = 0;
+            }
+            continue;
+        }
         if (!link.h) {
             g_lastOk = 0;
             if (now - lastScan < 3000) { Sleep(50); continue; }
             lastScan = now;
-            if (!link.Open()) continue;
+            if (!link.Open()) { usb.Open(SonyPad::DualSense); continue; }
             if (g_cfg.speakerEnable && !spk.Ready() && link.outLen >= kBigLen) spk.Init();
             QueryPerformanceCounter(&t0);
             tick = 0;
@@ -295,10 +365,11 @@ DWORD WINAPI HapticsThread(void*) {
         if (haptics) {
             Ds5HapticFeed want;
             { std::lock_guard<std::mutex> lk(g_feedLock); want = g_feed; }
-            syn.Render(want, hap);
+            syn.Render(want, wave);
+            for (int i = 0; i < 64; ++i) hap[i] = (int8_t)std::lround(wave[i] * 127.0f);
             for (int8_t s : hap) if (s) { ++busy; break; }
         }
-        const uint8_t* opus = g_cfg.speakerEnable && spk.Ready() ? spk.Frame() : nullptr;
+        const uint8_t* opus = g_cfg.speakerEnable && spk.Ready() && SpeakerMine(SonyPad::DualSense) ? spk.Frame() : nullptr;
 
         if (opus) {
             // Report 0x36 (398 bytes), layout as daidr/dualsense-tester (MIT):
@@ -349,6 +420,7 @@ DWORD WINAPI HapticsThread(void*) {
     }
     if (sent) Log("ds5 (last %u ms): %d reports sent, %d with a haptics waveform, %d with sound", GetTickCount() - lastStats, sent, busy, withSound);
     link.Close();
+    usb.Close();
     g_lastOk = 0;
     timeEndPeriod(1);
     return 0;

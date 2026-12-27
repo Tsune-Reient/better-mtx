@@ -24,16 +24,21 @@ struct TestMode {
                           // with photo=M the photo test then rides, pauses and runs on the real pause (photo_mode.cpp)
     float holdLt = 0;     // left trigger (brake; held from a standstill: reverse), set by tests
     int revAt = 0;
-    int lagMs = 0;        // lag=MS: each frame MS longer from 40 s to 70 s (ride_blur.cpp, the 60 fps guard)        // rev=N: N s after the gas, the gas let go and LT held (riding backwards)
+                          // rev=N: N s after the gas, the gas let go and LT held (riding backwards)
+    int lagMs = 0;        // lag=MS: each frame MS longer from 40 s to 70 s (ride_blur.cpp, the 60 fps guard)
     float holdRt = 0;     // right trigger held by the virtual controller (0..1; gas), set by tests
     DWORD startUntil = 0; // GetTickCount: Start held until then (a tap), set by tests
     DWORD t0 = 0;         // GetTickCount at TestStart
-    int speedBlur = -1;   // blur=N: Speed Blur level 0..3 instead of the ini's (ride_blur.cpp)
+    int speedBlur = -1;   // blur=N: Speed Blur 0..10 instead of the ini's (ride_blur.cpp)
     bool blurAB = false;  // blurab: with ride=R, Speed Blur on from R+23 s to R+48 s, off before and after (A/B timing)
     int blurShotAt = 0;   // bshot=N: photos of the blurred game picture N and N+2 s in
+    int blurShots = 2;    // bshots=N: that many, 2 s apart
     int softShadows = -1;      // shadows=N: Soft Shadows 0..2 instead of the ini's (shadows.cpp)
     bool shadowAB = false;     // shadowab: Soft Shadows Softer / off by second (blur photos 1 s apart: one of each)
     int vignette = -1;         // vig=N: Vignette 0-3 instead of the ini's (vignette.cpp)
+    int lighting = -1;         // light=N: Realistic Lighting 0 / 1 instead of the ini's (lighting.cpp)
+    bool lightAB = false;      // lightab: Realistic Lighting on / off every 2 s (GPU times of both in the log)
+    int dirt = -1;             // dirt=N: Extra Dirt 0 / 1 instead of the ini's (dirt.cpp)
     int smoothEdges = -1;      // aa=N: Smooth Edges 0 / 1 instead of the ini's (photo_fx.cpp)
     bool blurLite = false;
     bool flatCut = false;
@@ -42,13 +47,72 @@ struct TestMode {
     bool sx = false;
     bool race = false;
     bool psp = false;
+    bool fs = false;           // fs: the test ride is a freestyle run at Nixon, with photos and the HUD's pieces in the log
+    int menuAt = 0;            // menu=N: N s in (main menu), the Better MTX pages and the mouse on them, with photos (mouse.cpp)
+    const char* shot = nullptr;   // a photo of the next frame shown, menus included
+    char script[640] = {};        // do=40S/42u/43a/44.5p/46!mtxe_test_place: from the start, seconds and a key each (S Start, u d l r, a accept, b back, y, x, G / g gas on / off), p a photo with the UI's pieces in the log, !name a script, oA:D:H orbit camera, vX:Y:Z:YAW:PITCH fixed camera, cN ride camera, mF mud, sN Surface Detail, #N effects off, kOff* (mouse.cpp)
+    float mud = -1;               // mud=0..1: that much mud on the bikes
+    float fast = 1;               // fast=F: the speedometer shows F times the speed
+    bool events = false;          // with race: the holeshot's sign and the end-of-race box, photos
+    int matProbeAt = 0;           // matprobe=N: how the game draws its world, one frame N s in
+    bool surfDump = false;        // surfdump: every texture's map as a picture in the test photos
+    bool surfAB = false;          // surfab: Surface Detail on / off every 2 s (GPU times of both in the log)
+    int surface = -1;             // surface=0/1: Surface Detail
+    bool uiDump = false;          // the F9 dump of the next frame
     int cam = -1;
     int toggleAt = 0;          // toggle=N: Speed Blur, Soft Shadows and Smooth Edges off N s after the ride starts, on 2 s later              // cam=N: the ride camera (0 head, 1 chase, 2 far chase) once riding          // psp: a race on the first MTX Racing Track (the PSP import)         // race: an exhibition race at Los Angeles           // sx: the test ride at Los Angeles (Supercross) instead of Travis Compound       // nomask: Speed Blur without the riders' stencil (timing test)       // drawprobe=N: log one riding frame's world draws N s in (rider_mask.cpp)
     int blurDebug = 0;            // blurdebug: the picture shows how much the streaks cover it (white = all)      // flatcut: the blur mask's ground cut level (no slope)     // blurlite: Speed Blur at its light level from the start
+    bool takeoff = false;      // takeoff: with ride=R, pictures just after take-offs and landings (photo_mode.cpp)
+    bool sunAB = false;        // sunab: Sun Rays on / off every 2 s, the GPU times in two lines (lighting.cpp)
+    bool hardVel = false;      // hardvel: the streaks' motion field as before 2026-12-27 (photo_fx.cpp)
+    int fog = -1;              // fog=N: Ground Fog 0 / 1 instead of the ini's (fog.cpp)
+    int sun = -1;              // sun=N: Sun Rays 0 / 1 instead of the ini's (sun.cpp)
+    int cost = 0;              // cost=1: no 60 fps limit, bike parked, the effects off in turns, frame and GPU time of each in the log (lighting.cpp); cost=2: riding; +4: at 60 fps by the limiter, no vsync (the clocks a real ride has)
+    int camMotion = -1;        // cammotion=N: the ride camera's own motion 0..10 instead of the ini's
+    int eyes = 0;              // eyes=N: the first-person camera N inches in front of the bike's middle
+    bool renderWindow = false; // drawwin: [Display] RenderSize as the player has it (tests: full)
+    bool noLens = false;       // nolens: first person without the glass (lens.cpp)
+    bool noLook = false;       // nolook: no place's own light and haze (looks.cpp)
+    int modeAt = 0;            // mode=N: N s in borderless, fullscreen, a window, fullscreen, a window, 4 s each (never really fullscreen, off the screen all the time)
+    bool noSlot = false;       // noslot: pictures handed over as soon as they are done (perf.cpp PerfHandOver)
+    int sweep = 0;             // sweep=S: the bike parked, the hand-over's place in the refresh moved on every S s, Windows' missed updates of each in the log
+    float slot = 0, phase = -1;   // slot=F, phase=F: when in the frame / in the refresh the picture is handed over
+    int gpuPriority = -1;      // gprio=N: this program's place in the graphics card's queue (0 idle, 1 below normal, 2 normal, 3 above)
+    bool mudOnce = false;      // mudonce: the ride begins muddy, and what follows is the game's
+    bool noGuard = false;      // noguard: everything on, however slow
+    bool oldBias = false;      // oldbias: the game's own, too sharp reading of its textures
+    bool flipBad = false;      // flipbad: flip refused when the device is made, to try the way back
+    bool noFlip = false;       // noflip: windows shown the old way, with a copy (flip.cpp)
+    bool oldSync = false;      // oldsync: a window waits for the refresh in Present, as before 2026-12-27
+    int backBuffers = 0;       // bb=N: N back buffers instead of the usual
+    unsigned off = 0;          // ... what is off now (kOff*)
+    bool flatGround = false;   // flatground: Realistic Lighting without the relief
+    char level[24] = {};       // level=NAME: with ride=R, the free ride at that track (mtxe_test_ride_NAME in menu_settings.py)
+    bool place = false;        // place: with level=RockQuarry, the bike put beside the pond before the gas
+    float view[8][5] = {};     // view=x:y:z:yaw:pitch (up to 8): with look, photos from there instead
+    int views = 0;
+    bool viewOff = false;      // viewoff: each view= six times, with nothing / relief / tracks / looks / light / smooth edges off
+    bool speaker = false;      // spk: the controller speaker's sound mixed without a controller, its levels in the log
+    int prof = 0;              // prof=N: the graphics card's time for every pass, in the log every N s (gpu_prof.cpp)
+    int costTurn = 0;          // turn=MS: cost= stays that long with each effect and logs every change (for a measurement from outside)
+    int costFrom = 18, costFor = 0;      // costfrom=N, costfor=N: cost= counts from N s after the ride began, for N s (0: until 3 s before the end)
+    float cutNear = 0, cutLow = -1000;   // cutnear=F, cutlow=F: first person, inches in front of / below the eyes from which the rider is drawn
+    bool look = false;         // look: with ride=R,photo=N, photos zoomed out from above, towards the light and to its other sides (photo_mode.cpp)
+    int loadShot = 0;          // load=1: photos of the loading screens, UI included; load=2: with 1.5.0's text placement
+    bool edge = false;         // edge: the window keeps one pixel column on the screen (full refresh rate, for frame statistics)
+    int mouseAt = 0;           // mouse=N: the mouse on the open menu, N s in (mouse.cpp)
+    bool mapper = false;       // mapper: with mouse=N, the controller mapper warning, both its buttons by mouse
+    bool cheats = false;       // cheats: with mouse=N, the mouse on the cheat code screen
+    bool riders = false;       // riders: with mouse=N, the mouse on Select Rider, Select Bike and Select Level instead
+    int skip = 0;              // skip=0xN: hook groups left out, bits in InstallPatches' order (which one causes a crash?)
+    int bright = 0;            // bright=N: Game Brightness N % instead of the ini's
     bool keyPrompts = false;   // keys: keyboard key names instead of controller icons (ButtonPrompts=keyboard, not saved)
 };
 extern TestMode g_test;
+enum : unsigned { kOffWater = 1, kOffLight = 2, kOffTracks = 4, kOffRays = 8, kOffDirt = 16, kOffEdges = 32, kOffBlur = 64, kOffGloss = 128, kOffLooks = 256, kOffRelief = 512, kOffAo = 1024, kOffSurface = 2048, kOffPockets = 4096, kOffFog = 8192, kOffArena = 16384, kOffVig = 32768, kOffShadow = 65536, kOffClods = 131072, kOffFilter = 262144 };
+inline bool TestOff(unsigned what) { return g_test.on && (g_test.off & what); }
 
+void TestPhotoFolder();                           // the tests' photos go to BetterMTX-test-photos in the game folder
 void TestRead();                                  // first thing at load (before the log opens)
 void TestStart();                                 // after the patches: quit timer, sound mute
 bool TestPad(int player, PadState& s);            // test mode: the virtual controller's state
@@ -58,3 +122,4 @@ void TestPlaceWindow(HWND w, UINT cw, UINT ch);   // off-screen, no activation
 HWND WINAPI TestCreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR name, DWORD style, int x, int y, int w, int h,
                                 HWND parent, HMENU menu, HINSTANCE inst, LPVOID param);
 extern decltype(&CreateWindowExA) g_realCreateWindowExA;
+int WINAPI TestMessageBoxA(HWND, LPCSTR text, LPCSTR title, UINT type);

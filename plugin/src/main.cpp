@@ -10,6 +10,7 @@
 #include "discord.h"
 #include "dinput_wrap.h"
 #include "log.h"
+#include "map_cache.h"
 #include "settings_menu.h"
 #include "names.h"
 #include "pads.h"
@@ -173,6 +174,7 @@ static void Init(HMODULE self) {
     Log(BMTX_NAME " %s loaded from %s", MTXE_VERSION, path);
     if (data != dir) Log("settings and log folder: %s", data.c_str());
     LoadConfig(data);
+    MapCacheFolder(data);
     if (g_test.on && g_test.keyPrompts) g_cfg.buttonPrompts = "keyboard";   // background test: key names (not saved)
     WritePadSettings();
     ApplyGamePatches();
@@ -198,6 +200,8 @@ static void Init(HMODULE self) {
     }
     void* cwOrig = nullptr;
     if (isGame && g_test.on) {
+        void* mbOrig = nullptr;
+        HookImport(GetModuleHandleA(nullptr), "USER32.dll", "MessageBoxA", (void*)&TestMessageBoxA, &mbOrig);
         if (HookImport(GetModuleHandleA(nullptr), "USER32.dll", "CreateWindowExA", (void*)&TestCreateWindowExA, &cwOrig))
             g_realCreateWindowExA = (decltype(&CreateWindowExA))cwOrig;
         else

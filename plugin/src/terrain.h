@@ -21,6 +21,9 @@ void InstallTerrainHook();
 int BikeLocalPlayer(uintptr_t bp);
 // Returns the latest state and resets the accumulators (bump, slide, landing, ticks).
 TerrainSample TakeTerrainSample();
+// For Extra Dirt (dirt.cpp): the rear wheel now, nothing reset by reading. landings counts up; impact is the last one's, m/s.
+struct DirtSample { bool valid = false, rear = false, front = false, inAir = false; int terrain = -1; float speed = 0, slide = 0, impact = 0; int landings = 0; float at[2][3] = {}; };   // at: where the rear and the front wheel stand on the ground (world, in; only while they touch)
+DirtSample TerrainDirt();
 // True once the physics hook is installed (then TerrainSample::valid means player 1 is riding).
 bool TerrainHookActive();
 // Player 1's bike physics ran in the last 250 ms (riding: not paused, in menus or loading).

@@ -9,8 +9,10 @@
 #include <cmath>
 
 #include "config.h"
+#include "audio_hook.h"
 #include "log.h"
 #include "terrain.h"
+#include "photo_save.h"
 
 TestMode g_test;
 decltype(&CreateWindowExA) g_realCreateWindowExA = nullptr;
@@ -19,10 +21,13 @@ namespace {
 
 DWORD g_t0 = 0;
 
-// The game's window off the right edge of the primary screen but for one pixel column, under every other window.
-// Entirely off the screens, Windows paced its Presents at every other refresh (30 fps, 2026-12-19): one column
-// on the screen keeps it on that screen's refresh like a visible window.
-int OffscreenX() { return GetSystemMetrics(SM_CXSCREEN) - 1; }
+// The game's window outside every screen, under every other window (user 2026-12-26: "make the test headless so I wont get
+// interruptions"; past the primary screen's edge it was in full view on a second one). Windows then paces its Presents at
+// every other refresh (30 fps, 2026-12-19); option edge: one pixel column stays on the primary screen, at its full refresh.
+int OffscreenX() {
+    if (g_test.edge) return GetSystemMetrics(SM_CXSCREEN) - 1;
+    return GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
+}
 
 HWND GameWindow() {
     struct F { DWORD pid; HWND w; } f{GetCurrentProcessId(), nullptr};
@@ -54,10 +59,18 @@ DWORD WINAPI TestThread(LPVOID) {
 
 }  // namespace
 
+void TestPhotoFolder() {
+    wchar_t dir[MAX_PATH];
+    GetModuleFileNameW(nullptr, dir, MAX_PATH);
+    if (wchar_t* s = wcsrchr(dir, L'\\')) *s = 0;
+    PhotoSaveSetFolder(std::wstring(dir) + L"\\BetterMTX-test-photos");
+}
+
 void TestRead() {
-    char v[128] = {};
+    char v[1024] = {};
     if (!GetEnvironmentVariableA("BMTX_TEST", v, sizeof v)) return;
     g_test.on = true;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);   // no crash windows
     for (char* p = std::strtok(v, ",;"); p; p = std::strtok(nullptr, ",;")) {
         if (!std::strncmp(p, "quit=", 5)) g_test.quitAfter = std::atoi(p + 5);
         else if (!std::strncmp(p, "start=", 6)) g_test.startFor = std::atoi(p + 6);
@@ -69,20 +82,82 @@ void TestRead() {
         else if (!std::strncmp(p, "blurab", 6)) g_test.blurAB = true;
         else if (!std::strncmp(p, "blur=", 5)) g_test.speedBlur = std::atoi(p + 5);
         else if (!std::strncmp(p, "bshot=", 6)) g_test.blurShotAt = std::atoi(p + 6);
+        else if (!std::strncmp(p, "bshots=", 7)) g_test.blurShots = std::atoi(p + 7);
+        else if (!std::strcmp(p, "spk")) g_test.speaker = true;
         else if (!std::strcmp(p, "keys")) g_test.keyPrompts = true;
+        else if (!std::strncmp(p, "costfrom=", 9)) g_test.costFrom = std::atoi(p + 9);
+        else if (!std::strncmp(p, "prof=", 5)) g_test.prof = std::atoi(p + 5);
+        else if (!std::strncmp(p, "turn=", 5)) g_test.costTurn = std::atoi(p + 5);
+        else if (!std::strncmp(p, "costfor=", 8)) g_test.costFor = std::atoi(p + 8);
+        else if (!std::strncmp(p, "cutnear=", 8)) g_test.cutNear = (float)std::atof(p + 8);
+        else if (!std::strncmp(p, "cutlow=", 7)) g_test.cutLow = (float)std::atof(p + 7);
+        else if (!std::strcmp(p, "viewoff")) g_test.viewOff = true;
+        else if (!std::strcmp(p, "look")) g_test.look = true;
+        else if (!std::strncmp(p, "level=", 6)) strncpy_s(g_test.level, p + 6, _TRUNCATE);
+        else if (!std::strcmp(p, "place")) g_test.place = true;
+        else if (!std::strncmp(p, "view=", 5)) {
+            float* w = g_test.view[g_test.views];
+            if (g_test.views < 8 && sscanf_s(p + 5, "%f:%f:%f:%f:%f", w, w + 1, w + 2, w + 3, w + 4) == 5) ++g_test.views;
+        }
+        else if (!std::strcmp(p, "sunab")) g_test.sunAB = true;
+        else if (!std::strcmp(p, "takeoff")) g_test.takeoff = true;
+        else if (!std::strncmp(p, "cammotion=", 10)) g_test.camMotion = std::atoi(p + 10);
+        else if (!std::strncmp(p, "eyes=", 5)) g_test.eyes = std::atoi(p + 5);
+        else if (!std::strcmp(p, "drawwin")) g_test.renderWindow = true;
+        else if (!std::strcmp(p, "nolens")) g_test.noLens = true;
+        else if (!std::strcmp(p, "nolook")) g_test.noLook = true;
+        else if (!std::strncmp(p, "mode=", 5)) g_test.modeAt = std::atoi(p + 5);
+        else if (!std::strcmp(p, "noslot")) g_test.noSlot = true;
+        else if (!std::strncmp(p, "sweep=", 6)) g_test.sweep = std::atoi(p + 6);
+        else if (!std::strncmp(p, "slot=", 5)) g_test.slot = (float)std::atof(p + 5);
+        else if (!std::strncmp(p, "phase=", 6)) g_test.phase = (float)std::atof(p + 6);
+        else if (!std::strncmp(p, "gprio=", 6)) g_test.gpuPriority = std::atoi(p + 6);
+        else if (!std::strcmp(p, "oldsync")) g_test.oldSync = true;
+        else if (!std::strcmp(p, "noflip")) g_test.noFlip = true;
+        else if (!std::strcmp(p, "flipbad")) g_test.flipBad = true;
+        else if (!std::strcmp(p, "mudonce")) g_test.mudOnce = true;
+        else if (!std::strcmp(p, "noguard")) g_test.noGuard = true;
+        else if (!std::strcmp(p, "oldbias")) g_test.oldBias = true;
+        else if (!std::strncmp(p, "bb=", 3)) g_test.backBuffers = std::atoi(p + 3);
+        else if (!std::strncmp(p, "cost=", 5)) g_test.cost = std::atoi(p + 5);
+        else if (!std::strcmp(p, "flatground")) g_test.flatGround = true;
+        else if (!std::strncmp(p, "sun=", 4)) g_test.sun = std::atoi(p + 4);
+        else if (!std::strncmp(p, "hardvel", 7)) g_test.hardVel = true;
+        else if (!std::strncmp(p, "fog=", 4)) g_test.fog = std::atoi(p + 4);
         else if (!std::strcmp(p, "blurlite")) g_test.blurLite = true;
         else if (!std::strcmp(p, "flatcut")) g_test.flatCut = true;
         else if (!std::strcmp(p, "nomask")) g_test.noMask = true;
         else if (!std::strcmp(p, "sx")) g_test.sx = true;
         else if (!std::strcmp(p, "race")) g_test.race = true;
         else if (!std::strcmp(p, "psp")) g_test.psp = true;
+        else if (!std::strcmp(p, "fs")) g_test.fs = true;
+        else if (!std::strcmp(p, "events")) g_test.events = true;
+        else if (!std::strncmp(p, "mud=", 4)) g_test.mud = (float)std::atof(p + 4);
+        else if (!std::strncmp(p, "fast=", 5)) g_test.fast = (float)std::atof(p + 5);
+        else if (!std::strncmp(p, "do=", 3)) strncpy_s(g_test.script, p + 3, _TRUNCATE);
+        else if (!std::strncmp(p, "matprobe=", 9)) g_test.matProbeAt = std::atoi(p + 9);
+        else if (!std::strncmp(p, "surface=", 8)) g_test.surface = std::atoi(p + 8);
+        else if (!std::strcmp(p, "surfdump")) g_test.surfDump = true;
+        else if (!std::strcmp(p, "surfab")) g_test.surfAB = true;
+        else if (!std::strcmp(p, "edge")) g_test.edge = true;
+        else if (!std::strncmp(p, "skip=", 5)) g_test.skip = (int)std::strtol(p + 5, nullptr, 0) & ~0x202;   // never the windowed mode or the muting
+        else if (!std::strncmp(p, "menu=", 5)) g_test.menuAt = std::atoi(p + 5);
+        else if (!std::strncmp(p, "mouse=", 6)) g_test.mouseAt = std::atoi(p + 6);
+        else if (!std::strcmp(p, "riders")) g_test.riders = true;
+        else if (!std::strcmp(p, "mapper")) g_test.mapper = true;
+        else if (!std::strcmp(p, "cheats")) g_test.cheats = true;
         else if (!std::strncmp(p, "cam=", 4)) g_test.cam = std::atoi(p + 4);
         else if (!std::strncmp(p, "toggle=", 7)) g_test.toggleAt = std::atoi(p + 7);
         else if (!std::strncmp(p, "drawprobe=", 10)) g_test.drawProbeAt = std::atoi(p + 10);
+        else if (!std::strncmp(p, "load=", 5)) g_test.loadShot = std::atoi(p + 5);
+        else if (!std::strncmp(p, "bright=", 7)) g_test.bright = std::atoi(p + 7);
         else if (!std::strcmp(p, "blurdebug")) g_test.blurDebug = 1;
         else if (!std::strcmp(p, "blurdebug1")) g_test.blurDebug = 2;   // pass 1 only
         else if (!std::strcmp(p, "shadowab")) g_test.shadowAB = true;
         else if (!std::strncmp(p, "aa=", 3)) g_test.smoothEdges = std::atoi(p + 3);
+        else if (!std::strncmp(p, "light=", 6)) g_test.lighting = std::atoi(p + 6);
+        else if (!std::strcmp(p, "lightab")) g_test.lightAB = true;
+        else if (!std::strncmp(p, "dirt=", 5)) g_test.dirt = std::atoi(p + 5);
         else if (!std::strncmp(p, "vig=", 4)) g_test.vignette = std::atoi(p + 4);
         else if (!std::strncmp(p, "rev=", 4)) g_test.revAt = std::atoi(p + 4);
         else if (!std::strncmp(p, "lag=", 4)) g_test.lagMs = std::atoi(p + 4);
@@ -92,6 +167,11 @@ void TestRead() {
     if (g_test.startFor < 0) g_test.startFor = 0;
 }
 
+// spk: what the controller speaker would play, every 10 ms, for its levels in the log
+static DWORD WINAPI SpeakerThread(void*) {
+    static float out[320];
+    for (;;) { Sleep(10); AudioMixSpeaker(out, 320, SpeakerRouting{g_cfg.speakerVoice, g_cfg.speakerUI, g_cfg.speakerEngine}); }
+}
 void TestStart() {
     if (!g_test.on) return;
     g_t0 = g_test.t0 = GetTickCount();
@@ -99,6 +179,7 @@ void TestStart() {
         "speaker, haptics or Discord, sound silenced (DirectSound buffers)", g_test.quitAfter, g_test.startFor);
     HANDLE t = CreateThread(nullptr, 0, &TestThread, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
+    if (g_test.speaker) if (HANDLE q = CreateThread(nullptr, 0, &SpeakerThread, nullptr, 0, nullptr)) CloseHandle(q);
 }
 
 bool TestPad(int player, PadState& s) {
@@ -112,8 +193,8 @@ bool TestPad(int player, PadState& s) {
     if (ms >= 4000 && ms < 4000 + (DWORD)g_test.startFor * 1000 && (ms - 4000) % 1500 < 100) s.buttons = 1u << VBTN_START;
     s.buttons |= g_test.extraButtons;
     if (GetTickCount() < g_test.startUntil) s.buttons |= 1u << VBTN_START;
-    s.rt = g_test.holdRt;
-    s.lt = g_test.holdLt;
+    s.rt = s.rtRaw = g_test.holdRt;
+    s.lt = s.ltRaw = g_test.holdLt;
     return true;
 }
 
@@ -290,6 +371,14 @@ HWND WINAPI TestCreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR name, DWORD style, 
         y = 0;
     }
     return g_realCreateWindowExA(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+}
+
+// The game's own message boxes: into the log, answered with the default button.
+int WINAPI TestMessageBoxA(HWND, LPCSTR text, LPCSTR title, UINT type) {
+    Log("test: message box \"%s\": %s", title ? title : "", text ? text : "");
+    LogFlush();
+    const UINT b = type & MB_TYPEMASK;
+    return b == MB_YESNO || b == MB_YESNOCANCEL ? IDYES : b == MB_RETRYCANCEL ? IDCANCEL : b == MB_ABORTRETRYIGNORE ? IDABORT : IDOK;
 }
 
 // ---- bike state finder (same switches as the trace) ---------------------------------------------------------------

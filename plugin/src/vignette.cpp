@@ -12,6 +12,7 @@
 #include <algorithm>
 #include "camera.h"
 #include "config.h"
+#include "discord.h"
 #include "patches.h"
 #include "photo_engine.h"
 #include "photo_fx.h"
@@ -26,7 +27,7 @@ int g_kind = 0;            // the last one drawn, kept while fading out after it
 bool g_inLevel = false;    // ridden since the level began (no loading screen or front end since)
 }  // namespace
 
-int VignetteChosen() { return std::clamp(g_test.on && g_test.vignette >= 0 ? g_test.vignette : g_cfg.vignette, 0, 3); }
+int VignetteChosen() { return TestOff(kOffVig) ? 0 : std::clamp(g_test.on && g_test.vignette >= 0 ? g_test.vignette : g_cfg.vignette, 0, 3); }
 
 void VignetteBeforeUi(IDirect3DDevice9* dev) {
     int kind = VignetteChosen();
@@ -39,6 +40,7 @@ void VignetteBeforeUi(IDirect3DDevice9* dev) {
     // intro before the start stays without it ("more of a cue").
     if (PlayerRiding()) g_inLevel = true;
     if (GameInFrontEnd() || CameraMsSinceWorld() > 400) g_inLevel = false;
+    if (GameCloseUpMenu()) { g_fade = 0; return; }   // Select Rider, the Trick Book: their page isn't the ride (user 2026-12-27: "its background dims")
     const bool riding = kind > 0 && !PhotoActive() && g_inLevel;
     g_fade = std::clamp(g_fade + (riding ? dt : -dt) / 0.33f, 0.0f, 1.0f);
     if (kind > 0) g_kind = kind;

@@ -28,16 +28,20 @@
 #include <windows.h>
 #include <timeapi.h>
 #include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
 #include <intrin.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 
 #include "config.h"
 #include "discord.h"
+#include "lighting.h"
 #include "log.h"
 #include "precise_wait.h"
+#include "test.h"
 
 namespace {
 
@@ -57,8 +61,12 @@ int64_t g_refresh = 0;               // one screen refresh in QPC ticks (0: unkn
 struct Window {
     int frames = 0, over18 = 0, over34 = 0;
     int stutters = 0, extraRefreshes = 0, doubled = 0, hitches = 0;
+    int handLate = 0, handEarly = 0;     // hand-overs more than a quarter refresh late / early after the one before
+    int64_t pump = 0, call = 0, callMax = 0;
     int64_t start = 0, sum = 0, worst = 0, present = 0, limit = 0, own = 0, audio = 0, ownMax = 0, audioMax = 0;
     int64_t secMax[kPerfSections] = {};
+    int64_t lGame = 0, lPresent = 0, lLimit = 0;   // tests: the late frames
+    std::vector<float> games;
     int64_t wGame = 0, wPresent = 0, wLimit = 0, wOwn = 0, wAudio = 0;   // the worst frame's parts
     int slowLogged = 0;
 } g_w;
@@ -73,12 +81,81 @@ ULONG TimerResolution100ns() {
     return cur;
 }
 
+// In a window Present doesn't wait (display.cpp); the limiter's schedule is moved, by up to 0.1 ms a frame, to where the picture is handed
+// over a third into a refresh: the furthest from the moment the compositor takes it, so a frame a few ms early or late is still on time.
+bool g_follow = false;
+int64_t g_vblank = 0;      // a refresh's start (QPC)
+double g_phase = 0;        // how far off, smoothed, in refreshes
+constexpr double kSlot = 0.69;   // the picture is handed over this far into the frame (of 1/60 s)
+int64_t g_handed = 0, g_pump = 0, g_prevHanded = 0;
+double g_cardWait = 0;      // ms Present itself took, smoothed over about a second
+int g_phaseAge = 1000;
+using DwmTiming_t = HRESULT(WINAPI*)(HWND, DWM_TIMING_INFO*);
+DwmTiming_t DwmTiming() {
+    static DwmTiming_t f = (DwmTiming_t)GetProcAddress(LoadLibraryA("dwmapi.dll"), "DwmGetCompositionTimingInfo");
+    return f;
+}
+// What the player sees in a window is what the compositor draws, and that can miss refreshes of its own when the card is busy (user
+// 2026-12-27: "windowed actually ran in 30-ish fps", with 60 pictures a second handed over). Counted by a thread that waits for each.
+std::atomic<int> g_drawn{0}, g_missed{0};
+DWORD WINAPI WatchCompositor(void*) {
+    int64_t was = 0;
+    for (;;) {
+        if (!g_follow || !*(volatile uint8_t*)0x6D2A92 || FAILED(DwmFlush())) { was = 0; Sleep(100); continue; }
+        const int64_t now = PerfNow();
+        if (was && g_refresh) {
+            const int n = (int)((now - was + g_refresh / 2) / g_refresh);
+            ++g_drawn;
+            if (n > 1) g_missed += std::min(n - 1, 10);
+        }
+        was = now;
+    }
+}
+double g_aim = 0.33;
+void Sweep() {
+    static DWORD at = 0;
+    static int step = -1, d0 = 0, m0 = 0;
+    static bool settled = false;
+    const DWORD t = GetTickCount(), from = g_test.t0 + (g_test.rideAt + 18) * 1000;
+    if (t < from) return;
+    if (!at) at = from;
+    if (!settled && step >= 0 && t - at > 1500) { settled = true; d0 = g_drawn; m0 = g_missed; }
+    if (step < 0 || t - at > (DWORD)g_test.sweep * 1000) {
+        if (step >= 0) Log("sweep: handed over at %.2f of the refresh: Windows drew %d, missed %d", g_aim, g_drawn - d0, g_missed - m0);
+        ++step; at = t; settled = false;
+        g_aim = (step % 8) / 8.0;
+    }
+}
+void FollowScreen(int64_t present) {
+    if (!g_follow || !g_refresh) return;
+    if (g_test.on && g_test.phase >= 0) g_aim = g_test.phase;
+    if (g_test.on && g_test.sweep) Sweep();
+    if (++g_phaseAge > 60) {   // once a second: refreshes run on evenly
+        g_phaseAge = 0;
+        DWM_TIMING_INFO ti{};
+        ti.cbSize = sizeof ti;
+        if (!DwmTiming() || FAILED(DwmTiming()(nullptr, &ti)) || !ti.qpcRefreshPeriod) { g_vblank = 0; return; }
+        g_vblank = (int64_t)ti.qpcVBlank;
+        g_refresh = (int64_t)ti.qpcRefreshPeriod;
+    }
+    if (!g_vblank) return;
+    double off = (double)((present - g_vblank) % g_refresh) / g_refresh - g_aim;
+    off -= std::floor(off + 0.5);                 // -0.5 .. 0.5
+    double d = off - g_phase;
+    d -= std::floor(d + 0.5);
+    g_phase += d * 0.05;
+    g_phase -= std::floor(g_phase + 0.5);
+}
+
 volatile int64_t& Scheduled() { return *(volatile int64_t*)0x735490; }
 int64_t Period() { return *(volatile int64_t*)0x735488; }
 
 // Replaces call [Sleep] at 0x56BC75; ms = the game's own (truncated) wait.
 void __stdcall LimiterWait(DWORD ms) {
+    if (g_test.on && (g_test.cost & 4) == 0 && g_test.cost) return;
     const int64_t t0 = PerfNow();
+    const double most = g_test.on && g_test.sweep ? 0.6 : 0.1;
+    if (g_follow && g_vblank) Scheduled() -= (int64_t)(std::clamp(g_phase * most * 4, -most, most) * g_freq / 1000.0);
     const int64_t period = Period(), target = Scheduled() + period, rem = target - t0;
     if (period <= 0 || rem > 2 * period) {
         Sleep(ms);
@@ -96,13 +173,19 @@ void Report(int64_t now) {
         Log("frames (%.0f s): %.1f fps | on screen: %d stutters (%d extra refreshes), %d pictures never shown, %d hitches | "
             "frame time avg %.2f ms, worst %.1f ms, %d over 18 ms, %d over 34 ms | avg: "
             "present %.2f, limiter wait %.2f, Better MTX %.3f (max %.2f: ui %.2f, side fill %.2f, frame end %.2f [watchdog %.2f, F9 %.2f, world %.2f], speed blur %.2f, pad %.2f), "
-            "sound lock wait %.3f (max %.2f) | worst: game %.1f, present %.1f, wait %.1f, Better MTX %.2f, sound %.2f | "
+            "sound lock wait %.3f (max %.2f) | Windows drew %d, missed %d | handed over: %d late, %d early, messages %.2f, Present itself %.2f (max %.1f), graphics card %.1f | worst: game %.1f, present %.1f, wait %.1f, Better MTX %.2f, sound %.2f | "
             "timer %.1f ms",
             secs, n / secs, w.stutters, w.extraRefreshes, w.doubled, w.hitches,
             Ms(w.sum) / n, Ms(w.worst), w.over18, w.over34, Ms(w.present) / n, Ms(w.limit) / n,
             Ms(w.own) / n, Ms(w.ownMax), Ms(w.secMax[kPerfUi]), Ms(w.secMax[kPerfSideFill]), Ms(w.secMax[kPerfFrameEnd]),
-            Ms(w.secMax[kPerfWatchdog]), Ms(w.secMax[kPerfF9]), Ms(w.secMax[kPerfWorld]), Ms(w.secMax[kPerfBlur]), Ms(w.secMax[kPerfPad]), Ms(w.audio) / n, Ms(w.audioMax), Ms(w.wGame), Ms(w.wPresent), Ms(w.wLimit),
+            Ms(w.secMax[kPerfWatchdog]), Ms(w.secMax[kPerfF9]), Ms(w.secMax[kPerfWorld]), Ms(w.secMax[kPerfBlur]), Ms(w.secMax[kPerfPad]), Ms(w.audio) / n, Ms(w.audioMax), g_drawn.exchange(0), g_missed.exchange(0), w.handLate, w.handEarly, Ms(w.pump) / n, Ms(w.call) / n, Ms(w.callMax), LightingGpuPeek(), Ms(w.wGame), Ms(w.wPresent), Ms(w.wLimit),
             Ms(w.wOwn), Ms(w.wAudio), TimerResolution100ns() / 10000.0);
+    }
+    if (g_test.on && g_w.games.size() > 20) {
+        std::vector<float>& v = g_w.games;
+        std::sort(v.begin(), v.end());
+        const double k = std::max(g_w.over18, 1);
+        Log("late test: the game's work a frame: middle %.1f ms, a tenth over %.1f, 2 %% over %.1f | the %d late frames on the average: game %.1f, present %.1f, wait %.1f", v[v.size() / 2], v[v.size() * 9 / 10], v[v.size() * 98 / 100], g_w.over18, Ms(g_w.lGame) / k, Ms(g_w.lPresent) / k, Ms(g_w.lLimit) / k);
     }
     g_w = Window{};
     g_w.start = now;
@@ -139,19 +222,25 @@ void PerfSetDisplay(bool vsync, unsigned hz, bool exclusive) {
     // The exact refresh from the compositor (a "60 Hz" screen may run at 59.95 or 60.02), else the nominal rate.
     DWM_TIMING_INFO ti{};
     ti.cbSize = sizeof ti;
-    using Dwm_t = HRESULT(WINAPI*)(HWND, DWM_TIMING_INFO*);
-    static Dwm_t dwm = (Dwm_t)GetProcAddress(LoadLibraryA("dwmapi.dll"), "DwmGetCompositionTimingInfo");
-    if (dwm && SUCCEEDED(dwm(nullptr, &ti)) && ti.qpcRefreshPeriod > 0 && ti.qpcRefreshPeriod < (UINT64)g_freq / 20)
+    if (DwmTiming() && SUCCEEDED(DwmTiming()(nullptr, &ti)) && ti.qpcRefreshPeriod > 0 && ti.qpcRefreshPeriod < (UINT64)g_freq / 20)
         g_refresh = (int64_t)ti.qpcRefreshPeriod;
     else g_refresh = hz ? g_freq / hz : 0;
+    g_follow = g_limiterOn && !vsync && !exclusive && hz >= 59 && hz <= 61;
+    g_phaseAge = 1000;
+    static HANDLE watch = nullptr;
+    if (g_follow && !watch) {
+        watch = CreateThread(nullptr, 0, WatchCompositor, nullptr, 0, nullptr);
+        if (watch) SetThreadPriority(watch, THREAD_PRIORITY_HIGHEST);
+    }
     Log("frame pacing: %s, vsync %s (%s, screen %u Hz, refresh %.3f ms)", g_limiterOn ? "precise 60 fps wait" : "the game's own",
-        vsync ? "on" : "off", exclusive ? "exclusive fullscreen" : "window", hz, Ms(g_refresh));
+        vsync ? "on" : g_follow ? "by the compositor, in step with the screen" : "off", exclusive ? "exclusive fullscreen" : "window", hz, Ms(g_refresh));
 }
 
 void PerfPresent(int64_t begin, int64_t end) {
     g_gameThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     const bool active = *(volatile uint8_t*)0x6D2A92 != 0;   // the game runs (not paused in the background)
     if (!g_w.start) g_w.start = begin;
+    FollowScreen(g_handed ? g_handed : end);
     int64_t own = 0;
     for (int64_t t : g_own) own += t;
     if (g_prevBegin && active) {
@@ -169,9 +258,23 @@ void PerfPresent(int64_t begin, int64_t end) {
         w.audioMax = std::max(w.audioMax, g_audioFrame);
         if (Ms(frame) > 18.0) ++w.over18;
         if (Ms(frame) > 34.0) ++w.over34;
+        if (g_test.on) {
+            w.games.push_back((float)Ms(game + own));
+            if (Ms(frame) > 18.0) { w.lGame += game + own; w.lPresent += g_prevPresent; w.lLimit += g_limitFrame; }
+        }
         if (frame > w.worst) {
             w.worst = frame;
             w.wGame = game; w.wPresent = g_prevPresent; w.wLimit = g_limitFrame; w.wOwn = own; w.wAudio = g_audioFrame;
+        }
+        w.pump += g_pump;
+        if (g_handed) {
+            w.call += end - g_handed;
+            w.callMax = std::max(w.callMax, end - g_handed);
+            g_cardWait += (std::min(Ms(end - g_handed), 50.0) - g_cardWait) / 60;
+            if (g_refresh && g_prevHanded) {
+                const double d = (double)(g_handed - g_prevHanded) / g_refresh;
+                w.handLate += d > 1.25; w.handEarly += d < 0.75;
+            }
         }
         if (g_refresh && g_prevEnd) {
             const int64_t r = (end - g_prevEnd + g_refresh / 2) / g_refresh;   // refreshes since the last Present
@@ -188,11 +291,27 @@ void PerfPresent(int64_t begin, int64_t end) {
     }
     g_prevBegin = active ? begin : 0;
     g_prevEnd = active ? end : 0;
+    g_prevHanded = active ? g_handed : 0;
+    g_handed = g_pump = 0;
     g_prevPresent = end - begin;
     std::fill(std::begin(g_own), std::end(g_own), 0);
     g_audioFrame = g_limitFrame = 0;
     if (Ms(end - g_w.start) >= 10000.0) Report(end);
 }
+
+// User 2026-12-27: "it doesnt run at 60": 60.0 fps on the average, but 125-170 pictures in 10 s late and as many right after them. The
+// pictures went out whenever they were done, on a card the desktop uses too. Now they wait for the same moment in every frame; what
+// takes longer goes out at once and has two thirds of a refresh left before it would be seen late.
+int64_t PerfHandOver() {
+    if (!g_follow || (g_test.on && (g_test.noSlot || g_test.cost))) return 0;
+    const int64_t period = Period(), at = Scheduled() + (int64_t)(period * (g_test.on && g_test.slot > 0 ? g_test.slot : kSlot)), rem = at - PerfNow();
+    return period > 0 && rem > 0 && rem < period ? at : 0;
+}
+// In a window Present waits for nothing but the card (display.cpp: interval IMMEDIATE, spare pictures): when it does wait, the card is behind,
+// whatever the timers inside the frame say. They miss what Windows draws itself: on the user's PC 26 to 38 % of the card (a see-through
+// terminal, desktop widgets), 2026-12-27: 54 fps in a window with "7 ms a frame" timed.
+bool PerfCardFull() { return g_follow && g_cardWait > 3.0; }
+void PerfHandedOver(int64_t t, int64_t pump) { g_handed = t; g_pump = pump; }
 
 void InstallFrameLimiter() {
     LARGE_INTEGER f;

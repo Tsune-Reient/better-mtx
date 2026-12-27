@@ -11,6 +11,7 @@
 #include "log.h"
 #include "names.h"
 #include "pads.h"
+#include "joycon2.h"
 #include "patches.h"
 
 // Real keyboard and mouse devices: the game asks for exclusive access (DISCL_EXCLUSIVE). For a mouse that makes
@@ -388,6 +389,7 @@ public:
             real_->Release();
             delete this;
             PadsStop();
+            JoyCon2Stop();
             Log("DirectInput released, SDL stopped");
         }
         return r;

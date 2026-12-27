@@ -7,8 +7,18 @@
 //   5. final pass back onto the render target: focus mix, ghost, exposure, colour filter, contrast, saturation,
 //      vignette, grain
 // Shaders: photo.hlsl, compiled ahead of time (shaders\photo_shaders.h). Shader model 3.
+#include "gpu_prof.h"
 #include "photo_fx.h"
+#include "perf.h"
 #include "ride_blur.h"
+#include "lighting.h"
+#include "looks.h"
+#include "camera.h"
+#include "dirt.h"
+#include "fog.h"
+#include "sun.h"
+#include "tracks.h"
+#include "water.h"
 
 #include <windows.h>
 
@@ -20,6 +30,7 @@
 #include <vector>
 
 #include "config.h"
+#include "discord.h"
 #include "log.h"
 #include "test.h"
 #include "photo_logo.h"
@@ -29,14 +40,26 @@
 #include "rider_mask.h"
 #include "shaders/photo_shaders.h"
 
+namespace { int64_t g_sbTicks = 0; int g_sbTimes = 0; }
+void SbCapture(IDirect3DStateBlock9* s) { const int64_t t = PerfNow(); s->Capture(); g_sbTicks += PerfNow() - t; ++g_sbTimes; }
+void SbApply(IDirect3DStateBlock9* s) { const int64_t t = PerfNow(); s->Apply(); g_sbTicks += PerfNow() - t; ++g_sbTimes; }
+double SbMs(int& times) {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    const double ms = g_sbTicks * 1000.0 / f.QuadPart;
+    times = g_sbTimes; g_sbTicks = 0; g_sbTimes = 0;
+    return ms;
+}
+
 namespace {
 
 IDirect3DDevice9* g_dev = nullptr;
 IDirect3DVertexShader9* g_vs = nullptr;
 IDirect3DPixelShader9 *g_psDown = nullptr, *g_psBlur = nullptr, *g_psFinal = nullptr, *g_psAccum = nullptr, *g_psRadial = nullptr,
-                      *g_psPan = nullptr, *g_psLogo = nullptr, *g_psRideVel = nullptr,
+                      *g_psPan = nullptr, *g_psLogo = nullptr, *g_psRideVel = nullptr, *g_psVelSoft = nullptr, *g_psLitStreak = nullptr,
                       *g_psRideComposite = nullptr, *g_psRideMip0 = nullptr, *g_psFxaa = nullptr, *g_psPanVel = nullptr, *g_psRideKeep = nullptr,
-                      *g_psVignette = nullptr;
+                      *g_psVignette = nullptr, *g_psRelight = nullptr,
+                      *g_psRayMask = nullptr, *g_psRayBlur = nullptr, *g_psRayAdd = nullptr, *g_psSunProbe = nullptr;
 float g_bright = 1.0f;   // the game brightness the redirect's last pass multiplies in (PhotoFxDeferBrightness)
 IDirect3DTexture9* g_logoTex[2] = {};   // watermark logos (managed, with mipmaps)
 bool g_logoFail[2] = {};
@@ -58,14 +81,39 @@ struct Rt {
         return surf != nullptr;
     }
 };
+Rt g_aoZ;                               // the depth, as small as the ambient occlusion
 Rt g_scene, g_scene2, g_halfA, g_halfB, g_ghost, g_ghost2;
 // Speed Blur: each pixel's streak (small), the riders' mask (full size), the soft copy's levels 1-4 before they are
 // copied into its mip levels (a level can't be read while another level of the same texture is drawn to)
-Rt g_rideVel, g_rideMask, g_rideMipTmp[4];
+Rt g_airSoft;
+Rt g_air;                               // fog and floodlight beams, half the light layer's size (PS_Air*)
+Rt g_litStreak[2], g_rideVel, g_rideVelSoft, g_rideMask, g_rideMipTmp[4];
 IDirect3DTexture9* g_rideMip = nullptr;   // the soft copy: half size and 4 smaller levels, premultiplied by the mask
 UINT g_rideMipW = 0, g_rideMipH = 0;
 D3DFORMAT g_rideVelFmt = D3DFMT_UNKNOWN;
 Rt g_rideScene;                         // Speed Blur, cheap path: the world is drawn into this instead of the game's target
+Rt g_lit;                               // Realistic Lighting on the ground, half size (PhotoFxRelight)
+Rt g_shift;                             // ...and its relief: where the full-size pass reads each pixel's colour
+bool g_relief = false;                  // ...holds this frame's
+Rt g_rayA, g_rayB;                      // Sun Rays, a sixth of the size
+// a few pixels of the picture and their copy for reading: the sun's place in the sky (sun.cpp), the ground's colour (dirt.cpp)
+struct Probe { Rt rt; IDirect3DSurface9* sys = nullptr; int age = -1; } g_probes[4];   // age: frames since it was drawn, -1 = none under way
+// water and wheel tracks (PhotoFxRelight): made at the first use; without them the rest goes on
+IDirect3DVertexShader9 *g_vsWater = nullptr, *g_vsTrack = nullptr;
+IDirect3DPixelShader9 *g_psWater = nullptr, *g_psTrack = nullptr, *g_psWake = nullptr, *g_psHaze = nullptr, *g_psAir[3] = {}, *g_psHazeAir = nullptr, *g_psAirSoft = nullptr, *g_psArena = nullptr, *g_psLampMask = nullptr, *g_psGlowAdd = nullptr, *g_psDepthProbe = nullptr, *g_psLens = nullptr, *g_psSpeck = nullptr, *g_psAo = nullptr, *g_psAoBlur = nullptr, *g_psAoDepth = nullptr, *g_psRelightAo = nullptr, *g_psDapple = nullptr;
+IDirect3DTexture9* g_gaps = nullptr;    // the gaps in the leaves (PS_Dapple)
+Rt g_ao[2];   // ambient occlusion, and it smoothed
+IDirect3DVertexDeclaration9* g_trackDecl = nullptr;
+IDirect3DTexture9* g_wave = nullptr;
+bool g_onGroundFail = false;
+PlaceLook g_look{};                     // looks.cpp; level null = none
+bool g_picture = false;                 // the picture at hand is the redirected world (the mood goes on with its last pass)
+bool g_litUsed = false;                 // ...holds this frame's, not yet on the picture
+Rt g_dust;                              // dirt, dust and smoke of this frame, premultiplied (PhotoFxParticlesBegin)
+bool g_dustUsed = false;                // ...holds something not yet in the picture
+IDirect3DSurface9* g_dustRt = nullptr;  // the target a particle draw goes back to
+D3DVIEWPORT9 g_dustVp{};
+DWORD g_dustStates[5];
 IDirect3DSurface9* g_rideGameRt = nullptr;   // ...whose target goes back at the end of the world (held while redirected)
 D3DVIEWPORT9 g_rideGameVp{};
 bool g_rideSceneFail = false;           // the game changed targets during the world once: the copy path from then on
@@ -108,6 +156,9 @@ bool Shaders(IDirect3DDevice9* d) {
               SUCCEEDED(d->CreatePixelShader(kPsRideKeep, &g_psRideKeep)) &&
               SUCCEEDED(d->CreatePixelShader(kPsFxaa, &g_psFxaa)) &&
               SUCCEEDED(d->CreatePixelShader(kPsVignette, &g_psVignette)) &&
+              SUCCEEDED(d->CreatePixelShader(kPsRelight, &g_psRelight)) &&
+              SUCCEEDED(d->CreatePixelShader(kPsRayMask, &g_psRayMask)) && SUCCEEDED(d->CreatePixelShader(kPsRayBlur, &g_psRayBlur)) &&
+              SUCCEEDED(d->CreatePixelShader(kPsRayAdd, &g_psRayAdd)) && SUCCEEDED(d->CreatePixelShader(kPsSunProbe, &g_psSunProbe)) &&
               SUCCEEDED(d->CreateVertexDeclaration(kDecl, &g_decl));
     if (!ok) {
         Log("photo mode: shaders could not be created, filters are off");
@@ -133,7 +184,7 @@ void MaskConstants(IDirect3DDevice9* d, const RiderMask& m) {
     d->SetPixelShaderConstantF(19, &m.otherUv[0][0], 4);
 }
 
-void Pass(IDirect3DDevice9* d, IDirect3DSurface9* target, UINT w, UINT h, IDirect3DPixelShader9* ps) {
+void PassN(IDirect3DDevice9* d, IDirect3DSurface9* target, UINT w, UINT h, IDirect3DPixelShader9* ps, const char* name) {
     d->SetRenderTarget(0, target);
     D3DVIEWPORT9 vp{0, 0, w, h, 0.0f, 1.0f};
     d->SetViewport(&vp);
@@ -142,7 +193,20 @@ void Pass(IDirect3DDevice9* d, IDirect3DSurface9* target, UINT w, UINT h, IDirec
     d->SetPixelShader(ps);
     struct V { float x, y, z, u, v; } q[4] = {{-1, 1, 0, 0, 0}, {1, 1, 0, 1, 0}, {-1, -1, 0, 0, 1}, {1, -1, 0, 1, 1}};
     d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
+    ProfMark(d, name);
 }
+#define Pass(d, rt, w, h, ps) PassN(d, rt, w, h, ps, #ps)
+
+// only the part r of it
+void PassPartN(IDirect3DDevice9* d, UINT w, UINT h, const RECT& r, IDirect3DPixelShader9* ps, const char* name) {
+    const float hp[4] = {-1.0f / w, 1.0f / h, 0, 0}, l = (float)r.left / w, t = (float)r.top / h, e = (float)r.right / w, b = (float)r.bottom / h;
+    d->SetVertexShaderConstantF(0, hp, 1);
+    d->SetPixelShader(ps);
+    struct V { float x, y, z, u, v; } q[4] = {{l * 2 - 1, 1 - t * 2, 0, l, t}, {e * 2 - 1, 1 - t * 2, 0, e, t}, {l * 2 - 1, 1 - b * 2, 0, l, b}, {e * 2 - 1, 1 - b * 2, 0, e, b}};
+    d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
+    ProfMark(d, name);
+}
+#define PassPart(d, w, h, r, ps) PassPartN(d, w, h, r, ps, #ps)
 
 void Sampler(IDirect3DDevice9* d, DWORD s, IDirect3DBaseTexture9* t, bool linear = true) {
     d->SetTexture(s, t);
@@ -174,6 +238,86 @@ void BaseStates(IDirect3DDevice9* d) {
 bool CopyTarget(IDirect3DDevice9* d, IDirect3DSurface9* rt, const D3DSURFACE_DESC& rd, Rt& dst) {
     if (!dst.Make(d, rd.Width, rd.Height, rd.Format)) return false;
     return SUCCEEDED(d->StretchRect(rt, nullptr, dst.surf, nullptr, D3DTEXF_NONE));
+}
+
+// Realistic Lighting's full-size step: draws only beside the riders and bikes (stencil 1 on our depth, rider_mask.cpp), which have
+// their own light. Returns the depth buffer to hand to RiderStencilEnd, null when there is nothing to leave out.
+IDirect3DSurface9* RiderStencil(IDirect3DDevice9* d) {
+    IDirect3DSurface9* ds = nullptr;
+    if (!RiderMaskReady() || !g_intzSurf || FAILED(d->GetDepthStencilSurface(&ds)) || !ds) return nullptr;
+    if (FAILED(d->SetDepthStencilSurface(g_intzSurf))) { ds->Release(); return nullptr; }
+    static const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_TWOSIDEDSTENCILMODE, FALSE}, {D3DRS_STENCILREF, 1}, {D3DRS_STENCILMASK, 0xFF},
+        {D3DRS_STENCILWRITEMASK, 0}, {D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP}, {D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP}, {D3DRS_STENCILPASS, D3DSTENCILOP_KEEP},
+        {D3DRS_STENCILFUNC, D3DCMP_NOTEQUAL}, {D3DRS_STENCILENABLE, TRUE}};
+    for (const auto& e : k) d->SetRenderState(e.s, e.v);
+    return ds;
+}
+void RiderStencilEnd(IDirect3DDevice9* d, IDirect3DSurface9* ds) {
+    if (!ds) return;
+    d->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    d->SetDepthStencilSurface(ds);
+    ds->Release();
+}
+
+// those three's c26 and the mood
+void PictureConstants(IDirect3DDevice9* d, const float br[4], bool mood) {
+    const float m[4] = {g_look.tint[0], g_look.tint[1], g_look.tint[2], g_look.lift}, m2[4] = {g_look.colour, g_look.leaf, g_look.contrast, mood && g_look.level ? 1.0f : 0.0f};
+    d->SetPixelShaderConstantF(26, br, 1);
+    d->SetPixelShaderConstantF(27, m, 1);
+    d->SetPixelShaderConstantF(29, m2, 1);
+}
+// PS_RideComposite / PS_Fxaa / PS_RideKeep: 0 no light on the ground, 1 light, 2 light and relief
+// Smooth Edges' softness of what is far away: its constant and the depth (off: near things and the riders)
+void SoftFar(IDirect3DDevice9* d, bool on) {
+    float n = 0, f = 0;
+    float c[4] = {};
+    if (on && g_depth && !GameCloseUpMenu() && CameraClip(n, f) && n > 0 && f > n) { c[0] = f / (f - n); c[1] = 360.0f * (f - n) / (n * f); c[2] = 0.97f; }
+    d->SetPixelShaderConstantF(28, c, 1);
+    Sampler(d, 6, c[2] > 0 ? g_depth : nullptr, false);
+}
+// The light layer and the fog in 16-bit floating point: with 256 steps, and those doubled when it goes onto the picture, soft fog stood there in bands
+// (user 2026-12-27: "the weird banding/artifacting around the fog"). 8 bits where the card can't blend or filter that.
+D3DFORMAT LightFormat(IDirect3DDevice9* d) {
+    static D3DFORMAT f = D3DFMT_UNKNOWN;
+    if (f != D3DFMT_UNKNOWN) return f;
+    f = D3DFMT_A8R8G8B8;
+    IDirect3D9* d3d = nullptr;
+    D3DDEVICE_CREATION_PARAMETERS cp{};
+    D3DDISPLAYMODE dm{};
+    if (SUCCEEDED(d->GetDirect3D(&d3d)) && d3d) {
+        if (SUCCEEDED(d->GetCreationParameters(&cp)) && SUCCEEDED(d->GetDisplayMode(0, &dm)) &&
+            SUCCEEDED(d3d->CheckDeviceFormat(cp.AdapterOrdinal, cp.DeviceType, dm.Format, D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_FILTER | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING, D3DRTYPE_TEXTURE, D3DFMT_A16B16G16R16F))) f = D3DFMT_A16B16G16R16F;
+        d3d->Release();
+    }
+    Log("realistic lighting: light in %s", f == D3DFMT_A8R8G8B8 ? "8 bits" : "16-bit floating point");
+    return f;
+}
+float LitLevel() { return !g_litUsed ? 0.0f : g_relief ? 2.0f : 1.0f; }
+
+// The particle layer over `target` (frames whose picture doesn't go through the streaks' last pass).
+void DustFlatten(IDirect3DDevice9* d, IDirect3DSurface9* target) {
+    if (!g_dustUsed) return;
+    g_dustUsed = false;
+    if (!g_psLogo || (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) { g_rideSb = nullptr; return; }
+    IDirect3DSurface9* was = nullptr;
+    D3DVIEWPORT9 vp{};
+    d->GetRenderTarget(0, &was);
+    d->GetViewport(&vp);
+    SbCapture(g_rideSb);
+    BaseStates(d);
+    Sampler(d, 0, g_dust.tex, false);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+    d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
+    const float c0[4] = {0, 1, 0, 0};   // PS_Logo at full opacity: the texture as it is
+    d->SetPixelShaderConstantF(0, c0, 1);
+    Pass(d, target, g_dust.w, g_dust.h, g_psLogo);
+    SbApply(g_rideSb);
+    if (was) { d->SetRenderTarget(0, was); was->Release(); }
+    d->SetViewport(&vp);
 }
 
 // Reads `src` (a render-target texture surface, not multisampled) and hands it to the saver.
@@ -212,7 +356,7 @@ struct Saved {
     }
     void End(IDirect3DDevice9* d) {
         if (rt) d->SetRenderTarget(0, rt);   // also resets the viewport: the state block below puts the game's back
-        if (sb) sb->Apply();                 // shaders, textures, samplers, states, viewport
+        if (sb) SbApply(sb);                 // shaders, textures, samplers, states, viewport
         Rel(rt);
         Rel(sb);
     }
@@ -230,6 +374,7 @@ bool PhotoFxParams::any() const {
 
 void PhotoFxDepthBegin(IDirect3DDevice9* d) {
     g_depth = nullptr;
+    g_dustUsed = g_litUsed = false;
     if (!d) return;
     if (g_dev != d) {   // as Shaders(): everything belongs to one device
         PhotoFxRelease();
@@ -270,6 +415,44 @@ void PhotoFxDepthBegin(IDirect3DDevice9* d) {
 
 bool PhotoFxDepthBound() { return g_gameDs != nullptr; }
 
+bool PhotoFxParticlesBegin(IDirect3DDevice9* d, bool additive) {
+    if (!d || !g_gameDs || !g_intzSurf || g_dustRt || (!g_rideGameRt && !PhotoActive()) || !Shaders(d)) return false;
+    IDirect3DSurface9* rt = nullptr;
+    if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return false;
+    D3DSURFACE_DESC rd{}, zd{};
+    rt->GetDesc(&rd);
+    g_intzSurf->GetDesc(&zd);
+    if (rd.MultiSampleType != D3DMULTISAMPLE_NONE || rd.Width != zd.Width || rd.Height != zd.Height ||
+        (g_rideGameRt && rt != g_rideScene.surf) || !g_dust.Make(d, rd.Width, rd.Height, D3DFMT_A8R8G8B8)) {
+        rt->Release();
+        return false;
+    }
+    d->GetViewport(&g_dustVp);
+    if (FAILED(d->SetRenderTarget(0, g_dust.surf))) { rt->Release(); return false; }   // resets the viewport to all of it
+    if (!g_dustUsed) d->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+    g_dustUsed = true;
+    g_dustRt = rt;
+    d->SetViewport(&g_dustVp);
+    static const D3DRENDERSTATETYPE k[5] = {D3DRS_SEPARATEALPHABLENDENABLE, D3DRS_SRCBLENDALPHA, D3DRS_DESTBLENDALPHA,
+                                            D3DRS_BLENDOPALPHA, D3DRS_COLORWRITEENABLE};
+    for (int i = 0; i < 5; ++i) d->GetRenderState(k[i], &g_dustStates[i]);
+    // the colour blends as the game set it (over black: premultiplied); the alpha keeps how much of the world is covered
+    const DWORD v[5] = {TRUE, (DWORD)(additive ? D3DBLEND_ZERO : D3DBLEND_ONE), (DWORD)(additive ? D3DBLEND_ONE : D3DBLEND_INVSRCALPHA),
+                        D3DBLENDOP_ADD, 0xF};
+    for (int i = 0; i < 5; ++i) d->SetRenderState(k[i], v[i]);
+    return true;
+}
+
+void PhotoFxParticlesEnd(IDirect3DDevice9* d) {
+    if (!g_dustRt) return;
+    static const D3DRENDERSTATETYPE k[5] = {D3DRS_SEPARATEALPHABLENDENABLE, D3DRS_SRCBLENDALPHA, D3DRS_DESTBLENDALPHA,
+                                            D3DRS_BLENDOPALPHA, D3DRS_COLORWRITEENABLE};
+    for (int i = 0; i < 5; ++i) d->SetRenderState(k[i], g_dustStates[i]);
+    d->SetRenderTarget(0, g_dustRt);
+    d->SetViewport(&g_dustVp);
+    Rel(g_dustRt);
+}
+
 IDirect3DTexture9* PhotoFxDepthEnd(IDirect3DDevice9* d) {
     if (!g_gameDs) return g_depth = nullptr;
     d->SetDepthStencilSurface(g_gameDs);
@@ -282,8 +465,14 @@ void PhotoFxRelease() {
     g_ghostValid = false;
     if (g_rideGameRt && g_dev) g_dev->SetRenderTarget(0, g_rideGameRt);
     Rel(g_rideGameRt);
-    g_rideVel.Release(); g_rideMask.Release(); for (Rt& r : g_rideMipTmp) r.Release(); Rel(g_rideMip); g_rideMipW = g_rideMipH = 0;
-    g_rideScene.Release(); Rel(g_rideSb); Rel(g_psRideVel); Rel(g_psRideComposite); Rel(g_psRideMip0); Rel(g_psFxaa); Rel(g_psPanVel); Rel(g_psRideKeep); Rel(g_psVignette);
+    g_rideVel.Release(); g_rideVelSoft.Release(); g_litStreak[0].Release(); g_litStreak[1].Release(); g_air.Release(); g_airSoft.Release(); g_rideMask.Release(); for (Rt& r : g_rideMipTmp) r.Release(); Rel(g_rideMip); g_rideMipW = g_rideMipH = 0;
+    g_dust.Release(); g_dustUsed = false; Rel(g_dustRt);
+    g_rideScene.Release(); Rel(g_rideSb); Rel(g_psRideVel); Rel(g_psVelSoft); Rel(g_psLitStreak); Rel(g_psRideComposite); Rel(g_psRideMip0); Rel(g_psFxaa); Rel(g_psPanVel); Rel(g_psRideKeep); Rel(g_psVignette); Rel(g_psRelight); g_lit.Release();
+    g_shift.Release(); g_rayA.Release(); g_rayB.Release();
+    for (Probe& p : g_probes) { p.rt.Release(); Rel(p.sys); p.age = -1; }
+    Rel(g_vsWater); Rel(g_vsTrack); Rel(g_psWater); Rel(g_psTrack); Rel(g_psWake); Rel(g_psHaze); for (auto& q : g_psAir) Rel(q); Rel(g_psHazeAir); Rel(g_psAirSoft); Rel(g_psArena); Rel(g_psLampMask); Rel(g_psGlowAdd); Rel(g_psDepthProbe); Rel(g_psLens); Rel(g_psSpeck); Rel(g_psAo); Rel(g_psAoBlur); Rel(g_psAoDepth); g_aoZ.Release(); Rel(g_psRelightAo); Rel(g_psDapple); Rel(g_gaps); g_ao[0].Release(); g_ao[1].Release(); Rel(g_trackDecl); Rel(g_wave); WaterRelease();
+    Rel(g_psRayMask); Rel(g_psRayBlur); Rel(g_psRayAdd); Rel(g_psSunProbe);
+    LightingRelease(); DirtRelease(); SunRelease();
     Rel(g_sys);
     Rel(g_vs); Rel(g_psDown); Rel(g_psBlur); Rel(g_psFinal); Rel(g_psAccum); Rel(g_psRadial); Rel(g_psPan); Rel(g_psLogo); Rel(g_decl);
     Rel(g_logoTex[0]); Rel(g_logoTex[1]);
@@ -298,7 +487,10 @@ bool PhotoFxCapture(IDirect3DDevice9* d) {
     if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return false;
     D3DSURFACE_DESC rd{};
     rt->GetDesc(&rd);
-    bool ok = CopyTarget(d, rt, rd, g_scene) && Grab(d, g_scene);
+    if (g_test.loadShot) { Log("load test: target %p %ux%u fmt %d usage %lX", rt, rd.Width, rd.Height, rd.Format, rd.Usage); LogFlush(); }
+    bool ok = CopyTarget(d, rt, rd, g_scene);
+    if (g_test.loadShot) { Log("load test: copied %d", ok); LogFlush(); }
+    ok = ok && Grab(d, g_scene);
     rt->Release();
     return ok;
 }
@@ -307,6 +499,10 @@ bool PhotoFxApply(IDirect3DDevice9* d, const PhotoFxParams& p, bool capture) {
     // Smooth Edges in photo mode too (user 2026-12-21: "for photomode, the edges arent smooth like how the in-game did"):
     // the game's redirect (where riding gets its FXAA) is off in photo mode, so it runs first here, on the picture
     const bool aa = PhotoFxSmoothEdges();
+    if (g_dustUsed && !p.pan) {   // no motion blur: the dirt is simply part of the picture
+        IDirect3DSurface9* rt = nullptr;
+        if (SUCCEEDED(d->GetRenderTarget(0, &rt)) && rt) { DustFlatten(d, rt); rt->Release(); }
+    }
     if (!p.any() && !aa) {
         g_ghostValid = false;
         return capture ? PhotoFxCapture(d) : false;
@@ -326,8 +522,10 @@ bool PhotoFxApply(IDirect3DDevice9* d, const PhotoFxParams& p, bool capture) {
             Sampler(d, 0, g_scene.tex);
             const float fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 1.0f, 0}, br[4] = {1, 0, 0, 0};
             d->SetPixelShaderConstantF(23, fx, 1);
-            d->SetPixelShaderConstantF(26, br, 1);
+            PictureConstants(d, br, false);
+            SoftFar(d, true);
             Pass(d, g_scene2.surf, rd.Width, rd.Height, g_psFxaa);
+            SoftFar(d, false);
             std::swap(g_scene, g_scene2);
         }
         // panning motion blur
@@ -371,7 +569,9 @@ bool PhotoFxApply(IDirect3DDevice9* d, const PhotoFxParams& p, bool capture) {
                 Sampler(d, 1, g_depth, false);
                 setup(0, 0);
                 Pass(d, g_scene2.surf, rd.Width, rd.Height, g_psPan);
+                DustFlatten(d, g_scene2.surf);
             }
+            g_dustUsed = false;
             Sampler(d, 1, nullptr);
             std::swap(g_scene, g_scene2);   // the streaked picture is the picture from here on
         }
@@ -604,7 +804,8 @@ bool SceneRestore(IDirect3DDevice9* d, bool copy) {
         g_rideSceneFail = true;
     } else if (copy) {
         d->StretchRect(g_rideScene.surf, nullptr, g_rideGameRt, nullptr, D3DTEXF_NONE);
-        if (g_bright != 1.0f) BrightnessBlend(d, (int)std::lround(g_bright * 100.0f));   // deferred, not drawn yet
+        DustFlatten(d, g_rideGameRt);
+        if (g_bright != 1.0f) BrightnessBlend(d, g_bright);   // deferred, not drawn yet
     }
     g_bright = 1.0f;
     Rel(g_rideGameRt);
@@ -628,18 +829,21 @@ void RideConstants(IDirect3DDevice9* d, const RideBlurParams& p, float aspect, U
         {p.prevTan[0], p.prevTan[1], p.scale, 0},
         {p.riderUv[0], p.riderUv[1], p.riderRadius, g_depth && p.riderRadius > 0 ? 1.0f : 0.0f}};
     d->SetPixelShaderConstantF(9, &r[0][0], 5);
+    const float ahead[4] = {p.ahead[0], p.ahead[1], p.ahead[2], aspect};
+    d->SetPixelShaderConstantF(28, ahead, 1);
     MaskConstants(d, p.mask);
 }
 }  // namespace
 
 void PhotoFxSceneEnd(IDirect3DDevice9* d) {
     if (!g_rideGameRt || !d) return;
-    // no blur this frame: Smooth Edges on the way to the game's target, else a plain copy
+    // no blur this frame: Smooth Edges and / or the game brightness on the way to the game's target, else a plain copy
+    const bool edges = PhotoFxSmoothEdges();
     IDirect3DSurface9* cur = nullptr;
     d->GetRenderTarget(0, &cur);
     const bool ours = cur == g_rideScene.surf;
     if (cur) cur->Release();
-    if (!ours || !PhotoFxSmoothEdges() || !Shaders(d) ||
+    if (!ours || (!edges && g_bright == 1.0f && !g_dustUsed && !g_litUsed && !g_look.level) || !Shaders(d) ||
         (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
         if (!g_rideSb) g_rideSb = nullptr;
         SceneRestore(d, true);
@@ -647,19 +851,694 @@ void PhotoFxSceneEnd(IDirect3DDevice9* d) {
     }
     D3DSURFACE_DESC rd{};
     g_rideGameRt->GetDesc(&rd);
-    g_rideSb->Capture();
+    SbCapture(g_rideSb);
     BaseStates(d);
     Sampler(d, 0, g_rideScene.tex);
     Sampler(d, 1, nullptr);
-    const float fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 1.0f, 0}, br[4] = {g_bright, 0, 0, 0};
+    Sampler(d, 3, g_dustUsed ? g_dust.tex : nullptr, false);
+    const float fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 1.0f, 0}, br[4] = {g_bright, g_dustUsed ? 1.0f : 0.0f, LitLevel(), 0};
+    g_dustUsed = false;
+    Sampler(d, 4, g_litUsed ? g_lit.tex : nullptr);
+    Sampler(d, 5, g_litUsed && g_relief ? g_shift.tex : nullptr);
     d->SetPixelShaderConstantF(23, fx, 1);
-    d->SetPixelShaderConstantF(26, br, 1);
+    PictureConstants(d, br, true);
     g_bright = 1.0f;
-    Pass(d, g_rideGameRt, rd.Width, rd.Height, g_psFxaa);
-    g_rideSb->Apply();
+    IDirect3DSurface9* ds = g_litUsed ? RiderStencil(d) : nullptr;
+    g_litUsed = false;
+    SoftFar(d, true);
+    Pass(d, g_rideGameRt, rd.Width, rd.Height, edges ? g_psFxaa : g_psRideKeep);
+    if (ds) {   // the riders, without the ground's light
+        const float plain[4] = {br[0], br[1], 0, 0};
+        SoftFar(d, false);
+        d->SetPixelShaderConstantF(26, plain, 1);
+        d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+        Pass(d, g_rideGameRt, rd.Width, rd.Height, edges ? g_psFxaa : g_psRideKeep);
+        RiderStencilEnd(d, ds);
+    }
+    SbApply(g_rideSb);
     d->SetRenderTarget(0, g_rideGameRt);
     d->SetViewport(&g_rideGameVp);
     Rel(g_rideGameRt);
+}
+
+namespace {
+// Sun Rays into the light texture: the sky round the sun at a sixth of the size, smeared twice, added.
+void Rays(IDirect3DDevice9* d, IDirect3DTexture9* src, UINT W, UINT H, const SunView& s) {
+    const UINT w = std::max(1u, W / 6), h = std::max(1u, H / 6);
+    if (!g_rayA.Make(d, w, h, D3DFMT_A8R8G8B8) || !g_rayB.Make(d, w, h, D3DFMT_A8R8G8B8)) return;
+    float c0[4] = {s.uv[0], s.uv[1], (float)W / H, 0};
+    const float c1[4] = {s.colour[0] * s.strength, s.colour[1] * s.strength, s.colour[2] * s.strength, s.strength};
+    Sampler(d, 0, src);
+    Sampler(d, 1, g_depth, false);
+    d->SetPixelShaderConstantF(0, c0, 1);
+    d->SetPixelShaderConstantF(1, c1, 1);
+    Pass(d, g_rayA.surf, w, h, g_psRayMask);
+    Sampler(d, 1, nullptr);
+    Sampler(d, 0, g_rayA.tex);
+    c0[3] = 0.72f / 64;
+    d->SetPixelShaderConstantF(0, c0, 1);
+    Pass(d, g_rayB.surf, w, h, g_psRayBlur);
+    Sampler(d, 0, g_rayB.tex);
+    c0[3] = 0.72f / 8;
+    d->SetPixelShaderConstantF(0, c0, 1);
+    Pass(d, g_rayA.surf, w, h, g_psRayBlur);
+    Sampler(d, 0, g_rayA.tex);
+    const float add[4] = {1.0f, 1.0f, 1.0f, 0.16f * s.strength};
+    d->SetPixelShaderConstantF(1, add, 1);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+    d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+    d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
+    Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psRayAdd);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+}
+// small waves' slopes (xy, 128 = level), repeating, with smaller levels
+IDirect3DTexture9* WaveTexture(IDirect3DDevice9* d) {
+    if (g_wave) return g_wave;
+    if (FAILED(d->CreateTexture(128, 128, 0, 0, D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &g_wave, nullptr))) return g_wave = nullptr;
+    struct W { int x, y; float a, p; } w[16];
+    uint32_t r = 0x9E3779B9;
+    auto rnd = [&] { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return (r & 0xFFFF) / 65535.0f; };
+    for (int i = 0; i < 16; ++i) {
+        const float k = 1.6f + 9.5f * i / 15, th = rnd() * 6.283f;
+        w[i] = {(int)std::lround(k * std::cos(th)), (int)std::lround(k * std::sin(th)), 0.36f / (1 + 0.10f * k), rnd() * 6.283f};
+    }
+    for (DWORD l = 0; l < g_wave->GetLevelCount(); ++l) {
+        const int n = 128 >> l;
+        D3DLOCKED_RECT lr;
+        if (FAILED(g_wave->LockRect(l, &lr, nullptr, 0))) break;
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                float sx = 0, sy = 0;
+                for (const W& e : w) {
+                    const float k = std::sqrt((float)(e.x * e.x + e.y * e.y));
+                    if (k * 2.5f > n) continue;   // too small for this level
+                    const float c = e.a * std::cos(6.28318f * ((e.x * (x + 0.5f) + e.y * (y + 0.5f)) / n) + e.p) / std::max(k, 1.0f);
+                    sx += e.x * c; sy += e.y * c;
+                }
+                const auto b = [](float v) { return (DWORD)std::clamp((int)std::lround(127.5f + v * 100), 0, 255); };
+                ((DWORD*)((uint8_t*)lr.pBits + y * lr.Pitch))[x] = 0xFF000000 | b(sx) << 16 | b(sy) << 8;
+            }
+        g_wave->UnlockRect(l);
+    }
+    return g_wave;
+}
+// Wheel tracks and water into the light just made, with PS_Relight's constants, picture and depth still set (photo.hlsl)
+void OnGround(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src, float aspect) {
+    D3DMATRIX wv, wp;
+    const std::vector<WaterMesh>& water = WaterNow(wv, wp);
+    const TrackVertex* tv = nullptr;
+    const int tn = p.tracks ? TracksBuild(p.view, tv) : 0;
+    const bool wet = p.water && !water.empty();
+    if (!tn && !wet) return;
+    if (g_onGroundFail) return;
+    if (!g_trackDecl) {
+        static const D3DVERTEXELEMENT9 k[] = {{0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+            {0, 12, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0}, {0, 28, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1}, D3DDECL_END()};
+        if (FAILED(d->CreateVertexShader(kVsWater, &g_vsWater)) || FAILED(d->CreateVertexShader(kVsTrack, &g_vsTrack)) || FAILED(d->CreatePixelShader(kPsWater, &g_psWater)) ||
+            FAILED(d->CreatePixelShader(kPsTrack, &g_psTrack)) || FAILED(d->CreatePixelShader(kPsWake, &g_psWake)) || !WaveTexture(d) || FAILED(d->CreateVertexDeclaration(k, &g_trackDecl))) {
+            g_onGroundFail = true;
+            Log("realistic lighting: no water and wheel tracks on this graphics card");
+            return;
+        }
+    }
+    // the world's view (inches, the camera looks along +z) and projection, made from the camera: what the depth is read back with
+    const CamView& c = p.view;
+    const float* ax[3] = {c.right, c.up, c.fwd};
+    float vr[3][4], cl[4][4];
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) vr[i][j] = ax[i][j];
+        vr[i][3] = -(ax[i][0] * c.pos[0] + ax[i][1] * c.pos[1] + ax[i][2] * c.pos[2]);
+    }
+    const float zs = p.farZ / (p.farZ - p.nearZ);
+    for (int j = 0; j < 4; ++j) {
+        cl[0][j] = vr[0][j] / p.tanX;
+        cl[1][j] = vr[1][j] * aspect / p.tanX;
+        cl[2][j] = vr[2][j] * zs - (j == 3 ? zs * p.nearZ : 0);
+        cl[3][j] = vr[2][j];
+    }
+    d->SetRenderTarget(0, g_lit.surf);
+    const D3DVIEWPORT9 vp{0, 0, g_lit.w, g_lit.h, 0.0f, 1.0f};
+    d->SetViewport(&vp);
+    const float hp[4] = {-1.0f / g_lit.w, 1.0f / g_lit.h, 0, 0};
+    d->SetVertexShaderConstantF(0, hp, 1);
+    d->SetVertexShaderConstantF(1, &cl[0][0], 4);
+    d->SetVertexShaderConstantF(5, &vr[0][0], 3);
+    Sampler(d, 0, src);
+    Sampler(d, 1, g_depth, false);
+    Sampler(d, 2, g_wave);
+    d->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    d->SetSamplerState(2, D3DSAMP_MAXMIPLEVEL, 0);
+    d->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+    d->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    // rgb added, a times what is there (128 / 255 = as it is: twice the product)
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+        {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD}, {D3DRS_SRCBLENDALPHA, D3DBLEND_DESTALPHA},
+        {D3DRS_DESTBLENDALPHA, D3DBLEND_SRCALPHA}, {D3DRS_COLORWRITEENABLE, 0xF}, {D3DRS_CLIPPING, TRUE}};
+    for (const auto& e : k) d->SetRenderState(e.s, e.v);
+    if (tn) {
+        d->SetVertexDeclaration(g_trackDecl);
+        d->SetVertexShader(g_vsTrack);
+        d->SetPixelShader(g_psTrack);
+        for (int at = 0; at < tn; at += 30000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min(tn - at, 30000) / 3, tv + at, sizeof(TrackVertex));
+    }
+    if (wet) {
+        WaterRing ring[12];
+        float centre[2] = {}, reach = 0, sun[3];
+        const int rings = WaterRings(ring, centre, reach);
+        const bool painted = SunDirection(sun);
+        float ps[17][4] = {{c.right[0], c.right[1], c.right[2], WaterClock()}, {c.up[0], c.up[1], c.up[2], p.rays.on || painted ? 1.6f : 0.5f}, {c.fwd[0], c.fwd[1], c.fwd[2], 0.92f},
+                           {p.toSun[0], p.toSun[1], p.toSun[2], p.lite ? 5.0f : 9.0f}, {centre[0], centre[1], reach, rings ? 1.0f : 0.0f}};
+        if (painted) for (int i = 0; i < 3; ++i) ps[3][i] = sun[0] * ax[i][0] + sun[1] * ax[i][1] + sun[2] * ax[i][2];
+        if (rings) std::memcpy(ps[5], ring, sizeof ring);
+        d->SetPixelShaderConstantF(7, &ps[0][0], 17);
+        // the riders in the reflection: the nearest three, each an upright picture facing the camera, a little nearer than his middle (his rear wheel)
+        float man[5][4] = {}, at[8][3];
+        const int men = CameraRiderPositions(at, 8);
+        // where they are in this picture: the game's own numbers are a tick or more further on than what it has drawn
+        if (D3DMATRIX bw, bv, bp; men && LightingBike(bw, bv, bp)) {
+            const float off[3] = {bw._41 - at[0][0], bw._42 - at[0][1], bw._43 - at[0][2]};
+            if (std::fabs(off[0]) + std::fabs(off[1]) + std::fabs(off[2]) < 250) for (int i = 0; i < men; ++i) for (int k = 0; k < 3; ++k) at[i][k] += off[k];
+        }
+        const float fl = std::max(std::hypot(c.fwd[0], c.fwd[2]), 0.05f), to[3] = {c.fwd[0] / fl, 0, c.fwd[2] / fl}, side[3] = {to[2], 0, -to[0]};
+        int put = 0;
+        for (int i = 0; i < men && put < 3; ++i) {
+            float q[3] = {at[i][0] - to[0] * 22 - c.pos[0], at[i][1] - c.pos[1], at[i][2] - to[2] * 22 - c.pos[2]}, y;
+            if (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] > 1500.0f * 1500.0f || !(WaterAt(at[i][0], at[i][2], y) || WaterAt(at[i][0] - to[0] * 90, at[i][2] - to[2] * 90, y))) continue;
+            for (int k = 0; k < 3; ++k) man[put][k] = q[0] * ax[k][0] + q[1] * ax[k][1] + q[2] * ax[k][2];
+            man[put++][3] = 1;
+        }
+        for (int k = 0; k < 3; ++k) {
+            man[3][k] = to[0] * ax[k][0] + to[2] * ax[k][2];
+            man[4][k] = side[0] * ax[k][0] + side[2] * ax[k][2];
+        }
+        man[3][3] = p.lite ? 2.45f : 1.72f;
+        man[4][3] = g_dustUsed ? 1.0f : 0.0f;
+        d->SetPixelShaderConstantF(28, &man[0][0], 5);
+        Sampler(d, 3, g_dustUsed ? g_dust.tex : nullptr);
+        d->SetVertexShader(g_vsWater);
+        d->SetPixelShader(g_psWater);
+        for (const WaterMesh& m : water) {
+            d->SetFVF(m.fvf);
+            d->SetVertexShader(g_vsWater);   // SetFVF of a fixed vertex format leaves it alone; drivers differ
+            d->SetStreamSource(0, m.vb, m.offset, m.stride);
+            d->SetIndices(m.ib);
+            const WaterKind& w = WaterLooks(m);
+            // in the light of the place
+            const float day = std::clamp(0.25f + 0.75f * (p.sun[1] * 0.6f + p.sky[1]), 0.35f, 1.1f);
+            const float body[2][4] = {{w.rgb[0] * day, w.rgb[1] * day, w.rgb[2] * day, w.pool}, {1 / w.clear, 0, 0, 0}};
+            d->SetPixelShaderConstantF(33, &body[0][0], 2);
+            float air[2][4] = {};
+            SkySeen(air[0], air[1], p.sky);
+            d->SetPixelShaderConstantF(35, &air[0][0], 2);
+            d->DrawIndexedPrimitive(D3DPT_TRIANGLESTRIP, 0, 0, m.verts, m.start, m.prims);
+        }
+        const TrackVertex* fv = nullptr;
+        if (const int fn = WakeBuild(p.view, WaterClock(), fv)) {
+            d->SetVertexDeclaration(g_trackDecl);
+            d->SetVertexShader(g_vsTrack);
+            d->SetPixelShader(g_psWake);
+            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)fn / 3, fv, sizeof(TrackVertex));
+        }
+    }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    d->SetVertexShader(g_vs);
+    d->SetVertexDeclaration(g_decl);
+}
+// the place's haze over the light just made (PS_Relight's constants and depth still set), with the mist and dust on the ground and the floodlights'
+// beams: those two are looked for in a picture of their own, a quarter of the pixels
+bool g_beams = false;   // Arena ran this frame and left its constants (c16..c20)
+void Haze(IDirect3DDevice9* d, const CamView& cv) {
+    FogSet fog;
+    bool thick = FogSetup(d, cv, fog);
+    const int which = thick ? (g_beams ? 2 : 0) : 1;
+    bool air = thick || g_beams;
+    if (air) {
+        const DWORD* code[3] = {kPsAirFog, kPsAirBeams, kPsAirBoth};
+        if ((!g_psAir[which] && FAILED(d->CreatePixelShader(code[which], &g_psAir[which]))) || (!g_psHazeAir && FAILED(d->CreatePixelShader(kPsHazeAir, &g_psHazeAir))) ||
+            !g_air.Make(d, std::max(1u, (g_lit.w + 1) / 2), std::max(1u, (g_lit.h + 1) / 2), LightFormat(d))) air = thick = false;
+    }
+    if (!air && g_look.hazeMost <= 0) return;
+    if (thick) {
+        d->SetPixelShaderConstantF(9, &fog.k[0][0], 7);
+        d->SetPixelShaderConstantF(22, fog.tall, 1);
+        IDirect3DTexture9* t[2] = {fog.ground, fog.noise};
+        for (int i = 0; i < 2; ++i) {
+            Sampler(d, 2 + i, t[i]);
+            d->SetSamplerState(2 + i, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+            d->SetSamplerState(2 + i, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+        }
+        d->SetSamplerState(3, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+        d->SetSamplerState(3, D3DSAMP_MAXMIPLEVEL, 0);
+    }
+    if (air) {
+        const float size[4] = {(float)g_air.w, (float)g_air.h, 1.0f / g_air.w, 1.0f / g_air.h}, none[4] = {};
+        d->SetPixelShaderConstantF(21, size, 1);
+        if (!g_beams) d->SetPixelShaderConstantF(16, none, 1);
+        if (!thick) { const float no[2][4] = {}; d->SetPixelShaderConstantF(12, no[0], 1); d->SetPixelShaderConstantF(14, no[0], 1); }
+        Pass(d, g_air.surf, g_air.w, g_air.h, g_psAir[which]);
+        Sampler(d, 4, g_air.tex, false);
+        if ((g_psAirSoft || SUCCEEDED(d->CreatePixelShader(kPsAirSoft, &g_psAirSoft))) && g_airSoft.Make(d, g_air.w, g_air.h, LightFormat(d))) {
+            Pass(d, g_airSoft.surf, g_air.w, g_air.h, g_psAirSoft);
+            Sampler(d, 4, g_airSoft.tex, false);
+        }
+    }
+    if (!g_psHaze && FAILED(d->CreatePixelShader(kPsHaze, &g_psHaze))) { g_psHaze = nullptr; return; }
+    const float c[2][4] = {{g_look.haze[0], g_look.haze[1], g_look.haze[2], g_look.hazeMost}, {1.0f / std::max(g_look.hazeFar, 100.0f), g_look.hazeSky, g_look.hazeSun, 0}};
+    d->SetPixelShaderConstantF(7, &c[0][0], 2);
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+        {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD}, {D3DRS_SRCBLENDALPHA, D3DBLEND_DESTALPHA},
+        {D3DRS_DESTBLENDALPHA, D3DBLEND_SRCALPHA}, {D3DRS_COLORWRITEENABLE, 0xF}};
+    for (const auto& e : k) d->SetRenderState(e.s, e.v);
+    Pass(d, g_lit.surf, g_lit.w, g_lit.h, air ? g_psHazeAir : g_psHaze);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+}
+// ---- pockets of light (PS_Dapple) ----
+constexpr int kGaps = 256;
+// (the picture of the gaps covers g_look.wide inches before it repeats)
+std::vector<float> g_gapsPic;
+void GapsMake() {
+    if (!g_gapsPic.empty()) return;
+    g_gapsPic.assign(kGaps * kGaps, 0.0f);
+    unsigned r = 20271227;
+    auto rnd = [&] { r = r * 1664525u + 1013904223u; return (r >> 8) / 16777216.0f; };
+    // a few wide openings, each with smaller ones round it: light comes through a crown in groups
+    for (int k = 0; k < 13; ++k) {
+        const float cx = rnd() * kGaps, cy = rnd() * kGaps;
+        const int n = 5 + (int)(rnd() * 5);
+        for (int i = 0; i < n; ++i) {
+            const float a = rnd() * 6.2832f, away = i ? 10 + rnd() * 26 : 0, x = cx + std::cos(a) * away, y = cy + std::sin(a) * away, rx = i ? 3 + rnd() * 7 : 12 + rnd() * 9, ry = rx * (0.65f + rnd() * 0.5f), t = rnd() * 3.14f, m = i ? 0.45f + rnd() * 0.5f : 1.0f;
+            const float ct = std::cos(t), st = std::sin(t);
+            for (int v = -28; v <= 28; ++v) for (int u = -28; u <= 28; ++u) {
+                const float p = (u * ct + v * st) / rx, q = (v * ct - u * st) / ry, e = std::clamp((1.25f - std::sqrt(p * p + q * q)) * 1.6f, 0.0f, 1.0f);
+                float& g = g_gapsPic[(((int)y + v) & (kGaps - 1)) * kGaps + (((int)x + u) & (kGaps - 1))];
+                g = std::max(g, e * e * (3 - 2 * e) * m);
+            }
+        }
+    }
+}
+void GapsAxes(const float toSun[3], float U[3], float V[3]) {   // across the beams; never flatter than about 45 degrees: long streaks are no spots
+    float l[3] = {toSun[0], std::max(toSun[1], 0.1f) + 0.55f, toSun[2]};
+    float n = 1 / std::sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
+    for (float& x : l) x *= n;
+    U[0] = l[1]; U[1] = -l[0]; U[2] = 0;
+    n = 1 / std::max(std::hypot(U[0], U[1]), 1e-4f);
+    U[0] *= n; U[1] *= n;
+    V[0] = l[1] * U[2] - l[2] * U[1]; V[1] = l[2] * U[0] - l[0] * U[2]; V[2] = l[0] * U[1] - l[1] * U[0];
+}
+float GapsSway(int axis) { const float t = WaterClock(); return (axis ? std::sin(t * 0.43f + 1) : std::sin(t * 0.31f)) * 0.004f; }   // the crowns move a little
+void Dapple(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src) {
+    static bool fail = false;
+    if (fail) return;
+    if (!g_psDapple && FAILED(d->CreatePixelShader(kPsDapple, &g_psDapple))) { g_psDapple = nullptr; fail = true; return; }
+    if (!g_gaps) {
+        GapsMake();
+        if (FAILED(d->CreateTexture(kGaps, kGaps, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_gaps, nullptr))) { g_gaps = nullptr; fail = true; return; }
+        D3DLOCKED_RECT r{};
+        if (FAILED(g_gaps->LockRect(0, &r, nullptr, 0))) { Rel(g_gaps); fail = true; return; }
+        for (int y = 0; y < kGaps; ++y) for (int x = 0; x < kGaps; ++x) ((uint32_t*)((uint8_t*)r.pBits + y * r.Pitch))[x] = 0xFF000000u | (uint32_t)(g_gapsPic[y * kGaps + x] * 255) * 0x010101u;
+        g_gaps->UnlockRect(0);
+    }
+    const CamView& c = p.view;
+    const float* ax[3] = {c.right, c.up, c.fwd};
+    float w[2][3], k[4][4] = {}, sun[3];
+    // back into the world from the view space of toSun
+    for (int i = 0; i < 3; ++i) sun[i] = p.toSun[0] * ax[0][i] + p.toSun[1] * ax[1][i] + p.toSun[2] * ax[2][i];
+    GapsAxes(sun, w[0], w[1]);
+    for (int a = 0; a < 2; ++a) {
+        for (int i = 0; i < 3; ++i) k[a][i] = (ax[i][0] * w[a][0] + ax[i][1] * w[a][1] + ax[i][2] * w[a][2]) / g_look.wide;
+        const float at = (c.pos[0] * w[a][0] + c.pos[1] * w[a][1] + c.pos[2] * w[a][2]) / g_look.wide + GapsSway(a);
+        k[a][3] = at - std::floor(at);
+    }
+    const float warm[3] = {1.0f, 0.92f, 0.72f};
+    for (int i = 0; i < 3; ++i) k[2][i] = warm[i] * (0.55f + 0.45f * std::min(p.sun[i], 1.2f));
+    k[2][3] = g_look.spots;
+    k[3][0] = g_look.beams; k[3][1] = 1300; k[3][2] = g_look.wide > 2000 ? 1.6f : 0.0f; k[3][3] = g_look.wide > 2000 ? 9000.0f : 3400.0f;
+    d->SetPixelShaderConstantF(7, &k[0][0], 4);
+    Sampler(d, 0, src);
+    Sampler(d, 1, g_depth, false);
+    Sampler(d, 2, g_gaps);
+    d->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    d->SetSamplerState(2, D3DSAMP_MAXMIPLEVEL, 0);
+    d->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
+    d->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+        {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD}, {D3DRS_SRCBLENDALPHA, D3DBLEND_DESTALPHA},
+        {D3DRS_DESTBLENDALPHA, D3DBLEND_SRCALPHA}, {D3DRS_COLORWRITEENABLE, 0xF}};
+    for (const auto& e : b) d->SetRenderState(e.s, e.v);
+    Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psDapple);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+}
+// ---- floodlights (PS_Arena) ----
+constexpr float kLampX = 1500, kLampZ = 1150;   // inches from one to the next; every other row half a step on
+void Arena(IDirect3DDevice9* d, const RelightParams& p, IDirect3DTexture9* src, UINT W, UINT H) {
+    static bool fail = false;
+    if (fail) return;
+    if ((!g_psArena && FAILED(d->CreatePixelShader(kPsArena, &g_psArena))) || (!g_psLampMask && FAILED(d->CreatePixelShader(kPsLampMask, &g_psLampMask))) ||
+        (!g_psGlowAdd && FAILED(d->CreatePixelShader(kPsGlowAdd, &g_psGlowAdd)))) { fail = true; return; }
+    const CamView& c = p.view;
+    const auto part = [](float v, float wide) { return v - std::floor(v / wide) * wide; };
+    const float k[5][4] = {{g_look.lamp[0], g_look.lamp[1], g_look.lamp[2], g_look.arena}, {c.pos[1] - p.floor, 1 / kLampX, 1 / kLampZ, 0.085f * g_look.beam},
+                           {c.right[0], c.right[1], c.right[2], part(c.pos[0], kLampX)}, {c.up[0], c.up[1], c.up[2], p.lite ? 5.0f : 8.0f}, {c.fwd[0], c.fwd[1], c.fwd[2], part(c.pos[2], kLampZ * 2)}};
+    d->SetPixelShaderConstantF(16, &k[0][0], 5);
+    g_beams = g_look.beam > 0;
+    Sampler(d, 0, src);
+    Sampler(d, 1, g_depth, false);
+    // the lamps' own glow: what is bright high up over the floor, softened, more of it downwards
+    const UINT w = std::max(1u, W / 6), h = std::max(1u, H / 6);
+    const bool glow = !p.rays.on && g_rayA.Make(d, w, h, D3DFMT_A8R8G8B8) && g_rayB.Make(d, w, h, D3DFMT_A8R8G8B8);
+    if (glow) {
+        Pass(d, g_rayA.surf, w, h, g_psLampMask);
+        float c0[4];
+        d->GetPixelShaderConstantF(0, c0, 1);
+        const float wide[2] = {1.6f, 3.4f};
+        for (float r : wide) {
+            const float a[4] = {r / w, 0, 0, 0}, b[4] = {0, r * 1.5f / h, 0, 0};
+            Sampler(d, 0, g_rayA.tex);
+            d->SetPixelShaderConstantF(0, a, 1);
+            Pass(d, g_rayB.surf, w, h, g_psBlur);
+            Sampler(d, 0, g_rayB.tex);
+            d->SetPixelShaderConstantF(0, b, 1);
+            Pass(d, g_rayA.surf, w, h, g_psBlur);
+        }
+        d->SetPixelShaderConstantF(0, c0, 1);
+        Sampler(d, 0, src);
+    }
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+        {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE}, {D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD}, {D3DRS_SRCBLENDALPHA, D3DBLEND_DESTALPHA},
+        {D3DRS_DESTBLENDALPHA, D3DBLEND_SRCALPHA}, {D3DRS_COLORWRITEENABLE, 0xF}};
+    for (const auto& e : b) d->SetRenderState(e.s, e.v);
+    Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psArena);
+    if (glow) {
+        Sampler(d, 0, g_rayA.tex);
+        d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
+        Pass(d, g_lit.surf, g_lit.w, g_lit.h, g_psGlowAdd);
+        d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    }
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    Sampler(d, 0, src);
+}
+bool StateBlock(IDirect3DDevice9* d) {
+    if (!d || !Shaders(d)) return false;
+    if (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb)) { g_rideSb = nullptr; return false; }
+    return true;
+}
+}  // namespace
+
+float PhotoFxArena(const float at[3]) {   // as LampPool in photo.hlsl
+    if (!g_look.level || g_look.arena <= 0 || TestOff(kOffArena)) return 0;
+    const float z = at[2] / kLampZ, row = std::floor(z), x = at[0] / kLampX + 0.5f * (row - 2 * std::floor(row / 2)), u = (x - std::floor(x) - 0.5f) * 2, v = (z - row - 0.5f) * 2;
+    const float a = 1 - u * u, b = 1 - v * v;
+    return a * a * b * b * g_look.arena;
+}
+float PhotoFxPocket(const float at[3], const float toSun[3]) {
+    if (!g_look.level || g_look.spots <= 0) return 0;
+    GapsMake();
+    float w[2][3];
+    GapsAxes(toSun, w[0], w[1]);
+    int t[2];
+    for (int a = 0; a < 2; ++a) {
+        const float x = (at[0] * w[a][0] + (at[1] + 30) * w[a][1] + at[2] * w[a][2]) / g_look.wide + GapsSway(a);
+        t[a] = (int)((x - std::floor(x)) * kGaps) & (kGaps - 1);
+    }
+    return g_gapsPic[t[1] * kGaps + t[0]] * std::min(g_look.spots, 1.0f);
+}
+
+int PhotoFxSunProbe(IDirect3DDevice9* d, const float (*uv)[2], int w, int h, uint32_t* out, int which) {
+    Rt& g_probe = g_probes[which].rt;
+    IDirect3DSurface9*& g_probeSys = g_probes[which].sys;
+    int& g_probeAge = g_probes[which].age;
+    if (!uv) {
+        if (g_probeAge < 0) return 0;
+        if (++g_probeAge < 3 || !g_probeSys || !g_probe.surf) return 1;
+        // Never wait for the graphics card here: a frame stood still for up to 48 ms (user 2026-12-27: "i am having dips"). Asked again
+        // next frame until the copy, on its way since the drawing, is there.
+        D3DLOCKED_RECT lr;
+        const HRESULT hr = g_probeSys->LockRect(&lr, nullptr, D3DLOCK_READONLY | D3DLOCK_DONOTWAIT);
+        if (hr == D3DERR_WASSTILLDRAWING && g_probeAge < 600) return 1;
+        g_probeAge = -1;
+        if (FAILED(hr)) return 0;
+        for (int y = 0; y < h; ++y) std::memcpy(out + y * w, (const uint8_t*)lr.pBits + y * lr.Pitch, w * 4u);
+        g_probeSys->UnlockRect();
+        return 2;
+    }
+    IDirect3DTexture9* src = g_rideGameRt ? g_rideScene.tex : g_scene.tex;   // PhotoFxRelight's copy, just made
+    if (!src || !g_depth || !StateBlock(d) || !g_probe.Make(d, w, h, D3DFMT_A8R8G8B8)) return 0;
+    if (!g_probeSys && FAILED(d->CreateOffscreenPlainSurface(w, h, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &g_probeSys, nullptr))) { g_probeSys = nullptr; return 0; }
+    struct V { float x, y, z, u, v; };
+    static std::vector<V> v;
+    v.clear();
+    for (int i = 0; i < w * h; ++i) {
+        const float x0 = -1 + 2.0f * (i % w) / w, x1 = x0 + 2.0f / w, y0 = 1 - 2.0f * (i / w) / h, y1 = y0 - 2.0f / h, a = uv[i][0], b = uv[i][1];
+        const V q[4] = {{x0, y0, 0, a, b}, {x1, y0, 0, a, b}, {x0, y1, 0, a, b}, {x1, y1, 0, a, b}};
+        for (int k : {0, 1, 2, 2, 1, 3}) v.push_back(q[k]);
+    }
+    IDirect3DSurface9* rt = nullptr;
+    D3DVIEWPORT9 vp{};
+    d->GetRenderTarget(0, &rt);
+    d->GetViewport(&vp);
+    SbCapture(g_rideSb);
+    BaseStates(d);
+    Sampler(d, 0, src);
+    Sampler(d, 1, g_depth, false);
+    d->SetRenderTarget(0, g_probe.surf);
+    const float hp[4] = {-1.0f / w, 1.0f / h, 0, 0};
+    d->SetVertexShaderConstantF(0, hp, 1);
+    if (which == kProbeDepth) {
+        if (!g_psDepthProbe && FAILED(d->CreatePixelShader(kPsDepthProbe, &g_psDepthProbe))) g_psDepthProbe = nullptr;
+        float nz = 1, fz = 10000;
+        CameraClip(nz, fz);
+        const float k[2][4] = {{0, 0, nz * fz, fz}, {0, 0, 0, fz - nz}};
+        d->SetPixelShaderConstantF(0, &k[0][0], 2);
+    }
+    d->SetPixelShader(which == kProbeDepth ? g_psDepthProbe : g_psSunProbe);
+    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)v.size() / 3, v.data(), sizeof(V));
+    SbApply(g_rideSb);
+    if (rt) { d->SetRenderTarget(0, rt); rt->Release(); }
+    d->SetViewport(&vp);
+    if (FAILED(d->GetRenderTargetData(g_probe.surf, g_probeSys))) return 0;   // queued behind the drawing, picked up later
+    g_probeAge = 0;
+    return 1;
+}
+
+bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
+    g_litUsed = false;
+    if (!d || !g_depth || !Shaders(d) || (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
+        if (!g_rideSb) g_rideSb = nullptr;
+        return false;
+    }
+    IDirect3DSurface9* rt = nullptr;
+    if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return false;
+    rt->Release();   // the device keeps it
+    const bool ours = g_rideGameRt && rt == g_rideScene.surf;
+    D3DSURFACE_DESC rd{}, zd{};
+    rt->GetDesc(&rd);
+    g_intzSurf->GetDesc(&zd);
+    if (rd.Width != zd.Width || rd.Height != zd.Height || (g_rideGameRt && !ours)) return false;
+    // About 360 rows whatever the size of the picture: half of 720p, a third of 1080p. Half of 1080p cost 2.25 times as much for the same look
+    // (user 2026-12-27: a race's start at 1080p ran at 41 fps, the card 16 ms a frame).
+    const UINT div = std::max(2u, (rd.Height + 180) / 360) + (p.lite ? 1 : 0) + (RideBlurGuardRough() && !PhotoActive() ? 1 : 0), hw = std::max(1u, rd.Width / div), hh = std::max(1u, rd.Height / div);
+    if (!g_lit.Make(d, hw, hh, LightFormat(d)) || (!ours && !CopyTarget(d, rt, rd, g_scene))) return false;
+    D3DVIEWPORT9 vp{};
+    d->GetViewport(&vp);
+    SbCapture(g_rideSb);
+    BaseStates(d);
+    Sampler(d, 0, ours ? g_rideScene.tex : g_scene.tex);   // linear: each half-size pixel is the average of its four
+    Sampler(d, 1, g_depth, false);
+    const float aspect = std::max(vp.Height ? (float)vp.Width / vp.Height : 16.0f / 9.0f, 0.1f), tanY = p.tanX / aspect;
+    // the horizon, at the picture's side where it is highest, and a little more for ground that rises: above it nothing to do
+    float top = 0;
+    if (p.up[1] > 0.3f) top = std::clamp(0.5f + 0.5f * (p.up[2] - std::fabs(p.up[0]) * p.tanX) / (p.up[1] * tanY) - 0.10f, 0.0f, 1.0f);
+    const LONG cut = std::min((LONG)(top * hh), (LONG)hh);
+    const bool plain = p.plain && (g_psRelightAo || SUCCEEDED(d->CreatePixelShader(kPsRelightAo, &g_psRelightAo)));
+    g_relief = !plain && p.relief > 0 && g_shift.Make(d, hw, hh, D3DFMT_A8R8G8B8);
+    float ao = p.ao;
+    if (ao > 0) {
+        if (!g_psAo && FAILED(d->CreatePixelShader(kPsAo, &g_psAo))) g_psAo = nullptr;
+        if (!g_psAoBlur && FAILED(d->CreatePixelShader(kPsAoBlur, &g_psAoBlur))) g_psAoBlur = nullptr;
+        if (!g_psAoDepth && FAILED(d->CreatePixelShader(kPsAoDepth, &g_psAoDepth))) g_psAoDepth = nullptr;
+        if (!g_psAo || !g_psAoBlur || !g_psAoDepth || !g_aoZ.Make(d, hw, hh, D3DFMT_R32F) || !g_ao[0].Make(d, hw, hh, D3DFMT_G16R16F) || !g_ao[1].Make(d, hw, hh, D3DFMT_G16R16F)) ao = 0;
+    }
+    const float c[7][4] = {{p.tanX, tanY, p.nearZ * p.farZ, p.farZ}, {p.toSun[0], p.toSun[1], p.toSun[2], p.farZ - p.nearZ}, {p.sun[0], p.sun[1], p.sun[2], cut > 0 ? top : -1.0f},
+                           {p.sky[0], p.sky[1], p.sky[2], p.relief}, {p.up[0], p.up[1], p.up[2], ao},
+                           {div % 2 ? 0.0f : 0.5f / rd.Width, div % 2 ? 0.0f : 0.5f / rd.Height, 1.0f / hw, 1.0f / hh},
+                           {(float)rd.Width, (float)rd.Height, div % 2 ? 0.5f / rd.Width : 0.0f, div % 2 ? 0.5f / rd.Height : 0.0f}};
+    d->SetPixelShaderConstantF(0, &c[0][0], 7);
+    if (ao > 0) {
+        const UINT aw = g_ao[0].w, ah = g_ao[0].h;
+        const float half[4] = {0, 0, 1.0f / aw, 1.0f / ah}, across[4] = {0, 0, 1.0f / aw, 0}, down[4] = {0, 0, 0, 1.0f / ah};
+        Pass(d, g_aoZ.surf, aw, ah, g_psAoDepth);
+        IDirect3DBaseTexture9* whole = nullptr;
+        d->GetTexture(1, &whole);
+        d->SetTexture(1, g_aoZ.tex);
+        d->SetPixelShaderConstantF(5, half, 1);
+        Pass(d, g_ao[0].surf, aw, ah, g_psAo);
+        d->SetTexture(1, whole);
+        if (whole) whole->Release();
+        Sampler(d, 0, g_ao[0].tex, false);
+        d->SetPixelShaderConstantF(5, across, 1);
+        Pass(d, g_ao[1].surf, aw, ah, g_psAoBlur);
+        Sampler(d, 0, g_ao[1].tex, false);
+        d->SetPixelShaderConstantF(5, down, 1);
+        Pass(d, g_ao[0].surf, aw, ah, g_psAoBlur);
+        Sampler(d, 0, ours ? g_rideScene.tex : g_scene.tex);
+        Sampler(d, 2, g_ao[0].tex);
+        d->SetPixelShaderConstantF(5, c[5], 1);
+    }
+    if (g_relief) {   // nothing moved above the horizon
+        d->SetRenderTarget(0, g_shift.surf);
+        const D3DRECT above{0, 0, (LONG)hw, std::max(cut, 1L)};
+        d->Clear(1, &above, D3DCLEAR_TARGET, 0x80808080, 1.0f, 0);
+    }
+    d->SetRenderTarget(0, g_lit.surf);
+    if (cut > 0) {
+        const D3DRECT above{0, 0, (LONG)hw, cut};
+        d->Clear(1, &above, D3DCLEAR_TARGET, 0x80000000, 1.0f, 0);   // no light added, the picture times 1
+    }
+    // the whole picture, not only below the horizon: houses and trees stand above it (a scissor rectangle here never did anything:
+    // SetRenderTarget puts it back to the whole target, also for the same one)
+    if (g_relief) { d->SetRenderTarget(1, g_shift.surf); d->SetRenderState(D3DRS_COLORWRITEENABLE1, 0xF); }
+    if (plain && ao <= 0) d->Clear(0, nullptr, D3DCLEAR_TARGET, 0x80000000, 1.0f, 0);
+    else Pass(d, g_lit.surf, hw, hh, plain ? g_psRelightAo : g_psRelight);
+    if (g_relief) d->SetRenderTarget(1, nullptr);
+    if (p.water || p.tracks) OnGround(d, p, ours ? g_rideScene.tex : g_scene.tex, aspect);
+    if (g_look.level && !p.onlyTracks && (g_look.spots > 0 || g_look.beams > 0) && !TestOff(kOffPockets)) Dapple(d, p, ours ? g_rideScene.tex : g_scene.tex);
+    g_beams = false;
+    if (g_look.level && !p.onlyTracks && g_look.arena > 0 && !TestOff(kOffArena)) Arena(d, p, ours ? g_rideScene.tex : g_scene.tex, rd.Width, rd.Height);
+    if (g_look.level && !p.onlyTracks && (g_look.hazeMost > 0 || g_beams)) Haze(d, p.view);
+    if (p.rays.on) Rays(d, ours ? g_rideScene.tex : g_scene.tex, rd.Width, rd.Height, p.rays);
+    g_litUsed = true;
+    if (!ours) {   // photo mode: onto the picture now
+        g_litUsed = false;
+        Sampler(d, 0, g_scene.tex, false);
+        Sampler(d, 1, nullptr);
+        Sampler(d, 4, g_lit.tex);
+        Sampler(d, 5, g_relief ? g_shift.tex : nullptr);
+        const float br[4] = {1, 0, g_relief ? 2.0f : 1.0f, 0}, fx[4] = {1.0f / rd.Width, 1.0f / rd.Height, 0, 0};
+        if (g_relief) Sampler(d, 0, g_scene.tex);
+        d->SetPixelShaderConstantF(23, fx, 1);
+        PictureConstants(d, br, true);
+        IDirect3DSurface9* ds = RiderStencil(d);
+        Pass(d, rt, rd.Width, rd.Height, g_psRideKeep);
+        if (ds && g_look.level) {   // the riders, in the track's mood only
+            const float plain[4] = {1, 0, 0, 0};
+            d->SetPixelShaderConstantF(26, plain, 1);
+            d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+            Pass(d, rt, rd.Width, rd.Height, g_psRideKeep);
+        }
+        RiderStencilEnd(d, ds);
+    }
+    SbApply(g_rideSb);
+    d->SetRenderTarget(0, rt);
+    d->SetViewport(&vp);
+    return true;
+}
+
+namespace {
+void SpriteStates(IDirect3DDevice9* d, bool z, bool add, IDirect3DTexture9* tex) {
+    d->SetVertexShader(nullptr);
+    d->SetPixelShader(nullptr);
+    d->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_LIGHTING, FALSE}, {D3DRS_FOGENABLE, FALSE}, {D3DRS_CULLMODE, D3DCULL_NONE},
+        {D3DRS_ZENABLE, z}, {D3DRS_ZWRITEENABLE, FALSE}, {D3DRS_ZFUNC, D3DCMP_LESSEQUAL}, {D3DRS_ALPHATESTENABLE, FALSE}, {D3DRS_STENCILENABLE, FALSE},
+        {D3DRS_ALPHABLENDENABLE, add}, {D3DRS_BLENDOP, D3DBLENDOP_ADD}, {D3DRS_SRCBLEND, D3DBLEND_ONE}, {D3DRS_DESTBLEND, D3DBLEND_ONE},
+        {D3DRS_SCISSORTESTENABLE, FALSE}, {D3DRS_SPECULARENABLE, FALSE}, {D3DRS_COLORWRITEENABLE, add ? 0x7u : 0u}};
+    for (const auto& e : k) d->SetRenderState(e.s, e.v);
+    Sampler(d, 0, tex);
+    static const DWORD ts[][2] = {{D3DTSS_COLOROP, D3DTOP_MODULATE}, {D3DTSS_COLORARG1, D3DTA_TEXTURE}, {D3DTSS_COLORARG2, D3DTA_DIFFUSE}, {D3DTSS_ALPHAOP, D3DTOP_SELECTARG1},
+        {D3DTSS_ALPHAARG1, D3DTA_DIFFUSE}, {D3DTSS_TEXCOORDINDEX, 0}, {D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE}};
+    for (const auto& e : ts) d->SetTextureStageState(0, (D3DTEXTURESTAGESTATETYPE)e[0], e[1]);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+}
+}  // namespace
+
+void PhotoFxLook(const PlaceLook* look) { g_look = look ? *look : PlaceLook{}; }
+
+void PhotoFxSunCover(IDirect3DDevice9* d, float x, float y, float r) {
+    if (!StateBlock(d)) return;
+    SbCapture(g_rideSb);
+    SpriteStates(d, true, false, nullptr);
+    const FlareVertex q[4] = {{x - r, y - r, 0.999995f, 1, 0, 0, 0}, {x + r, y - r, 0.999995f, 1, 0, 0, 0}, {x - r, y + r, 0.999995f, 1, 0, 0, 0}, {x + r, y + r, 0.999995f, 1, 0, 0, 0}};
+    d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(FlareVertex));
+    SbApply(g_rideSb);
+}
+
+void PhotoFxFlareDraw(IDirect3DDevice9* d, const FlareVertex* v, int tris, IDirect3DTexture9* tex) {
+    if (tris <= 0 || !StateBlock(d)) return;
+    SbCapture(g_rideSb);
+    SpriteStates(d, false, true, tex);
+    const bool layer = PhotoFxParticlesBegin(d, true);
+    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)tris, v, sizeof(FlareVertex));
+    if (layer) PhotoFxParticlesEnd(d);
+    SbApply(g_rideSb);
+}
+
+void PhotoFxDirtDraw(IDirect3DDevice9* d, const DirtVertex* v, int tris, IDirect3DTexture9* tex, const D3DMATRIX& view, const D3DMATRIX& proj) {
+    if (!d || tris <= 0 || !Shaders(d) || (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
+        if (!g_rideSb) g_rideSb = nullptr;
+        return;
+    }
+    SbCapture(g_rideSb);
+    d->SetVertexShader(nullptr);
+    d->SetPixelShader(nullptr);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    D3DMATRIX id{};
+    id._11 = id._22 = id._33 = id._44 = 1;
+    d->SetTransform(D3DTS_WORLD, &id);
+    d->SetTransform(D3DTS_VIEW, &view);
+    d->SetTransform(D3DTS_PROJECTION, &proj);
+    static const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_LIGHTING, FALSE}, {D3DRS_FOGENABLE, FALSE}, {D3DRS_CULLMODE, D3DCULL_NONE},
+        {D3DRS_ZENABLE, TRUE}, {D3DRS_ZWRITEENABLE, FALSE}, {D3DRS_ZFUNC, D3DCMP_LESSEQUAL}, {D3DRS_ALPHATESTENABLE, FALSE}, {D3DRS_STENCILENABLE, FALSE},
+        {D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD}, {D3DRS_SRCBLEND, D3DBLEND_SRCALPHA}, {D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA},
+        {D3DRS_SCISSORTESTENABLE, FALSE}, {D3DRS_SPECULARENABLE, FALSE}, {D3DRS_COLORWRITEENABLE, 0x7}};
+    for (const auto& e : k) d->SetRenderState(e.s, e.v);
+    Sampler(d, 0, tex);
+    static const DWORD ts[][2] = {{D3DTSS_COLOROP, D3DTOP_MODULATE}, {D3DTSS_COLORARG1, D3DTA_TEXTURE}, {D3DTSS_COLORARG2, D3DTA_DIFFUSE}, {D3DTSS_ALPHAOP, D3DTOP_MODULATE},
+        {D3DTSS_ALPHAARG1, D3DTA_TEXTURE}, {D3DTSS_ALPHAARG2, D3DTA_DIFFUSE}, {D3DTSS_TEXCOORDINDEX, 0}, {D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE}};
+    for (const auto& e : ts) d->SetTextureStageState(0, (D3DTEXTURESTAGESTATETYPE)e[0], e[1]);
+    d->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    d->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    const bool layer = PhotoFxParticlesBegin(d, false);
+    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)tris, v, sizeof(DirtVertex));
+    if (layer) PhotoFxParticlesEnd(d);
+    SbApply(g_rideSb);
+}
+
+bool PhotoFxExpose(IDirect3DDevice9* d, float factor) {
+    if (!d || g_rideGameRt || !Shaders(d) ||
+        (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
+        if (!g_rideSb) g_rideSb = nullptr;
+        return false;
+    }
+    IDirect3DSurface9* rt = nullptr;
+    if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return false;
+    D3DSURFACE_DESC rd{};
+    rt->GetDesc(&rd);
+    const bool ok = CopyTarget(d, rt, rd, g_scene);
+    if (ok) {
+        D3DVIEWPORT9 vp{};
+        d->GetViewport(&vp);
+        SbCapture(g_rideSb);
+        BaseStates(d);
+        Sampler(d, 0, g_scene.tex);
+        Sampler(d, 1, nullptr);
+        const float br[4] = {factor, 0, 0, 0};
+        PictureConstants(d, br, false);
+        Pass(d, rt, rd.Width, rd.Height, g_psRideKeep);
+        SbApply(g_rideSb);
+        d->SetRenderTarget(0, rt);
+        d->SetViewport(&vp);
+    }
+    rt->Release();
+    return ok;
 }
 
 void PhotoFxVignette(IDirect3DDevice9* d, float sides, float top) {
@@ -672,7 +1551,7 @@ void PhotoFxVignette(IDirect3DDevice9* d, float sides, float top) {
     if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return;
     D3DSURFACE_DESC rd{};
     rt->GetDesc(&rd);
-    g_rideSb->Capture();
+    SbCapture(g_rideSb);
     BaseStates(d);
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);   // picture x factor
     d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
@@ -680,20 +1559,73 @@ void PhotoFxVignette(IDirect3DDevice9* d, float sides, float top) {
     d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
     d->SetRenderState(D3DRS_COLORWRITEENABLE, 7);
     const float reach = 0.5f;
-    if (sides <= 0) {   // the top shade only: the lower part of the picture isn't drawn at all
-        const RECT r{0, 0, (LONG)rd.Width, (LONG)std::ceil(rd.Height * reach)};
-        d->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
-        d->SetScissorRect(&r);
-    }
     const float v[4] = {sides, top, (float)rd.Width / rd.Height, reach};
     d->SetPixelShaderConstantF(0, v, 1);
-    Pass(d, rt, rd.Width, rd.Height, g_psVignette);
-    g_rideSb->Apply();
+    const D3DVIEWPORT9 whole{0, 0, rd.Width, rd.Height, 0.0f, 1.0f};
+    d->SetViewport(&whole);
+    // the top shade only: the lower part of the picture isn't drawn at all
+    const RECT part{0, 0, (LONG)rd.Width, sides <= 0 ? std::min((LONG)std::ceil(rd.Height * reach), (LONG)rd.Height) : (LONG)rd.Height};
+    PassPart(d, rd.Width, rd.Height, part, g_psVignette);
+    SbApply(g_rideSb);
+    d->SetRenderTarget(0, rt);
+    rt->Release();
+}
+
+void PhotoFxLens(IDirect3DDevice9* d, float fringe, const float* specks, int n) {
+    if (!d || (fringe <= 0 && n <= 0) || g_rideGameRt || !Shaders(d) || (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
+        if (!g_rideSb) g_rideSb = nullptr;
+        return;
+    }
+    static IDirect3DDevice9* failed = nullptr;
+    if (failed == d) return;
+    if (!g_psLens && FAILED(d->CreatePixelShader(kPsLens, &g_psLens))) { g_psLens = nullptr; failed = d; return; }
+    if (!g_psSpeck && FAILED(d->CreatePixelShader(kPsSpeck, &g_psSpeck))) { g_psSpeck = nullptr; failed = d; return; }
+    IDirect3DSurface9* rt = nullptr;
+    if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return;
+    D3DSURFACE_DESC rd{};
+    rt->GetDesc(&rd);
+    const LONG W = (LONG)rd.Width, H = (LONG)rd.Height;
+    const float c0[4] = {fringe, (float)W / H, 0, 0};
+    const bool copied = fringe > 0 && CopyTarget(d, rt, rd, g_scene);
+    SbCapture(g_rideSb);
+    BaseStates(d);
+    d->SetRenderState(D3DRS_COLORWRITEENABLE, 7);
+    d->SetPixelShaderConstantF(0, c0, 1);
+    const auto part = [&](RECT r, IDirect3DPixelShader9* ps) {
+        r = {std::max(r.left, 0L), std::max(r.top, 0L), std::min(r.right, W), std::min(r.bottom, H)};
+        if (r.left >= r.right || r.top >= r.bottom) return;
+        PassPart(d, rd.Width, rd.Height, r, ps);
+    };
+    d->SetRenderTarget(0, rt);
+    const D3DVIEWPORT9 vp{0, 0, rd.Width, rd.Height, 0.0f, 1.0f};
+    d->SetViewport(&vp);
+    if (copied) {   // in the middle it is less than half a pixel: only round it
+        Sampler(d, 0, g_scene.tex);
+        const LONG l = W * 24 / 100, r = W - l, o = H * 27 / 100, u = H - o;
+        part({0, 0, W, o}, g_psLens);
+        part({0, u, W, H}, g_psLens);
+        part({0, o, l, u}, g_psLens);
+        part({r, o, W, u}, g_psLens);
+    }
+    if (n > 0) {
+        d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+        d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
+        d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+        for (int i = 0; i < n; ++i) {
+            const float* k = specks + i * 4;
+            const LONG x = (LONG)(k[0] * W), y = (LONG)(k[1] * H), h = (LONG)(k[2] * H * 1.7f) + 1;
+            d->SetPixelShaderConstantF(1, k, 1);
+            part({x - h, y - h, x + h, y + h}, g_psSpeck);
+        }
+    }
+    SbApply(g_rideSb);
     d->SetRenderTarget(0, rt);
     rt->Release();
 }
 
 bool PhotoFxSmoothEdges() {
+    if (TestOff(kOffEdges)) return false;
     if (g_test.on && g_test.smoothEdges >= 0) return g_test.smoothEdges > 0;
     return g_cfg.smoothEdges && (PhotoActive() || !RideBlurGuardEdgesOff());   // photo mode: still, no 60 fps guard
 }
@@ -801,20 +1733,15 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
         d->SetViewport(&vp);
         const D3DRECT cr{box.left, box.top, box.right, box.bottom};
         d->Clear(1, &cr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);
-        d->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
         d->SetRenderState(D3DRS_STENCILENABLE, TRUE);
         d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
         d->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALPHA);
         Sampler(d, 0, src, false);
         const float c0[4] = {0, 0, 0, 0};   // PS_Logo at opacity 0: alpha 0
         d->SetPixelShaderConstantF(0, c0, 1);
-        for (int i = 0; i < nEach; ++i) {
-            d->SetScissorRect(&each[i]);
-            Pass(d, g_rideMask.surf, W, H, g_psLogo);
-        }
+        PassPart(d, W, H, box, g_psLogo);   // once, over all their boxes: a scissor rectangle for each didn't hold (see above), it was the whole screen up to 8 times
         d->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
         d->SetRenderState(D3DRS_STENCILENABLE, FALSE);
-        d->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
     }
     const float rect[4] = {boxed ? (float)box.left / W : 2.0f, boxed ? (float)box.top / H : 2.0f,
                            boxed ? (float)box.right / W : -1.0f, boxed ? (float)box.bottom / H : -1.0f};
@@ -846,33 +1773,74 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
     // each pixel's streak, small (s0 the picture, s1 the depth)
     Sampler(d, 0, src);
     Sampler(d, 1, g_depth, false);
+    Sampler(d, 2, g_rideMask.tex, false);   // (only looked at inside c25's box)
     velSetup(vw, vh);
+    if (mask && velPs == g_psRideVel) {
+        // riding, with the riders' own pixels marked: no ellipsoids round them as well (PanRider). In the air theirs has no
+        // cut at the ground, so just before a landing it kept a patch of ground behind the wheel sharp. Photo mode keeps
+        // them: its live view has to match the saved photo, which has no other mask.
+        const float none[4] = {0, -1e7f, 0, 1e6f}, others[4][4] = {};
+        d->SetPixelShaderConstantF(2, none, 1);
+        d->SetPixelShaderConstantF(15, &others[0][0], 4);
+    }
     d->SetPixelShaderConstantF(24, taps, 1);
     Pass(d, g_rideVel.surf, vw, vh, velPs);
+    // riding: from one motion to the next over a few of these small pixels: a hard edge there showed as stairs beside trees at speed
+    bool soft = velPs == g_psRideVel && !(g_test.on && g_test.hardVel) && g_rideVelSoft.Make(d, vw, vh, g_rideVelFmt);
+    if (soft && !g_psVelSoft && FAILED(d->CreatePixelShader(kPsVelSoft, &g_psVelSoft))) { g_psVelSoft = nullptr; soft = false; }
+    if (soft) {
+        Sampler(d, 0, g_rideVel.tex);
+        Pass(d, g_rideVelSoft.surf, vw, vh, g_psVelSoft);
+    }
+    // the light of Realistic Lighting along the same streaks
+    IDirect3DTexture9* lit = g_litUsed ? g_lit.tex : nullptr;
+    if (lit && !(g_test.on && g_test.hardVel) && (g_psLitStreak || SUCCEEDED(d->CreatePixelShader(kPsLitStreak, &g_psLitStreak))) &&
+        g_litStreak[0].Make(d, g_lit.w, g_lit.h, g_lit.fmt) && g_litStreak[1].Make(d, g_lit.w, g_lit.h, g_lit.fmt)) {
+        Sampler(d, 1, soft ? g_rideVelSoft.tex : g_rideVel.tex);
+        for (int i = 0; i < 2; ++i) {
+            const float k[4] = {i ? 0.125f : 1.0f, 0, 0, 0};
+            Sampler(d, 0, lit);
+            d->SetPixelShaderConstantF(0, k, 1);
+            Pass(d, g_litStreak[i].surf, g_lit.w, g_lit.h, g_psLitStreak);
+            lit = g_litStreak[i].tex;
+        }
+    }
     if (marks && marks[1]) marks[1]->Issue(D3DISSUE_END);
     if (ok) {
         // one full-size pass: the riders sharp (stencil), everything else along its streak
         Sampler(d, 0, src);   // linear: Smooth Edges samples between pixels (at their centres it's the same)
-        Sampler(d, 1, g_rideVel.tex);
+        Sampler(d, 1, soft ? g_rideVelSoft.tex : g_rideVel.tex);
         Sampler(d, 2, g_rideMip);
         d->SetSamplerState(2, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
         d->SetSamplerState(2, D3DSAMP_MAXMIPLEVEL, 0);
         d->SetSamplerState(2, D3DSAMP_MIPMAPLODBIAS, 0);
-        const float fx[4] = {1.0f / W, 1.0f / H, fxaa ? 1.0f : 0.0f, debug ? 1.0f : 0.0f}, br[4] = {bright, 0, 0, 0};
+        const float fx[4] = {1.0f / W, 1.0f / H, fxaa ? 1.0f : 0.0f, debug ? 1.0f : 0.0f}, br[4] = {bright, g_dustUsed ? 1.0f : 0.0f, LitLevel(), 0};
+        Sampler(d, 4, lit);
+        Sampler(d, 5, g_litUsed && g_relief ? g_shift.tex : nullptr);
+        g_litUsed = false;
+        Sampler(d, 3, g_dustUsed ? g_dust.tex : nullptr);   // linear: the smear samples between pixels
+        g_dustUsed = false;
         d->SetPixelShaderConstantF(23, fx, 1);
-        d->SetPixelShaderConstantF(26, br, 1);
+        PictureConstants(d, br, !PhotoActive() && g_picture);
         if (mask) {
             d->SetRenderState(D3DRS_STENCILENABLE, TRUE);
             d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_NOTEQUAL);
         }
+        SoftFar(d, fxaa);
         Pass(d, out, W, H, g_psRideComposite);
+        SoftFar(d, false);
         if (mask) {
+            const float plain[4] = {br[0], br[1], 0, 0};   // the riders without the ground's light
+            d->SetPixelShaderConstantF(26, plain, 1);
             d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
             Pass(d, out, W, H, fxaa ? g_psFxaa : g_psRideKeep);
             d->SetRenderState(D3DRS_STENCILENABLE, FALSE);
         }
         Sampler(d, 1, nullptr);
         Sampler(d, 2, nullptr);
+        Sampler(d, 3, nullptr);
+        Sampler(d, 4, nullptr);
+        Sampler(d, 5, nullptr);
     }
     if (ds) {
         if (mask) d->SetDepthStencilSurface(ds);
@@ -884,6 +1852,7 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
 
 bool PhotoFxRideBlur(IDirect3DDevice9* d, const RideBlurParams& p, IDirect3DQuery9* const* marks) {
     const bool redirected = g_rideGameRt != nullptr;
+    g_picture = redirected;
     if (!Shaders(d) || (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
         g_rideSb = nullptr;
         PhotoFxSceneEnd(d);
@@ -913,7 +1882,7 @@ bool PhotoFxRideBlur(IDirect3DDevice9* d, const RideBlurParams& p, IDirect3DQuer
     }
     UINT vw = 0, vh = 0;
     if (ok) {
-        g_rideSb->Capture();
+        SbCapture(g_rideSb);
         BaseStates(d);
         // the mask covers each rider's own pixels: 72 in round its middle (bike and rider, stretched-out tricks
         // included), not the roomy depth-check circles (115 / 104 in), which at chase distance covered the whole
@@ -925,7 +1894,7 @@ bool PhotoFxRideBlur(IDirect3DDevice9* d, const RideBlurParams& p, IDirect3DQuer
         ok = Streaks(d, src, rt, W, H, p.quality > 0 ? 4.0f : 6.0f, PhotoFxSmoothEdges(), g_test.on && g_test.blurDebug > 0,
                      riders, 5, g_psRideVel, [&](UINT w, UINT h) { RideConstants(d, p, (float)W / H, w, h); }, marks, vw, vh,
                      redirected ? g_bright : 1.0f);
-        g_rideSb->Apply();
+        SbApply(g_rideSb);
     }
     if (redirected) {
         // the game's target back (Apply put ours back as the current one); unblurred copy if a step failed
@@ -933,7 +1902,8 @@ bool PhotoFxRideBlur(IDirect3DDevice9* d, const RideBlurParams& p, IDirect3DQuer
         d->SetViewport(&g_rideGameVp);
         if (!ok) {
             d->StretchRect(g_rideScene.surf, nullptr, g_rideGameRt, nullptr, D3DTEXF_NONE);
-            if (g_bright != 1.0f) BrightnessBlend(d, (int)std::lround(g_bright * 100.0f));   // deferred, not drawn yet
+            DustFlatten(d, g_rideGameRt);
+            if (g_bright != 1.0f) BrightnessBlend(d, g_bright);   // deferred, not drawn yet
         }
         g_bright = 1.0f;
         Rel(g_rideGameRt);

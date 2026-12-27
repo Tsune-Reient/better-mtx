@@ -19,7 +19,9 @@
 #include <cstring>
 
 #include "config.h"
+#include "lighting.h"
 #include "log.h"
+#include "ride_blur.h"
 #include "test.h"
 #include "shaders/photo_shaders.h"
 
@@ -28,13 +30,57 @@ namespace {
 using DrawUp_t = HRESULT(__stdcall*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT);
 
 IDirect3DDevice9* g_dev = nullptr;
-IDirect3DPixelShader9* g_ps = nullptr;
+IDirect3DPixelShader9 *g_ps = nullptr, *g_psLite = nullptr;
 bool g_failed = false, g_logged = false;
 
 int Level() {
+    if (TestOff(kOffShadow)) return 0;
     if (g_test.on && g_test.shadowAB) return (GetTickCount() / 1000) % 2 ? 2 : 0;
     if (g_test.on && g_test.softShadows >= 0) return std::clamp(g_test.softShadows, 0, 2);
     return std::clamp(g_cfg.softShadows, 0, 2);
+}
+
+// Where on the screen the mask can fall: the game draws whole ground triangles, most of their area lies outside the mask and was smoothed 13 taps
+// a pixel for nothing (eight riders at a race's start, 1080p: 3 to 5 fps on a Radeon 610M). The triangles stay as they are, only a scissor
+// rectangle goes round them: cut ones would fight with the ground for depth. false: leave it.
+struct Vert { float p[3], u, v; };
+bool Box(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UINT count, const void* verts, UINT stride, RECT& out, bool& none) {
+    none = false;
+    if (stride != sizeof(Vert) || count > 4000 || (type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP && type != D3DPT_TRIANGLEFAN)) return false;
+    D3DMATRIX w, v, p;
+    D3DVIEWPORT9 vp;
+    if (FAILED(d->GetTransform(D3DTS_WORLD, &w)) || FAILED(d->GetTransform(D3DTS_VIEW, &v)) || FAILED(d->GetTransform(D3DTS_PROJECTION, &p)) || FAILED(d->GetViewport(&vp))) return false;
+    float m[4][4], t[4][4];
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) { t[i][j] = 0; for (int k = 0; k < 4; ++k) t[i][j] += w.m[i][k] * v.m[k][j]; }
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) { m[i][j] = 0; for (int k = 0; k < 4; ++k) m[i][j] += t[i][k] * p.m[k][j]; }
+    const Vert* q = (const Vert*)verts;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (UINT i = 0; i < count; ++i) {
+        const Vert* a[3] = {&q[type == D3DPT_TRIANGLELIST ? i * 3 : type == D3DPT_TRIANGLEFAN ? 0 : i], &q[type == D3DPT_TRIANGLELIST ? i * 3 + 1 : i + 1], &q[type == D3DPT_TRIANGLELIST ? i * 3 + 2 : i + 2]};
+        struct C { float x, y, w, u, v; } poly[16], cut[16];   // the triangle, cut at the mask's four sides and just before the eyes
+        int n = 3;
+        for (int k = 0; k < 3; ++k) {
+            const float* s = a[k]->p;
+            poly[k] = {s[0] * m[0][0] + s[1] * m[1][0] + s[2] * m[2][0] + m[3][0], s[0] * m[0][1] + s[1] * m[1][1] + s[2] * m[2][1] + m[3][1], s[0] * m[0][3] + s[1] * m[1][3] + s[2] * m[2][3] + m[3][3], a[k]->u, a[k]->v};
+        }
+        for (int side = 0; side < 5 && n; ++side) {
+            auto in = [&](const C& c) { return side == 0 ? c.u : side == 1 ? 1 - c.u : side == 2 ? c.v : side == 3 ? 1 - c.v : c.w - 1.0f; };
+            int o = 0;
+            for (int k = 0; k < n; ++k) {
+                const C &c = poly[k], &e = poly[(k + 1) % n];
+                const float f = in(c), g = in(e);
+                if (f >= 0) cut[o++] = c;
+                if ((f >= 0) != (g >= 0)) { const float h = f / (f - g); cut[o++] = {c.x + (e.x - c.x) * h, c.y + (e.y - c.y) * h, c.w + (e.w - c.w) * h, c.u + (e.u - c.u) * h, c.v + (e.v - c.v) * h}; }
+            }
+            n = o;
+            std::copy(cut, cut + n, poly);
+        }
+        for (int k = 0; k < n; ++k) { const float x = poly[k].x / poly[k].w, y = poly[k].y / poly[k].w; x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+    }
+    if (x0 > x1 || x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1) { none = true; return true; }
+    auto at = [](float f, DWORD from, DWORD size) { return (LONG)from + (LONG)((std::clamp(f, -1.0f, 1.0f) * 0.5f + 0.5f) * size); };
+    out = {std::max(at(x0, vp.X, vp.Width) - 2, (LONG)vp.X), std::max(at(-y1, vp.Y, vp.Height) - 2, (LONG)vp.Y), std::min(at(x1, vp.X, vp.Width) + 3, (LONG)(vp.X + vp.Width)), std::min(at(-y0, vp.Y, vp.Height) + 3, (LONG)(vp.Y + vp.Height))};
+    return out.left < out.right && out.top < out.bottom;
 }
 
 HRESULT __stdcall ShadowDrawHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UINT count, const void* verts, UINT stride) {
@@ -43,8 +89,9 @@ HRESULT __stdcall ShadowDrawHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UIN
     if (level <= 0 || g_failed) return draw(d, type, count, verts, stride);
     if (d != g_dev) {
         // first use, or a new device after a display change: the old shader went with the old device
-        g_ps = nullptr;
+        g_ps = g_psLite = nullptr;
         g_dev = d;
+        if (FAILED(d->CreatePixelShader(kPsSoftShadowLite, &g_psLite))) g_psLite = nullptr;
         if (FAILED(d->CreatePixelShader(kPsSoftShadow, &g_ps))) {
             g_ps = nullptr;
             g_failed = true;
@@ -52,7 +99,11 @@ HRESULT __stdcall ShadowDrawHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UIN
             return draw(d, type, count, verts, stride);
         }
     }
-    DWORD tf = 0xFFA0A0A0;
+    RECT box{}, boxWas{};
+    bool none = false;
+    const bool boxed = Box(d, type, count, verts, stride, box, none);
+    if (none) return D3D_OK;   // nothing of it in the picture
+    DWORD scissorWas = FALSE, tf = 0xFFA0A0A0;
     d->GetRenderState(D3DRS_TEXTUREFACTOR, &tf);
     UINT size = 256;
     IDirect3DBaseTexture9* bt = nullptr;
@@ -78,10 +129,20 @@ HRESULT __stdcall ShadowDrawHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UIN
     d->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     d->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     d->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    if (const float left = LightingShadow(); left >= 0) {   // as deep as the light where he is asks for
+        const DWORD v = (DWORD)(left * 255);
+        tf = (tf & 0xFF000000) | v << 16 | v << 8 | std::min(v + 6, (DWORD)255);   // the sky's blue in it
+    }
     const float c[8] = {((tf >> 16) & 0xFF) / 255.0f, ((tf >> 8) & 0xFF) / 255.0f, (tf & 0xFF) / 255.0f, 1.0f, r, r, 0, 0};
-    d->SetPixelShader(g_ps);
+    d->SetPixelShader(RideBlurGuardLite() && g_psLite ? g_psLite : g_ps);
     d->SetPixelShaderConstantF(0, c, 2);
+    if (boxed) {
+        d->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorWas);
+        d->GetScissorRect(&boxWas);
+        if (!scissorWas) { d->SetScissorRect(&box); d->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE); }
+    }
     const HRESULT hr = draw(d, type, count, verts, stride);
+    if (boxed && !scissorWas) { d->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE); d->SetScissorRect(&boxWas); }
     d->SetPixelShader(nullptr);
     d->SetSamplerState(0, D3DSAMP_MAGFILTER, mag);
     d->SetSamplerState(0, D3DSAMP_MINFILTER, min);

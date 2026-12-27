@@ -1,4 +1,6 @@
 #pragma once
+#include <windows.h>
+
 #include <string>
 
 // [Display] WindowMode = fullscreen | windowed | borderless, WindowSize (see display.cpp).
@@ -8,3 +10,8 @@ void InstallDisplayMode();
 void DisplaySetMode(const std::string& mode);
 // Window size in windowed mode (fit, 720p ... 2160p, WxH): applied at once (game thread).
 void DisplaySetWindowSize(const std::string& size);
+// For the mouse in the menus (mouse.cpp): the picture's size, whether the game has the screen to itself (no Windows
+// pointer then), and a screen position as 0..1 across / down the picture (false outside it).
+void DisplayPictureSize(unsigned& w, unsigned& h);
+bool DisplayExclusive();
+bool DisplayToPicture(POINT screen, float& u, float& v);

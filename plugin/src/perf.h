@@ -5,6 +5,9 @@
 void InstallFrameLimiter();                     // the game's 60 fps limiter (0x56BBC0): precise wait
 void PerfPresent(int64_t begin, int64_t end);   // from the Present hook: QPC before / after the real Present
 void PerfSetDisplay(bool vsync, unsigned hz, bool exclusive);   // device created / reset: vsync on?, screen refresh, exclusive fullscreen?
+int64_t PerfHandOver();                         // window: the moment in this frame to give the picture to the compositor (0: now)
+void PerfHandedOver(int64_t t, int64_t pump);   // ... when that was, and how long the window's messages took before
+bool PerfCardFull();                            // window: handing a picture over waits for the card, which hasn't done the ones before it
 int64_t PerfNow();                              // QueryPerformanceCounter
 
 // Better MTX's own per-frame work on the game thread, by section (frame statistics show the largest of each).

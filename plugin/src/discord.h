@@ -6,4 +6,7 @@ bool GameInPaddock();             // the paddock scene (show bike idling), from 
 void DiscordPoll();               // game thread, every frame (samples once a second)
 void DiscordSetEnabled(bool on);  // settings menu: live on/off
 bool __cdecl MTXE_MenuTitle(void* params, void* script);   // script CFunction: the menu the player is in
-bool GameMenuOpen();              // a titled game menu (pause, options, results ...) is open; any thread
+bool LevelIs(const char* level);   // the track being ridden, e.g. "level_Everglades" (game thread)
+bool GameMenuOpen();
+int GameRacePhase();   // the player's race: -1 none or not begun, else his state * 100 + lap (game thread)
+bool GameCloseUpMenu();   // Select Rider, Edit Rider, Select Bike, the bike shop, the trick book: a rider or bike shown close              // a titled game menu (pause, options, results ...) is open; any thread

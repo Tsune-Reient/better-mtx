@@ -13,6 +13,10 @@ struct CamPose {
 };
 
 void InstallCamera();
+// The game's own clock (s): it moves everything in steps of 1/60 s, two or more for one picture when it is late. Speeds must be worked
+// out with this, not with the time that went by: that made the camera and the streaks jerk on every late frame (user 2026-12-27).
+double CameraGameClock();
+void CameraFrameDone();   // the frame is drawn (before Present): the game gets its own camera back
 // The camera the world was last drawn with (game thread). False before there is one.
 bool CameraRead(CamPose& out);
 // While set, every frame the view camera is replaced by this pose (game thread). nullptr = the game's own again.
@@ -37,6 +41,11 @@ bool CameraView(CamView& out);
 struct RiderMask { float ground[4]; float other[4][4]; float otherUv[4][4]; };
 // The player's and the race's other riders' positions (world, in), player first; returns how many (up to max).
 int CameraRiderPositions(float (*out)[3], int max);
+// The same riders' game objects, player first.
+int CameraRiderObjects(void** out, int max);
+// The other riders' bikes in a race: place, in the air, what the rear wheel is on (TERRAIN_* - 10000; dirt if it can't be told).
+struct OtherRider { const void* id; float pos[3]; bool air; int terrain; float rear[3]; };   // rear: where its rear wheel stands
+int CameraOthers(OtherRider* out, int max);
 void CameraRiderMask(const CamView& cv, float aspect, RiderMask& m);
 // Horizontal forward / right directions of a pose (for moving the free camera).
 void CameraBasis(const CamPose& p, float fwd[3], float right[3]);
@@ -46,3 +55,5 @@ int CameraRideIndex();
 void CameraSetRideIndex(int idx);
 // Milliseconds since the 3D world was last drawn (none on loading screens; cutscenes draw it)
 unsigned long CameraMsSinceWorld();
+// Riding in the head camera: the rider's arms are shown, what is right at the camera is to be cut away.
+bool CameraFirstPerson();

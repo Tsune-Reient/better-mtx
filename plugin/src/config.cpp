@@ -217,12 +217,19 @@ static void LoadV1() {
 static void LoadV2() {
     g_cfg.windowMode = Lower(ReadStr("Display", "WindowMode", "windowed"));
     g_cfg.windowSize = Lower(ReadStr("Display", "WindowSize", "fit"));
+    g_cfg.renderWindow = Lower(ReadStr("Display", "RenderSize", "window")) != "full";
     g_cfg.gameBrightness = ReadI("Display", "GameBrightness", 135);
     g_cfg.uiBrightness = ReadI("Display", "UIBrightness", 110);
     g_cfg.buttonPrompts = Lower(ReadStr("Display", "ButtonPrompts", "auto"));
     g_cfg.uiKeep43 = ReadB("Display", "UI4x3", true);
+    g_cfg.metric = Lower(ReadStr("Display", "Units", "imperial")) == "metric";
     g_cfg.skipIntro = ReadB("Display", "SkipIntro", false);
     g_cfg.smoothEdges = ReadB("Display", "SmoothEdges", true);
+    g_cfg.realisticLighting = ReadB("Display", "RealisticLighting", true);
+    g_cfg.surfaceDetail = ReadB("Display", "SurfaceDetail", true);
+    g_cfg.sunRays = ReadB("Display", "SunRays", true);
+    g_cfg.groundFog = ReadB("Display", "GroundFog", true);
+    g_cfg.extraDirt = ReadB("Display", "ExtraDirt", true);
     g_cfg.vignette = std::clamp(ReadI("Display", "Vignette", 0), 0, 3);
     g_cfg.tracePad = ReadI("Debug", "TracePad", 0);                             // not written to the ini
     if (!g_cfg.tracePad) {   // or a BetterMTX-trace.txt next to the game (seconds inside, default 20): no settings save drops it
@@ -232,14 +239,21 @@ static void LoadV2() {
             fclose(t);
         }
     }
+    g_cfg.flipPresent = ReadB("Display", "FlipPresent", true);
     g_cfg.preciseFrameLimiter = ReadB("Display", "PreciseFrameLimiter", true);   // not written to the ini
 
     g_cfg.layout = Lower(ReadStr("Controls", "Layout", "triggers"));
     g_cfg.splitPlayers = ReadB("Controls", "SplitPlayers", false);
+    g_cfg.mapperWarning = ReadB("Controls", "MapperWarning", true);
     g_cfg.disconnectPopup = ReadB("Controls", "DisconnectPopup", true);
     g_cfg.stickDeadzone = ReadF("Controls", "StickDeadzone", 0.12f);
     g_cfg.triggerThreshold = ReadF("Controls", "TriggerThreshold", 0.20f);
     g_cfg.analogTriggers = ReadB("Controls", "AnalogTriggers", true);
+    g_cfg.gasStart = std::clamp(ReadF("Controls", "GasStart", 0.0f), 0.0f, 0.45f);
+    g_cfg.gasFull = std::clamp(ReadF("Controls", "GasFull", 1.0f), 0.5f, 1.0f);
+    g_cfg.brakeStart = std::clamp(ReadF("Controls", "BrakeStart", 0.0f), 0.0f, 0.45f);
+    g_cfg.brakeFull = std::clamp(ReadF("Controls", "BrakeFull", 1.0f), 0.5f, 1.0f);
+    g_cfg.joyCon2 = ReadB("Controls", "JoyCon2", false);
     g_cfg.gyroSteering = Lower(ReadStr("Controls", "Steering", "stick")) == "gyro";
     // GyroSensitivity 1..10 (a 1.5 test build wrote GyroAngle in degrees instead: converted to the nearest step)
     if (ReadStr("Controls", "GyroSensitivity", "?") == "?" && ReadStr("Controls", "GyroAngle", "?") != "?")
@@ -255,6 +269,8 @@ static void LoadV2() {
     g_cfg.engineRumble = ReadB("Vibration", "EngineBuzz", true);
     g_cfg.engineRumbleScale = ReadF("Vibration", "EngineBuzzStrength", 1.0f);
     g_cfg.engineIdle = ReadF("Vibration", "IdleBuzz", 0.0f);
+    g_cfg.steamHaptics = std::clamp((int)ReadF("Vibration", "SteamHaptics", 1.0f), 0, 2);
+    g_cfg.switchHdRumble = ReadB("Vibration", "SwitchHDRumble", true);
     g_cfg.groundRumble = ReadB("Vibration", "GroundRumble", true);
     g_cfg.brakeGrind = ReadB("Vibration", "BrakeGrind", true);
 
@@ -287,7 +303,10 @@ static void LoadV2() {
 
     g_cfg.fovOffset = std::clamp(ReadI("Camera", "FieldOfView", 0), -10, 30);
     g_cfg.extraCameras = ReadB("Camera", "ExtraCameras", true);
-    g_cfg.speedBlur = std::clamp(ReadI("Camera", "SpeedBlur", 2), 0, 3);
+    g_cfg.cameraMotion = std::clamp(ReadI("Camera", "CameraMotion", 5), 0, 10);
+    // 1.6: SpeedBlurAmount 0-10. A 1.5 file has SpeedBlur 0-3 instead: low = half, medium (and high) = 10
+    const int oldBlur = std::clamp(ReadI("Camera", "SpeedBlur", 2), 0, 3);
+    g_cfg.speedBlur = std::clamp(ReadI("Camera", "SpeedBlurAmount", oldBlur == 0 ? 0 : oldBlur == 1 ? 5 : 10), 0, 10);
     g_cfg.softShadows = std::clamp(ReadI("Camera", "SoftShadows", 1), 0, 2);
 
     g_cfg.discordEnable = ReadB("Discord", "Enable", true);
@@ -315,6 +334,12 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; Window size (windowed): fit = as large as fits your screen, 720p / 900p / 1080p / 1440p / 2160p, or a size\n"
         "; such as 1600x900. Drag the window edges to resize it; maximize fills the screen (black bars if needed)\n"
         "WindowSize=" + c.windowSize + "\n"
+        "; In a window smaller than the game's resolution: window = drawn at the window's size, much faster; full = drawn\n"
+        "; at the full resolution and shrunk, a little smoother, and photo mode saves larger pictures. Used at the next start\n"
+        "RenderSize=" + std::string(c.renderWindow ? "window" : "full") + "\n"
+        "; 1 = windowed and borderless are shown without Windows copying every picture. 0 = the older way, if a window flickers or\n"
+        "; stays black. Used at the next start\n"
+        "FlipPresent=" + std::to_string((int)c.flipPresent) + "\n"
         "; Brightness in percent, 50-150 (100 = normal). Game = the 3D world, UI = menus, HUD and text.\n"
         "GameBrightness=" + std::to_string(c.gameBrightness) + "\n"
         "UIBrightness=" + std::to_string(c.uiBrightness) + "\n"
@@ -325,10 +350,23 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; 1 = menus, HUD and text keep their 4:3 shape in the middle of a wide screen (the 3D world and\n"
         ";     full-screen backgrounds still fill it); 0 = stretched to the whole width like the original\n"
         "UI4x3=" + B(c.uiKeep43) + "\n"
+        "; Speed and trick distances: imperial (mph, feet) or metric (km/h, metres)\n"
+        "Units=" + std::string(c.metric ? "metric" : "imperial") + "\n"
         "; 1 = skip the logo and intro movies when the game starts (straight to the main menu)\n"
         "SkipIntro=" + B(c.skipIntro) + "\n"
         "; 1 = smooth the jagged edges of the 3D world (anti-aliasing; menus and text stay sharp)\n"
         "SmoothEdges=" + B(c.smoothEdges) + "\n"
+        "; 1 = better lighting: highlights and reflections on bikes, helmets and pads, light and shade on the ground, water,\n"
+        ";     and light and air made for each place. 0 = classic: the light the game came with\n"
+        "RealisticLighting=" + B(c.realisticLighting) + "\n"
+        "; 1 = bumps, shine and metal on the world's and the riders' surfaces, worked out from their textures (needs RealisticLighting=1)\n"
+        "SurfaceDetail=" + B(c.surfaceDetail) + "\n"
+        "; 1 = sun rays and lens flares around the sun (needs RealisticLighting=1)\n"
+        "SunRays=" + B(c.sunRays) + "\n"
+        "; Mist and hanging dust close to the ground, where a place has it and where bikes ride (part of RealisticLighting).\n"
+        "GroundFog=" + B(c.groundFog) + "\n"
+        "; 1 = more dirt and dust from the rear wheel and from landings\n"
+        "ExtraDirt=" + B(c.extraDirt) + "\n"
         "; Darker edges while riding, for a focused look: 0 off, 1 sides, 2 top (as in GTA VI), 3 both\n"
         "Vignette=" + std::to_string(c.vignette) + "\n\n"
         "[Camera]\n"
@@ -336,9 +374,11 @@ static bool WriteIni(const Config& c = g_cfg) {
         "FieldOfView=" + std::to_string(c.fovOffset) + "\n"
         "; 1 = Select (change camera) also goes through extra distances: close, far and high chase cameras\n"
         "ExtraCameras=" + B(c.extraCameras) + "\n"
+        "; The camera moves a little with the bike: leaning, landings, gas and brakes (0 = off, 5 = normal, 10 = twice as much)\n"
+        "CameraMotion=" + std::to_string(c.cameraMotion) + "\n"
         "; Speed blur while riding: the world streaks past with your speed, the rider stays sharp\n"
-        "; (0 = off, 1 = low, 2 = medium, 3 = high)\n"
-        "SpeedBlur=" + std::to_string(c.speedBlur) + "\n"
+        "; (0 = off, 1 = a hint, 10 = full)\n"
+        "SpeedBlurAmount=" + std::to_string(c.speedBlur) + "\n"
         "; Soft edges on the rider's shadow instead of the blocky original (0 = off, 1 = soft, 2 = softer)\n"
         "SoftShadows=" + std::to_string(c.softShadows) + "\n\n"
         "; ---------------- All controllers ----------------\n"
@@ -353,18 +393,27 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; 1 = when the controller you play with disconnects, the game pauses with a warning until you reconnect one\n"
         ";     (any button) or press a key to go on with the keyboard and mouse\n"
         "DisconnectPopup=" + B(c.disconnectPopup) + "\n"
+        "; 1 = a warning in the menus when a controller mapper is at work (DS4Windows, DSX, Steam Input, reWASD, ...)\n"
+        "MapperWarning=" + B(c.mapperWarning) + "\n"
         "StickDeadzone=" + F(c.stickDeadzone) + "\n"
         "TriggerThreshold=" + F(c.triggerThreshold) + "\n"
         "; Part throttle and braking: how far you pull the gas / brake trigger sets how much (light = gentle, full\n"
         ";     near the end of the travel; also lowers top speed). 0 = any pull past TriggerThreshold is full, like a button\n"
         "AnalogTriggers=" + B(c.analogTriggers) + "\n"
+        "; Trigger calibration, any controller: the part of the pull that counts, gas = RT / R2, brake = LT / L2.\n"
+        "; Start 0.00-0.45 = nothing up to here; Full 0.50-1.00 = all the way from here on (0.00 and 1.00 = as it comes)\n"
+        "GasStart=" + F(c.gasStart) + "\nGasFull=" + F(c.gasFull) + "\n"
+        "BrakeStart=" + F(c.brakeStart) + "\nBrakeFull=" + F(c.brakeFull) + "\n"
         "; stick = steer with the left stick; gyro = also steer by turning the controller like a steering wheel\n"
         ";     (DualShock 4, DualSense and other controllers with motion sensors; the stick keeps working too)\n"
         "Steering=" + std::string(c.gyroSteering ? "gyro" : "stick") + "\n"
         "; Gyro sensitivity 1-10: higher = less turning for full lock (1 = 60 degrees, 6 = 35, 10 = 15)\n"
         "GyroSensitivity=" + std::to_string(c.gyroSensitivity) + "\n"
         "; Degrees around level that do nothing (small wobbles of your hands)\n"
-        "GyroDeadzone=" + std::to_string((int)std::lround(c.gyroDeadzone)) + "\n\n"
+        "GyroDeadzone=" + std::to_string((int)std::lround(c.gyroDeadzone)) + "\n"
+        "; Joy-Con 2 (Switch 2), left and right together, over Bluetooth: 1 = look for them. Start the game, then hold the\n"
+        "; sync button on both until they connect. Experimental; Windows 10 or newer\n"
+        "JoyCon2=" + B(c.joyCon2) + "\n\n"
         "[Vibration]\n"
         "; Grip motors: crashes, landings and other game rumble\n"
         "Rumble=" + B(c.rumble) + "\n"
@@ -377,6 +426,12 @@ static bool WriteIni(const Config& c = g_cfg) {
         "IdleBuzz=" + F(c.engineIdle) + "\n"
         "; Controllers without trigger motors (generic, Switch, Xbox 360): bumps, ground and landings on the big motor\n"
         "GroundRumble=" + B(c.groundRumble) + "\n"
+        "; Nintendo Switch Pro Controller and paired Joy-Cons: HD Rumble, the engine in the right grip and the front wheel and\n"
+        "; brake in the left; 0 = plain rumble\n"
+        "SwitchHDRumble=" + B(c.switchHdRumble) + "\n"
+        "; Steam Controllers: 1 = the engine in the right grip, front wheel and brake in the left (the 2015 one: in its trackpads);\n"
+        "; 2 = on the 2026 one also an engine tone on the right trackpad (experimental); 0 = plain rumble (2015: none)\n"
+        "SteamHaptics=" + std::to_string(c.steamHaptics) + "\n"
         "; Brakes grind: Xbox One/Series in the brake trigger, controllers without trigger motors on the big motor\n"
         "BrakeGrind=" + B(c.brakeGrind) + "\n\n"
         "; ---------------- Xbox One / Series controllers ----------------\n"
@@ -488,7 +543,8 @@ SettingsResult LoadConfig(const std::string& gameDir) {
     // (values kept, nothing else changes).
     else if (result == SettingsResult::Existing &&
              (ReadStr("Display", "SkipIntro", "?") == "?" || ReadStr("Controls", "Steering", "?") == "?" ||
-              ReadStr("Controls", "GyroSensitivity", "?") == "?" || ReadStr("Camera", "FieldOfView", "?") == "?") &&
+              ReadStr("Controls", "GyroSensitivity", "?") == "?" || ReadStr("Camera", "FieldOfView", "?") == "?" ||
+              ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?") &&
              WriteIni())
         Log("config: added the new options to " BMTX_FILE ".ini, values kept");
     ApplyLayout();

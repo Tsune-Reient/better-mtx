@@ -1,0 +1,27 @@
+#pragma once
+#include <d3d9.h>
+
+// Surface Detail ([Display] SurfaceDetail, 1.6, part of Lighting: Better; user 2026-12-27: "displacement/normal and roughness maps (generated
+// auto so it can be cross compat with mods) on some textures ... not only the environment ... the character and its cosmetics too. metallic
+// maps as well for metal structures and structures that should show a sheen of light"). See surface.cpp.
+bool SurfaceOn();                                   // this world's draws have it
+void SurfaceWorldBegin(IDirect3DDevice9* d);        // after LightingWorldBegin
+void SurfaceWorldEnd(IDirect3DDevice9* d);
+// Before the game's own indexed draw: our shader in place of the game's, with the maps of the draw's textures. False: the game's own stays.
+bool SurfaceWorld(IDirect3DDevice9* d, const unsigned char* mesh);
+// a rider's or bike's part and the light it stands in
+struct SurfacePart {
+    float sun, reflect, rim, bump; float sunCol[3], sky[3];
+    bool bike = false;
+    float coat = 0, smooth = 0.4f;                       // a clear coat; how smooth (the bike's: from each texture)
+    float ground[3] = {};                                // the light the ground sends back
+    float mud = 0, wet = 0, mudCol[3] = {0.4f, 0.3f, 0.2f};   // on the bike (dirt.h)
+    float byTexture = 0;                                 // how much the mud's pattern goes by the texture: a wheel's, the rider's
+    float space[3][4] = {};                              // view space -> the mud's pattern (u, v) and how low down (cSfBike)
+};
+bool SurfaceRider(IDirect3DDevice9* d, const SurfacePart& part);
+void SurfaceDrop(IDirect3DDevice9* d);              // before any other draw: the game's shader again
+void SurfaceRelease();                              // device reset
+
+void SurfaceProbe(IDirect3DDevice9* d, const unsigned char* mesh, unsigned prims, bool world, bool rider);   // background test matprobe=N
+void SurfaceProbeEnd();

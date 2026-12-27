@@ -20,6 +20,8 @@
 #include "names.h"
 #include "pads.h"
 #include "patches.h"
+#include "units.h"
+#include "photo_engine.h"
 
 namespace {
 
@@ -70,6 +72,13 @@ int IndexOf(const char* const* list, int n, const std::string& s) {
 int PctGet(bool on, float scale) { return on ? std::clamp((int)std::lround(scale * 10.0f), 1, 15) : 0; }
 void PctSet(int v, bool& on, float& scale) { on = v > 0; if (v > 0) scale = v / 10.0f; }
 int LevelGet(float level) { return std::clamp((int)std::lround(level * 10.0f), 0, 15); }   // 0 = Off .. 1.5
+int StartGet(float v) { return std::clamp((int)std::lround(v * 20.0f), 0, 9); }
+int FullGet(float v) { return std::clamp((int)std::lround((v - 0.5f) * 20.0f), 0, 10); }
+int NowGet(bool gas) {   // the live readings, with the values on the page (0..20 = 0..100 %)
+    const PadState s = PadsGet(0);
+    const float v = gas ? TriggerRange(s.rtRaw, g_edit.gasStart, g_edit.gasFull) : TriggerRange(s.ltRaw, g_edit.brakeStart, g_edit.brakeFull);
+    return std::clamp((int)std::lround(v * 20.0f), 0, 20);
+}
 int ColourGet(unsigned c) {
     for (int i = 0; i < 9; ++i)
         if (kColours[i] == c) return i;
@@ -90,10 +99,14 @@ Opt g_opts[] = {
     {"window_mode", 3, [] { return IndexOf(kWindow, 3, g_edit.windowMode); }, [](int v) { g_edit.windowMode = kWindow[v]; }},
     {"window_size", 7, [] { for (int i = 0; i < 6; ++i) if (g_edit.windowSize == kWinSize[i]) return i; return 6; },
      [](int v) { g_edit.windowSize = v < 6 ? kWinSize[v] : g_customSize.empty() ? std::string("fit") : g_customSize; }},
+    {"render_size", 2, [] { return g_edit.renderWindow ? 0 : 1; }, [](int v) { g_edit.renderWindow = v == 0; }},   // at the next start
     {"button_icons", 4, [] { return IndexOf(kPrompts, 4, g_edit.buttonPrompts); }, [](int v) { g_edit.buttonPrompts = kPrompts[v]; }},
     {"stretch_ui", 2, [] { return g_edit.uiKeep43 ? 0 : 1; }, [](int v) { g_edit.uiKeep43 = v == 0; }},
     {"discord", 2, [] { return g_edit.discordEnable ? 1 : 0; },
      [](int v) { g_edit.discordEnable = v != 0; }},
+    {"units", 2, [] { return g_edit.metric ? 1 : 0; }, [](int v) { g_edit.metric = v != 0; }},
+    {"alert_lost", 2, [] { return g_edit.disconnectPopup ? 1 : 0; }, [](int v) { g_edit.disconnectPopup = v != 0; }},
+    {"alert_apps", 2, [] { return g_edit.mapperWarning ? 1 : 0; }, [](int v) { g_edit.mapperWarning = v != 0; }},
     {"skip_intro", 2, [] { return g_edit.skipIntro ? 1 : 0; }, [](int v) { g_edit.skipIntro = v != 0; }},
     // Controls
     {"layout", 3, [] { return IndexOf(kLayout, 3, g_edit.layout); }, [](int v) { g_edit.layout = kLayout[v]; }},
@@ -102,6 +115,13 @@ Opt g_opts[] = {
      [](int v) { g_edit.stickDeadzone = v * 0.02f; }},
     {"trigger_point", 10, [] { return std::clamp((int)std::lround(g_edit.triggerThreshold * 20.0f) - 1, 0, 9); },
      [](int v) { g_edit.triggerThreshold = (v + 1) * 0.05f; }},
+    // Trigger Calibration: percent of the pull, steps of 5 (Start 0..45, Full 50..100)
+    {"gas_start", 10, [] { return StartGet(g_edit.gasStart); }, [](int v) { g_edit.gasStart = v * 0.05f; }},
+    {"gas_full", 11, [] { return FullGet(g_edit.gasFull); }, [](int v) { g_edit.gasFull = 0.5f + v * 0.05f; }},
+    {"brake_start", 10, [] { return StartGet(g_edit.brakeStart); }, [](int v) { g_edit.brakeStart = v * 0.05f; }},
+    {"brake_full", 11, [] { return FullGet(g_edit.brakeFull); }, [](int v) { g_edit.brakeFull = 0.5f + v * 0.05f; }},
+    {"gas_now", 21, [] { return NowGet(true); }, [](int) {}},
+    {"brake_now", 21, [] { return NowGet(false); }, [](int) {}},
     {"analog_triggers", 2, [] { return g_edit.analogTriggers ? 1 : 0; }, [](int v) { g_edit.analogTriggers = v != 0; }},
     {"steering", 2, [] { return g_edit.gyroSteering ? 1 : 0; }, [](int v) { g_edit.gyroSteering = v != 0; }},
     {"gyro_sensitivity", 10, [] { return std::clamp(g_edit.gyroSensitivity - 1, 0, 9); },   // 1..10
@@ -109,12 +129,17 @@ Opt g_opts[] = {
     // Camera
     {"field_of_view", 9, [] { return std::clamp(g_edit.fovOffset / 5 + 2, 0, 8); }, [](int v) { g_edit.fovOffset = (v - 2) * 5; }},
     {"extra_cameras", 2, [] { return g_edit.extraCameras ? 1 : 0; }, [](int v) { g_edit.extraCameras = v != 0; }},
+    {"camera_motion", 11, [] { return std::clamp(g_edit.cameraMotion, 0, 10); }, [](int v) { g_edit.cameraMotion = v; }},
     // Advanced Display: on / off; the ini keeps the levels (SpeedBlur 1-3, SoftShadows 1-2) for whoever wants them
-    {"speed_blur", 2, [] { return g_edit.speedBlur > 0 ? 1 : 0; },
-     [](int v) { g_edit.speedBlur = v ? (g_edit.speedBlur > 0 ? g_edit.speedBlur : 2) : 0; }},
+    {"speed_blur", 11, [] { return std::clamp(g_edit.speedBlur, 0, 10); }, [](int v) { g_edit.speedBlur = v; }},   // Off, 1..10
     {"soft_shadows", 2, [] { return g_edit.softShadows > 0 ? 1 : 0; },
      [](int v) { g_edit.softShadows = v ? (g_edit.softShadows > 0 ? g_edit.softShadows : 1) : 0; }},
     {"smooth_edges", 2, [] { return g_edit.smoothEdges ? 1 : 0; }, [](int v) { g_edit.smoothEdges = v != 0; }},
+    {"real_lighting", 2, [] { return g_edit.realisticLighting ? 1 : 0; }, [](int v) { g_edit.realisticLighting = v != 0; }},
+    {"surface_detail", 2, [] { return g_edit.surfaceDetail ? 1 : 0; }, [](int v) { g_edit.surfaceDetail = v != 0; }},
+    {"sun_rays", 2, [] { return g_edit.sunRays ? 1 : 0; }, [](int v) { g_edit.sunRays = v != 0; }},
+    {"ground_fog", 2, [] { return g_edit.groundFog ? 1 : 0; }, [](int v) { g_edit.groundFog = v != 0; }},
+    {"extra_dirt", 2, [] { return g_edit.extraDirt ? 1 : 0; }, [](int v) { g_edit.extraDirt = v != 0; }},
     {"vignette", 4, [] { return std::clamp(g_edit.vignette, 0, 3); }, [](int v) { g_edit.vignette = v; }},
     // Vibration
     {"game_rumble", 16, [] { return PctGet(g_edit.rumble, g_edit.rumbleScale); }, [](int v) { PctSet(v, g_edit.rumble, g_edit.rumbleScale); }},
@@ -173,6 +198,11 @@ void SettingsInit() {
     ResetEdit();
 }
 
+void SettingsMapperWarningOff() {
+    g_cfg.mapperWarning = g_edit.mapperWarning = false;
+    SettingsSave();
+}
+
 void SettingsSave() {
     if (!g_ready) return;
     if (!SaveConfig(g_cfg)) Log("settings menu: could not save " BMTX_FILE ".ini");
@@ -213,8 +243,10 @@ static DWORD g_menuClosedAt = 0;
 // after pressing done or quitting"): Done / Back to another page, Start to the pause menu, the menus closed. Before,
 // moving between our own pages kept the changes pending (a list of page titles, out of date after the rename).
 static bool g_exiting = false;
+static bool g_triggerPage = false;   // Trigger Calibration is open: its readings follow the triggers
 void SettingsMenuTitle(const std::string& title) {
     g_menuOpen = !title.empty();
+    g_triggerPage = title == "Trigger Calibration";
     if (!g_menuOpen) g_menuClosedAt = GetTickCount();
     if (g_dirty) {
         Log("settings menu: page left for '%s', applying", g_menuOpen ? title.c_str() : "(menus closed)");
@@ -231,6 +263,12 @@ void SettingsExit() {
 }
 
 void SettingsPoll() {
+    static int gasWas = -1, brakeWas = -1;
+    if (!g_triggerPage) gasWas = brakeWas = -1;
+    else if (const int gas = NowGet(true), brake = NowGet(false); gas != gasWas || brake != brakeWas) {
+        gasWas = gas; brakeWas = brake;
+        EngineRunScript("mtxe_refresh_triggers");
+    }
     if (g_dirty && !g_menuOpen && GetTickCount() - g_menuClosedAt > 1000) {
         Log("settings menu: menus closed, applying");
         MTXE_ApplySettings(nullptr, nullptr);
@@ -257,11 +295,17 @@ bool __cdecl MTXE_ApplySettings(void* /*params*/, void* /*script*/) {
     std::string windowWas = c.windowMode, promptsWas = c.buttonPrompts;
     set(c.windowMode, e.windowMode);
     if (live && c.windowMode != windowWas) DisplaySetMode(c.windowMode);   // a window move now, or a reset next frame
+    set(c.renderWindow, e.renderWindow);
     set(c.windowSize, e.windowSize);
     if (live) DisplaySetWindowSize(c.windowSize);
     set(c.buttonPrompts, e.buttonPrompts);
     if (live && c.buttonPrompts != promptsWas) ApplyButtonPrompts();       // icons <-> key names; the font follows
+    const bool metricWas = c.metric;
+    set(c.metric, e.metric);
+    if (live && c.metric != metricWas) UnitsApply();
     set(c.skipIntro, e.skipIntro);   // used at the next start (was missing until 1.5: the switch never saved)
+    set(c.disconnectPopup, e.disconnectPopup);   // read live by unplug.cpp / mapper.cpp
+    set(c.mapperWarning, e.mapperWarning);
     // Controls
     std::string layoutWas = c.layout;
     set(c.layout, e.layout);
@@ -269,15 +313,23 @@ bool __cdecl MTXE_ApplySettings(void* /*params*/, void* /*script*/) {
     set(c.splitPlayers, e.splitPlayers);   // read live by the controller thread and the pad hook
     set(c.stickDeadzone, e.stickDeadzone);
     set(c.triggerThreshold, e.triggerThreshold);
+    set(c.gasStart, e.gasStart); set(c.gasFull, e.gasFull);   // read live by the controller thread
+    set(c.brakeStart, e.brakeStart); set(c.brakeFull, e.brakeFull);
     set(c.analogTriggers, e.analogTriggers);
     set(c.gyroSteering, e.gyroSteering);   // the controller thread switches the motion sensors to match
     set(c.gyroSensitivity, e.gyroSensitivity);
     // Camera (read live by camera.cpp)
     set(c.fovOffset, e.fovOffset);
     set(c.extraCameras, e.extraCameras);
+    set(c.cameraMotion, e.cameraMotion);
     set(c.speedBlur, e.speedBlur);   // read live by ride_blur.cpp
     set(c.softShadows, e.softShadows);   // read live by shadows.cpp
     set(c.smoothEdges, e.smoothEdges);   // read live by photo_fx.cpp
+    set(c.realisticLighting, e.realisticLighting);   // read live by lighting.cpp
+    set(c.surfaceDetail, e.surfaceDetail);   // read live by surface.cpp
+    set(c.sunRays, e.sunRays);           // read live by sun.cpp
+    set(c.groundFog, e.groundFog);       // read live by fog.cpp
+    set(c.extraDirt, e.extraDirt);       // read live by dirt.cpp
     set(c.vignette, e.vignette);         // read live by vignette.cpp
     // Vibration
     set(c.rumble, e.rumble); set(c.rumbleScale, e.rumbleScale);

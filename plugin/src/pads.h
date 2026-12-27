@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+#include "mapper_scan.h"
+
 // Virtual device layout presented to the game (DIJOYSTATE2):
 //   lX/lY = left stick, lRx/lRy = right stick, lZ/lRz = LT/RT (also buttons 6/7), POV = d-pad.
 enum VirtualButton {
@@ -17,13 +19,17 @@ struct PadState {
     bool connected = false;
     PadKind kind = PadKind::None;
     float lx = 0, ly = 0, rx = 0, ry = 0;   // -1..1, +y = down (DirectInput convention)
-    float lt = 0, rt = 0;                   // 0..1
+    float lt = 0, rt = 0;                   // 0..1, calibrated
+    float ltRaw = 0, rtRaw = 0;             // as the controller sends them (Trigger Calibration page)
     uint32_t buttons = 0;                   // bit per VirtualButton
     // Motion sensors ([Controls] GyroSteering on and the controller has them): how far the controller is
     // turned like a steering wheel, in degrees from level; + = right side down (steer right).
     bool tiltValid = false;
     float tilt = 0;
 };
+
+// Trigger calibration ([Controls] GasStart ..): the part of the pull between start and full, stretched to 0..1.
+float TriggerRange(float raw, float start, float full);
 
 constexpr int kMaxPlayers = 2;
 
@@ -46,6 +52,9 @@ struct PadsLost {
 };
 PadsLost PadsLastLost();
 int PadsConnectedCount();
+// What the connected controllers tell about controller mappers (mapper.cpp).
+MapperPads PadsMapperSigns();
+void PadsLookAgain();   // a controller another program held is free (sdl_rescan.h)
 
 // Gyro steering: left stick value (-1..1) for a controller tilt in degrees ([Controls] GyroSensitivity / GyroDeadzone).
 float GyroSteerValue(float tiltDegrees);

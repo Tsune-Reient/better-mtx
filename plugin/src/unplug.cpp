@@ -14,6 +14,7 @@
 #include "config.h"
 #include "keys.h"
 #include "log.h"
+#include "mapper.h"
 #include "pads.h"
 #include "photo_mode.h"
 
@@ -82,7 +83,7 @@ void UnplugPoll() {
         else if (!g_open) { g_pending = true; Log("controller disconnected: popup"); }
     }
     if (g_pending && PadsConnectedCount() > 0 && !g_cfg.splitPlayers) { g_pending = false; Log("controller back before the popup"); }
-    if (g_pending && GlobalInt(kAllowed, 0)) {
+    if (g_pending && !MapperOpen() && GlobalInt(kAllowed, 0)) {   // one box at a time
         g_pending = false;
         g_open = true;
         g_openedAt = now;

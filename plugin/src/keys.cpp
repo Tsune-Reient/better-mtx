@@ -31,6 +31,7 @@ void ClearAll() {
 POINT g_last{};
 bool g_lastValid = false;
 int g_dx = 0, g_dy = 0, g_wheel = 0;
+unsigned g_lefts = 0, g_rights = 0;   // presses: a click shorter than a frame still counts
 
 LRESULT CALLBACK GetMsgHook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE) {
@@ -45,9 +46,9 @@ LRESULT CALLBACK GetMsgHook(int code, WPARAM wp, LPARAM lp) {
         switch (m->message) {
         case WM_KEYDOWN: case WM_SYSKEYDOWN: Set((int)m->wParam, true); break;
         case WM_KEYUP: case WM_SYSKEYUP: Set((int)m->wParam, false); break;
-        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: Set(VK_LBUTTON, true); break;
+        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: Set(VK_LBUTTON, true); ++g_lefts; break;
         case WM_LBUTTONUP: Set(VK_LBUTTON, false); break;
-        case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: Set(VK_RBUTTON, true); break;
+        case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: Set(VK_RBUTTON, true); ++g_rights; break;
         case WM_RBUTTONUP: Set(VK_RBUTTON, false); break;
         case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: Set(VK_MBUTTON, true); break;
         case WM_MBUTTONUP: Set(VK_MBUTTON, false); break;
@@ -97,6 +98,11 @@ bool KeyHeld(int vk) { return KeysFront() && KeyDown(vk); }
 void KeysTakeMouse(int& dx, int& dy, int& wheel) {
     dx = g_dx; dy = g_dy; wheel = g_wheel;
     g_dx = g_dy = g_wheel = 0;
+}
+
+bool KeysMouse(POINT& p, unsigned& left, unsigned& right) {
+    p = g_last; left = g_lefts; right = g_rights;
+    return g_lastValid;
 }
 
 void KeysMouseRecenter(int x, int y) {

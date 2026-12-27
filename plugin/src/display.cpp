@@ -13,7 +13,11 @@
 // TestCooperativeLevel (device vtable slot 3) report D3DERR_DEVICENOTRESET once. The game's handler (0x422890,
 // called from the main loop) then releases its video memory, calls Reset with its parameters at 0x765520 (our
 // ResetHook switches them) and restores everything.
+#include "gpu_prof.h"
 #include "display.h"
+#include "flip.h"
+#include "brightness.h"
+#include "camera.h"
 
 #include <windows.h>
 #include <d3d9.h>
@@ -27,9 +31,11 @@
 
 #include "config.h"
 #include "keys.h"
+#include "mouse.h"
 #include "log.h"
 #include "patches.h"
 #include "perf.h"
+#include "precise_wait.h"
 #include "photo_mode.h"
 #include "ride_blur.h"
 #include "settings_menu.h"
@@ -80,6 +86,7 @@ void PatchVtbl(void* obj, int slot, void* fn, void** orig) {
     VirtualProtect(&vt[slot], sizeof(void*), old, &old);
 }
 
+bool g_plainBuffers = false;   // the card refused the spare pictures: the game's own count
 void Adjust(D3DPRESENT_PARAMETERS* pp, HWND focus) {
     if (!pp) return;
     HWND w = pp->hDeviceWindow ? pp->hDeviceWindow : focus;
@@ -88,8 +95,24 @@ void Adjust(D3DPRESENT_PARAMETERS* pp, HWND focus) {
     // Vsync in every mode. The game asks for DEFAULT (vsync, the runtime's coarse wait); ONE is the documented
     // "wait for every refresh" value. Vsync off tore in borderless (Windows shows a window covering the whole
     // screen directly, without the compositor: user 2026-12-19) and isn't offered.
-    if (g_cfg.preciseFrameLimiter && pp->PresentationInterval == D3DPRESENT_INTERVAL_DEFAULT)
-        pp->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+    // In a normal window it is the other way round (user 2026-12-27: "it stutters and im having immense dips"): Windows' compositor shows
+    // the window and it can't tear, but Present with ONE waited up to two refreshes more, 28 ms a frame on the average with the game's
+    // work at 4 ms: 30 fps. There Present doesn't wait; the 60 fps limiter paces it, in step with the screen (perf.cpp).
+    // Borderless had the same (user's log 2026-12-27: 30-45 fps, Present 20-28 ms with the card's work at 5-7). It goes through the compositor too
+    // now: its window is one row taller than the screen (PlaceWindow), so Windows doesn't show it directly and it can't tear.
+    static UINT own = pp->PresentationInterval;
+    if (g_cfg.preciseFrameLimiter && own == D3DPRESENT_INTERVAL_DEFAULT)
+        pp->PresentationInterval = g_mode != Mode::Fullscreen && !(g_test.on && g_test.oldSync) ? D3DPRESENT_INTERVAL_IMMEDIATE : D3DPRESENT_INTERVAL_ONE;
+    // Spare pictures: with one, Present waited up to 50 ms for the card to be done with it while the desktop or another program had the
+    // card. Measured with such a load: 50 of 600 pictures late with 1, 1-3 with 3 (and the even hand-over in perf.cpp).
+    static UINT ownCount = pp->BackBufferCount;
+    // Borderless and fullscreen too (user 2026-12-27: "when I do a race, the starting gave me frame slowdowns"): with one, a picture a
+    // millisecond late waited for the next refresh, and the game with it, so 17 ms of work made 33.
+    const UINT spare = g_mode != Mode::Fullscreen ? 3 : 2;
+    pp->BackBufferCount = g_cfg.preciseFrameLimiter && !g_plainBuffers && !(g_test.on && g_test.oldSync) ? std::max(spare, ownCount) : ownCount;
+    if (pp->BackBufferCount > 1) pp->SwapEffect = D3DSWAPEFFECT_DISCARD;   // (COPY allows only one)
+    if (g_test.on && g_test.backBuffers) pp->BackBufferCount = g_test.backBuffers;
+    if (g_test.on && g_test.cost) pp->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;   // cost=: as fast as it goes
     if (!pp->Windowed) g_fs = {pp->FullScreen_RefreshRateInHz, pp->BackBufferFormat, pp->SwapEffect, true};
     if (g_mode == Mode::Fullscreen) {
         if (pp->Windowed && g_fs.valid) {   // back from a window: the game's own values again
@@ -104,6 +127,13 @@ void Adjust(D3DPRESENT_PARAMETERS* pp, HWND focus) {
     pp->FullScreen_RefreshRateInHz = 0;
     pp->BackBufferFormat = D3DFMT_UNKNOWN;   // desktop format
     pp->SwapEffect = D3DSWAPEFFECT_DISCARD;
+    if (FlipOn()) {
+        pp->SwapEffect = D3DSWAPEFFECT_FLIPEX;
+        pp->BackBufferCount = std::max<UINT>(pp->BackBufferCount, 2);
+        pp->MultiSampleType = D3DMULTISAMPLE_NONE;
+        pp->MultiSampleQuality = 0;
+        pp->Flags &= ~(DWORD)D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+    }
 }
 
 // The game's WndProc minimizes the window when it loses focus and maximizes it when it gets focus back
@@ -114,6 +144,36 @@ BOOL WINAPI GameShowWindow(HWND hwnd, int cmd) {
     if (g_test.on) return TRUE;   // background test: the window stays where test.cpp put it
     if (g_mode != Mode::Fullscreen && (cmd == SW_MINIMIZE || cmd == SW_MAXIMIZE)) return TRUE;
     return ShowWindow(hwnd, cmd);
+}
+
+// The game sizes its window right after it has settled on the size it draws at (0x65FDCC x 0x65FDD0, the widescreen fix's) and before it
+// makes the device from that. User 2026-12-27: "i am having dips": they play in a 720p window, and the game drew 1920x1080 for it, more
+// than twice the pixels that can be seen. Drawing at the window's own size takes half the time (measured on their Radeon 610M: 5.5 ms
+// a frame instead of 11.6 with everything on) and needs no shrinking. [Display] RenderSize=full: as before.
+void WantedClient(UINT w, UINT h, int maxW, int maxH, int& cw, int& ch);
+constexpr DWORD kFrameStyle = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+BOOL WINAPI GameSizeWindow(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags) {
+    auto &w = *(volatile UINT*)0x65FDCC, &h = *(volatile UINT*)0x65FDD0;
+    // Borderless too (the picked WindowSize, stretched over the screen): user 2026-12-27: "borderless ran smoothly near 60", drawn at 720p
+    if (g_mode != Mode::Fullscreen && g_cfg.renderWindow && w >= 640 && h >= 360 && (!g_test.on || g_test.renderWindow)) {
+        MONITORINFO mi{sizeof mi};
+        RECT f{0, 0, 0, 0};
+        AdjustWindowRectEx(&f, kFrameStyle, FALSE, 0);
+        int cw = 0, ch = 0;
+        if (GetMonitorInfoA(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            if (g_mode == Mode::Borderless) WantedClient(w, h, mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top, cw, ch);
+            else WantedClient(w, h, mi.rcWork.right - mi.rcWork.left - (f.right - f.left), mi.rcWork.bottom - mi.rcWork.top - (f.bottom - f.top), cw, ch);
+            // never more than before, never under 640 x 360 (the menus' small print)
+            const double k = std::max(std::min((double)cw / w, (double)ch / h), std::max(640.0 / w, 360.0 / h));
+            if (k < 0.99) {
+                const UINT nw = ((UINT)std::lround(w * k) + 1) & ~1u, nh = ((UINT)std::lround(h * k) + 1) & ~1u;
+                Log("display: drawn at the window's size, %ux%u instead of %ux%u", nw, nh, w, h);
+                w = nw; h = nh;
+                cx = (int)nw; cy = (int)nh;
+            }
+        }
+    }
+    return SetWindowPos(hwnd, after, x, y, cx, cy, flags);
 }
 
 void FrameSize(HWND hwnd, int& fw, int& fh) {
@@ -203,9 +263,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_SETCURSOR && (HWND)wp == hwnd && inWindow) {
-        ShowPointer(windowed);
+        const bool pointer = windowed || MouseInMenu();   // borderless: in the menus, while the mouse is used (1.6)
+        ShowPointer(pointer);
         if (LOWORD(lp) != HTCLIENT) return DefWindowProcA(hwnd, msg, wp, lp);   // arrow / resize cursors on the frame
-        SetCursor(windowed ? LoadCursor(nullptr, IDC_ARROW) : nullptr);         // the game's class has no cursor
+        SetCursor(pointer ? LoadCursor(nullptr, IDC_ARROW) : nullptr);         // the game's class has no cursor
         return TRUE;
     }
     if (windowed) {
@@ -289,6 +350,8 @@ void WantedClient(UINT w, UINT h, int maxW, int maxH, int& cw, int& ch) {
     cw = std::max(1, (int)(pw * k)); ch = std::max(1, (int)(ph * k));
 }
 
+// borderless without the wait in Present: see Adjust
+bool OneRowMore() { return g_mode == Mode::Borderless && g_cfg.preciseFrameLimiter && !g_test.on && !FlipOn(); }
 // Size and style the game window for the chosen mode (back buffer w x h).
 void PlaceWindow(UINT w, UINT h) {
     if (g_mode == Mode::Fullscreen || !g_hwnd || !w || !h) return;
@@ -302,7 +365,7 @@ void PlaceWindow(UINT w, UINT h) {
         const RECT& m = mi.rcMonitor;
         SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
         SetWindowLongA(g_hwnd, GWL_EXSTYLE, ex);
-        SetWindowPos(g_hwnd, HWND_NOTOPMOST, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        SetWindowPos(g_hwnd, HWND_NOTOPMOST, m.left, m.top, m.right - m.left, m.bottom - m.top + (OneRowMore() ? 1 : 0), SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
         return;
     }
     const RECT& wa = mi.rcWork;
@@ -331,7 +394,7 @@ void TellPacing(const D3DPRESENT_PARAMETERS* pp) {
     const char* dev = mon && GetMonitorInfoA(mon, &mi) ? mi.szDevice : nullptr;
     unsigned hz = EnumDisplaySettingsA(dev, ENUM_CURRENT_SETTINGS, &dm) ? dm.dmDisplayFrequency : 0;
     if (!pp->Windowed && pp->FullScreen_RefreshRateInHz) hz = pp->FullScreen_RefreshRateInHz;
-    static bool vs = false, fs = false;
+    static bool vs = false, fs = true;
     static unsigned lastHz = ~0u;
     const bool vsync = pp->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE;
     const bool exclusive = !pp->Windowed;
@@ -342,9 +405,12 @@ void TellPacing(const D3DPRESENT_PARAMETERS* pp) {
     PerfSetDisplay(vsync, hz, exclusive);
 }
 
+IDirect3DQuery9* g_flush = nullptr;
 HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
     PhotoDeviceLost();   // its render targets live in the default pool: they must go before a reset
     RideBlurDeviceLost();
+    if (g_flush) { g_flush->Release(); g_flush = nullptr; }
+    ProfRelease();
     Adjust(pp, nullptr);
     if (pp && !pp->Windowed && g_hwnd) {   // exclusive fullscreen wants a plain popup window
         SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
@@ -352,6 +418,12 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
     }
     const bool fromFullscreen = g_fs.valid && pp && pp->Windowed && g_resetFrom == Mode::Fullscreen && g_secondReset == 0 && !g_afterFirst;
     HRESULT hr = g_reset(dev, pp);
+    if (FAILED(hr) && hr != D3DERR_DEVICELOST && pp && !g_plainBuffers && pp->BackBufferCount > 1) {
+        Log("display: %u back buffers refused (0x%08lX), the game's own count", pp->BackBufferCount, (unsigned long)hr);
+        g_plainBuffers = true;
+        Adjust(pp, nullptr);
+        hr = g_reset(dev, pp);
+    }
     g_afterFirst = false;
     if (SUCCEEDED(hr) && fromFullscreen) { g_secondReset = 3; g_afterFirst = true; }
     if (SUCCEEDED(hr)) g_resetFrom = g_mode;   // a later reset (alt-tab) isn't a switch from fullscreen
@@ -389,25 +461,62 @@ void PumpMessages();
 // emptied here too, on the game's thread, before the frame is shown.
 HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty);
 HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty) {
+    if (g_test.on) BrightnessTestPresent(dev);
+    if (g_test.on && g_test.modeAt) {
+        static int step = 0;
+        const int t = (int)((GetTickCount() - g_test.t0) / 1000);
+        static const char* const kModes[] = {"borderless", "fullscreen", "windowed", "fullscreen", "windowed"};
+        if (step < 5 && t >= g_test.modeAt + 4 * step) DisplaySetMode(kModes[step++]);
+    }
+    CameraFrameDone();
+    ProfFrame(dev);
     const int64_t t0 = PerfNow();
     HRESULT hr = PresentInner(dev, src, dst, wnd, dirty);
     PerfPresent(t0, PerfNow());
+    ProfMark(dev, "");
+    // The screen can be taken away without the window losing the focus (a change of mode: user 2026-12-27, windowed -> fullscreen). The
+    // game only looks for that after losing the focus and went on drawing into nothing: told here, it resets the device itself.
+    if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICENOTRESET) {
+        static int told = 0;
+        if (told < 20) { ++told; Log("display: the screen was taken away (0x%08lX), the game gets it back", (unsigned long)hr); }
+        *(volatile uint8_t*)0x765558 = 1;
+    }
     return hr;
 }
 HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty) {
-    if (g_mode != Mode::Fullscreen && g_hwnd) PumpMessages();
+    // fullscreen: only while the mouse is used in a menu
+    const int64_t m0 = PerfNow();
+    if ((g_mode != Mode::Fullscreen || MouseInMenu()) && g_hwnd) PumpMessages();
+    const int64_t m1 = PerfNow();
+    if (const int64_t at = PerfHandOver()) {
+        // the card starts on the frame now, not when Present is called
+        if (!g_flush && FAILED(dev->CreateQuery(D3DQUERYTYPE_EVENT, &g_flush))) g_flush = nullptr;
+        if (g_flush) { g_flush->Issue(D3DISSUE_END); g_flush->GetData(nullptr, 0, D3DGETDATA_FLUSH); }
+        PreciseWaitUntil(at);
+    }
+    PerfHandedOver(PerfNow(), m1 - m0);
+    if (g_mode == Mode::Borderless && !g_test.on) {   // the pointer comes and goes without the mouse moving (controller used)
+        static bool was = false;
+        if (const bool now = MouseInMenu(); now != was) { was = now; ShowPointer(now); if (now) SetCursor(LoadCursor(nullptr, IDC_ARROW)); }
+    }
 
     if (g_secondReset > 0 && --g_secondReset == 0 && g_mode != Mode::Fullscreen) {   // see g_secondReset
         Log("display: second reset after leaving fullscreen");
         g_forceReset = true;
         *(volatile uint8_t*)0x765558 = 1;
     }
+    if (FlipOn()) { g_dest = {}; return g_present(dev, nullptr, nullptr, nullptr, nullptr); }   // (always the whole client area)
     if (g_mode != Mode::Fullscreen && !src && !dst && !wnd && g_hwnd && g_bbW && g_bbH) {
         RECT c;
         if (GetClientRect(g_hwnd, &c) && c.right > 0 && c.bottom > 0) {
-            const int cw = c.right, ch = c.bottom;
+            const bool more = OneRowMore() && c.bottom > 1;
+            const int cw = c.right, ch = c.bottom - more;   // (the row below the screen isn't part of the picture)
             int w = cw, h = (int)std::lround(cw * (double)g_bbH / g_bbW);
             if (h > ch) { h = ch; w = (int)std::lround(ch * (double)g_bbW / g_bbH); }
+            if (more && cw - w <= 1 && ch - h <= 1) {
+                g_dest = {0, 0, cw, ch};
+                return g_present(dev, nullptr, &g_dest, nullptr, nullptr);
+            }
             if (cw - w > 1 || ch - h > 1) {
                 RECT d{(cw - w) / 2, (ch - h) / 2, (cw - w) / 2 + w, (ch - h) / 2 + h};
                 if (!EqualRect(&d, &g_dest) || ++g_barsAge > 30) { g_barsAge = 0; g_dest = d; PaintBars(c, d); }
@@ -423,14 +532,46 @@ HRESULT STDMETHODCALLTYPE CreateDeviceHook(IDirect3D9* d3d, UINT adapter, D3DDEV
                                            D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** out) {
     Adjust(pp, focus);
     if (g_mode != Mode::Fullscreen && pp) PlaceWindow(pp->BackBufferWidth, pp->BackBufferHeight);
-    HRESULT hr = g_createDevice(d3d, adapter, type, focus, flags, pp, out);
+    HRESULT hr = E_FAIL;
+    if (FlipOn()) {
+        IDirect3D9Ex* ex = nullptr;
+        IDirect3DDevice9Ex* dev = nullptr;
+        bool fits = !(g_test.on && g_test.flipBad);   // a screen of another shape needs bars at the sides, which flip can't do
+        MONITORINFO mi{sizeof mi};
+        if (g_mode == Mode::Borderless && pp && g_bbW && g_bbH && GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            const double w = mi.rcMonitor.right - mi.rcMonitor.left, h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+            if (std::fabs(w / h - (double)g_bbW / g_bbH) > 0.01) fits = false;
+        }
+        if (fits && g_mode != Mode::Fullscreen && SUCCEEDED(d3d->QueryInterface(__uuidof(IDirect3D9Ex), (void**)&ex)) && ex) {
+            hr = ex->CreateDeviceEx(adapter, type, focus, flags, pp, nullptr, &dev);
+            ex->Release();
+        }
+        if (SUCCEEDED(hr) && dev) { *out = dev; dev->SetMaximumFrameLatency(3); FlipInstall(dev); }
+        else { Log("display: no flip device (0x%08lX), the usual way", (unsigned long)hr); FlipFailed(); Adjust(pp, focus); PlaceWindow(g_bbW, g_bbH); }
+        if (!FlipOn()) if (IDirect3D9* plain = g_create9(D3D_SDK_VERSION)) {   // a 9Ex object's devices have no managed textures
+            hr = g_createDevice(plain, adapter, type, focus, flags, pp, out);
+            plain->Release();   // (the device keeps it)
+        }
+    }
+    if (!FlipOn() && FAILED(hr)) hr = g_createDevice(d3d, adapter, type, focus, flags, pp, out);
+    if (FAILED(hr) && pp && !g_plainBuffers && pp->BackBufferCount > 1) {
+        Log("display: %u back buffers refused (0x%08lX), the game's own count", pp->BackBufferCount, (unsigned long)hr);
+        g_plainBuffers = true;
+        Adjust(pp, focus);
+        hr = g_createDevice(d3d, adapter, type, focus, flags, pp, out);
+    }
     if (SUCCEEDED(hr) && out && *out) {
+        if (g_test.on && g_test.gpuPriority >= 0) {
+            using Set_t = LONG(APIENTRY*)(HANDLE, int);
+            auto set = (Set_t)GetProcAddress(GetModuleHandleA("gdi32.dll"), "D3DKMTSetProcessSchedulingPriorityClass");
+            Log("display: queue place %d: 0x%08lX", g_test.gpuPriority, set ? (unsigned long)set(GetCurrentProcess(), g_test.gpuPriority) : ~0ul);
+        }
         PatchVtbl(*out, 16, (void*)&ResetHook, (void**)&g_reset);
         PatchVtbl(*out, 3, (void*)&TclHook, (void**)&g_tcl);
         PatchVtbl(*out, 17, (void*)&PresentHook, (void**)&g_present);
         if (pp) {
-            Log("display: %s %ux%u, present interval 0x%X, %u back buffer(s)", ModeName(g_mode), pp->BackBufferWidth,
-                pp->BackBufferHeight, pp->PresentationInterval, pp->BackBufferCount);
+            Log("display: %s %ux%u, present interval 0x%X, %u back buffer(s)%s", ModeName(g_mode), pp->BackBufferWidth,
+                pp->BackBufferHeight, pp->PresentationInterval, pp->BackBufferCount, FlipOn() ? ", flip" : "");
             TellPacing(pp);
         }
     } else if (g_mode != Mode::Fullscreen) {
@@ -441,7 +582,10 @@ HRESULT STDMETHODCALLTYPE CreateDeviceHook(IDirect3D9* d3d, UINT adapter, D3DDEV
 
 IDirect3D9* WINAPI Create9Hook(UINT sdk) {
     if (!g_create9) g_create9 = *(Create9_t*)0x6162AC;   // thunk path: the IAT slot is bound by now
-    IDirect3D9* d3d = g_create9(sdk);
+    // a start in a window or borderless: the way without a copy (flip.cpp).
+    IDirect3D9* d3d = nullptr;
+    if (g_mode != Mode::Fullscreen && g_cfg.flipPresent && !(g_test.on && g_test.noFlip)) d3d = FlipCreate9(sdk);
+    if (!d3d) d3d = g_create9(sdk);
     if (d3d) PatchVtbl(d3d, 16, (void*)&CreateDeviceHook, (void**)&g_createDevice);
     return d3d;
 }
@@ -500,6 +644,15 @@ void InstallDisplayMode() {
         FlushInstructionCache(GetCurrentProcess(), (void*)site, 6);
         ++patched;
     }
+    if (!std::memcmp((void*)0x5B8E00, "\xFF\x15\xE4\x61\x61\x00", 6)) {   // call [SetWindowPos] with the new size
+        uint8_t b[6] = {0xE8, 0, 0, 0, 0, 0x90};
+        int32_t rel = (int32_t)((uintptr_t)&GameSizeWindow - (0x5B8E00 + 5));
+        std::memcpy(b + 1, &rel, 4);
+        VirtualProtect((void*)0x5B8E00, 6, PAGE_EXECUTE_READWRITE, &old);
+        std::memcpy((void*)0x5B8E00, b, 6);
+        VirtualProtect((void*)0x5B8E00, 6, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), (void*)0x5B8E00, 6);
+    } else Log("display: the size call's bytes differ, drawn at the full size");
     // Message loop 0x460FB0: mov eax,[0x79CC68]; sub esp,0x1C; push esi; mov esi,[0x6161FC] (PeekMessageA) -> jmp GamePump
     if (!std::memcmp((void*)0x460FB0, "\xA1\x68\xCC\x79\x00\x83\xEC\x1C\x56\x8B\x35\xFC\x61\x61\x00", 15)) {
         uint8_t b[5] = {0xE9, 0, 0, 0, 0};
@@ -511,18 +664,41 @@ void InstallDisplayMode() {
         FlushInstructionCache(GetCurrentProcess(), (void*)0x460FB0, 5);
     } else {
         Log("display: message loop bytes differ, left alone");
-    }    Log("display: %s mode requested, window size %s (window min/max calls patched: %d/3)", ModeName(g_mode), g_size.c_str(), patched);
+    }
+    Log("display: %s mode requested, window size %s (window min/max calls patched: %d/3)", ModeName(g_mode), g_size.c_str(), patched);
+}
+
+void DisplayPictureSize(unsigned& w, unsigned& h) { w = g_bbW; h = g_bbH; }
+bool DisplayExclusive() { return g_mode == Mode::Fullscreen; }
+bool DisplayToPicture(POINT p, float& u, float& v) {
+    RECT c;
+    if (!g_hwnd || !ScreenToClient(g_hwnd, &p) || !GetClientRect(g_hwnd, &c)) return false;
+    if (g_mode != Mode::Fullscreen && g_dest.right > g_dest.left) c = g_dest;   // letterboxed
+    if (c.right <= c.left || c.bottom <= c.top) return false;
+    u = (float)(p.x - c.left) / (c.right - c.left);
+    v = (float)(p.y - c.top) / (c.bottom - c.top);
+    return u >= 0 && u < 1 && v >= 0 && v < 1;
 }
 
 void DisplaySetMode(const std::string& m) {
     Mode want = m == "windowed" ? Mode::Windowed : m == "borderless" ? Mode::Borderless : Mode::Fullscreen;
+    // Drawn smaller than the screen: exclusive fullscreen would change the screen's resolution in the middle of the game, and the screen was
+    // lost for good (user 2026-12-27: "fullscreen just crashed"). The whole screen without a border now, real fullscreen from the next start.
+    if (want == Mode::Fullscreen) {
+        MONITORINFO mi{sizeof mi};
+        const bool known = g_hwnd && GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+        if (g_test.on || FlipOn() || (known && g_bbW && (int)g_bbW < mi.rcMonitor.right - mi.rcMonitor.left)) {
+            Log("display: %s: borderless now, fullscreen from the next start", FlipOn() ? "a window's device" : "drawn smaller than the screen");
+            want = Mode::Borderless;
+        }
+    }
     if (want == g_mode) return;
     if (!g_reset || !g_tcl || !g_hwnd) { Log("display: no device hooks, %s mode after a restart", m.c_str()); return; }
     Mode was = g_mode;
     g_mode = want;
     ShowPointer(want == Mode::Windowed);
     CheckFocusSoon();
-    if (was != Mode::Fullscreen && want != Mode::Fullscreen) {   // window <-> borderless: no reset needed
+    if (was != Mode::Fullscreen && want != Mode::Fullscreen && !g_cfg.preciseFrameLimiter) {   // window <-> borderless: no reset needed
         PlaceWindow(g_bbW, g_bbH);
         Log("display: now %s", ModeName(want));
         return;

@@ -21,7 +21,9 @@
 //    the head camera; 1 and 2 are the game's; 3.. are ours: loaded as preset 1, then distance / height / angle are
 //    replaced (component +0x270 zero_dist m, +0x280 max_dist m, +0x284 up_bike_dist inches, +0x28C x_angle,
 //    +0x290 whoop_x_angle).
+#include "gpu_prof.h"
 #include "camera.h"
+#include "arms.h"
 
 #include <windows.h>
 
@@ -32,18 +34,25 @@
 
 #include <d3d9.h>
 
+#include "brightness.h"
 #include "config.h"
 #include "log.h"
 #include "photo_fx.h"
+#include "lighting.h"
+#include "dirt.h"
 #include "ride_blur.h"
 #include "photo_mode.h"
 #include "terrain.h"
 #include "rider_mask.h"
+#include "patches.h"
+#include "photo_engine.h"
 #include "test.h"
 
 namespace {
 
 constexpr float kPi = 3.14159265f;
+float CameraMotionAmount() { return g_test.on && g_test.camMotion >= 0 ? g_test.camMotion / 5.0f : g_cfg.cameraMotion / 5.0f; }   // 0 off, 1 as made
+bool CameraMotionOn() { return CameraMotionAmount() > 0; }
 
 bool Matches(uintptr_t a, const char* b, size_t n) { return !std::memcmp((void*)a, b, n); }
 void Write(uintptr_t a, const void* d, size_t n) {
@@ -111,23 +120,219 @@ void ApplyOverride() {
     PoseToCamera(g_override, cam);
 }
 
+// ---- the ride camera moves with the bike ---------------------------------------------------------------------------
+// User 2026-12-27: "can we make the camera move slightly with the bike so it looks dynamic and realistically smooth (also for first
+// person ...)". On top of the game's camera, only for the picture: written just before the world is drawn, taken back before the game's
+// next update (its camera goes on from its own values). Everything goes through springs, nothing jumps:
+//  * lean: the horizon tips a little with the bike, more in first person;
+//  * landings and whoops: the camera sinks and comes back up, with a small nod;
+//  * gas and brakes: it falls back a little and catches up; turns: it swings out and, in first person, looks into the turn;
+//  * a slow sway as a hand-held camera has, and a slightly wider view at speed.
+struct Spring {   // follows a goal, w how fast (rad/s), z how damped
+    float x = 0, v = 0;
+    void To(float goal, float w, float z, float dt) {
+        for (int i = 0; i < 2; ++i) { const float h = dt * 0.5f; v += ((goal - x) * w * w - 2 * z * w * v) * h; x += v * h; }
+    }
+};
+struct Motion {
+    Spring roll, sink, back, out, look, wide;
+    float pos[3] = {}, vel[3] = {}, yaw = 0, weight = 0, clock = 0;
+    int seen = 0;
+} g_motion;
+uint8_t* g_motionCam = nullptr;
+bool g_arms = false;   // first person with the rider's arms
+uint8_t g_motionSaved[0x70], g_motionSet[0x70];
+
+// Taken back as soon as the frame is drawn (before Present), and only where the camera still holds what was written: the game moves its
+// camera early in its loop, before 0x422AFD. Taken back there, that move was lost, every frame: at a steady 60 fps the camera stayed
+// behind the bike, below that it came after in steps (user 2026-12-27: "the camera doesnt follow").
+void MotionUndo() {
+    if (g_motionCam && g_motionCam == ViewCamera()) {
+        constexpr size_t kPart[4] = {0x00, 0x20, 0x60, 0x64};   // places, matrix, view angle (what comes after it the renderer works out)
+        for (int i = 0; i < 3; ++i)
+            if (const size_t a = kPart[i], n = kPart[i + 1] - a; !std::memcmp(g_motionCam + 0x40 + a, g_motionSet + a, n))
+                std::memcpy(g_motionCam + 0x40 + a, g_motionSaved + a, n);
+    }
+    g_motionCam = nullptr;
+}
+
+void MotionApply() {
+    static double was = 0;
+    const float dt = std::clamp((float)(CameraGameClock() - was), 0.0f, 0.1f);
+    was = CameraGameClock();
+    Motion& m = g_motion;
+    uint8_t* fe = *(uint8_t**)0x6D2C44;
+    const bool paused = fe && fe[0x30];
+    if (g_overrideOn || PhotoActive() || (!CameraMotionOn() && !g_arms)) { m = {}; return; }
+    uint8_t* cam = ViewCamera();
+    uint8_t* skate = *(uint8_t**)0x6D2C28;
+    uint8_t* sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+    if (!cam || !sk || GameInFrontEnd() || (!paused && !PlayerRiding())) { m = {}; return; }
+    const int index = CameraRideIndex();
+    const bool head = index == 0;
+    const float* p = (const float*)(sk + 0x40);
+    const float* row = (const float*)(sk + 0x60);   // right, up, along
+    if (!paused && dt > 0.001f) {
+        float v[3], step = 0;
+        for (int i = 0; i < 3; ++i) { v[i] = (p[i] - m.pos[i]) / dt; step += (p[i] - m.pos[i]) * (p[i] - m.pos[i]); m.pos[i] = p[i]; }
+        if (!m.seen || step > 150.0f * 150.0f) { m = {}; std::copy(p, p + 3, m.pos); m.seen = 1; return; }   // a new ride, or put back on the track
+        if (g_test.on) {   // how even the bike's speed looks from picture to picture, by the game's clock and by the time that went by
+            static LARGE_INTEGER fq{}, l{};
+            static double sum[2] = {}, prev[2] = {};
+            static int n = 0;
+            if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
+            LARGE_INTEGER c;
+            QueryPerformanceCounter(&c);
+            const double real = (double)(c.QuadPart - l.QuadPart) / fq.QuadPart, d = std::sqrt(step);
+            l = c;
+            const double sp[2] = {d / dt, d / std::max(real, 0.001)};
+            for (int k = 0; k < 2; ++k) { sum[k] += std::fabs(sp[k] - prev[k]); prev[k] = sp[k]; }
+            if (++n >= 200) { Log("camera steps: speed jumps %.1f in/s a picture by the game's clock, %.1f by the real one (speed %.0f)", sum[0] / n, sum[1] / n, sp[0]); n = 0; sum[0] = sum[1] = 0; }
+        }
+        const float f = 1 - std::exp(-dt / 0.045f);
+        float a[3];
+        if (m.seen < 8) { ++m.seen; std::copy(v, v + 3, m.vel); }
+        for (int i = 0; i < 3; ++i) { const float n = m.vel[i] + (v[i] - m.vel[i]) * f; a[i] = (n - m.vel[i]) / dt; m.vel[i] = n; }
+        const float speed = std::hypot(m.vel[0], m.vel[2]), fast = std::min(speed / 1000.0f, 1.0f);
+        m.weight += (1 - m.weight) * (1 - std::exp(-dt / 0.4f));
+        m.clock += dt * (0.6f + 0.8f * fast);
+        // the way it goes, how fast that turns, and the pushes along and across it (in/s2, a good bike does about 390)
+        const float yaw = std::atan2(m.vel[0], m.vel[2]);
+        float turn = speed > 90 ? std::remainder(yaw - m.yaw, 2 * kPi) / dt : 0;
+        m.yaw = yaw;
+        turn = std::clamp(turn, -4.0f, 4.0f);
+        const float along = speed > 40 ? (a[0] * m.vel[0] + a[2] * m.vel[2]) / speed : 0;
+        const float lean = std::clamp(std::asin(std::clamp(row[1], -1.0f, 1.0f)), -0.7f, 0.7f) * std::clamp(row[5] * 2, 0.0f, 1.0f);   // upside down: no lean
+        m.roll.To(lean * (head ? 0.34f : 0.13f), head ? 9.0f : 5.5f, 0.85f, dt);
+        // the sink: a mass on a spring under the camera, pushed by the bike's own ups and downs
+        const float push = std::clamp(-a[1], -5000.0f, 5000.0f) * (head ? 0.20f : 0.36f), sw = head ? 15.0f : 11.0f;
+        for (int i = 0; i < 2; ++i) { const float h = dt * 0.5f; m.sink.v += (push - sw * sw * m.sink.x - 2 * 0.48f * sw * m.sink.v) * h; m.sink.x += m.sink.v * h; }
+        m.sink.x = std::clamp(m.sink.x, -9.0f, 7.0f);
+        m.back.To(std::clamp(along, -700.0f, 500.0f) * (head ? 0.0045f : 0.022f), 5.0f, 0.9f, dt);
+        m.out.To(std::clamp(turn * speed, -700.0f, 700.0f) * (head ? 0.0025f : 0.012f), 4.5f, 0.9f, dt);
+        m.look.To(std::clamp(turn, -1.4f, 1.4f) * (head ? 0.075f : 0.022f), 5.0f, 1.0f, dt);
+        m.wide.To(3.5f * fast * fast, 2.0f, 1.0f, dt);
+    }
+    if (!m.seen) return;
+    std::memcpy(g_motionSaved, cam + 0x40, sizeof g_motionSaved);
+    g_motionCam = cam;
+    const float w = m.weight * CameraMotionAmount(), t = m.clock * 2 * kPi, sway = head ? 0.7f : 1.0f;
+    float* pos = (float*)(cam + 0x50);
+    float *r = (float*)(cam + 0x60), *u = (float*)(cam + 0x70), *b = (float*)(cam + 0x80);
+    const float x = (m.out.x + 0.5f * sway * std::sin(t * 0.31f)) * w, y = (m.sink.x + 0.35f * sway * std::sin(t * 0.47f + 1.0f)) * w, z = m.back.x * w;
+    const float cd[3] = {pos[0] - p[0], pos[1] - p[1], pos[2] - p[2]};   // the camera on the bike: across, up, along
+    const float onBike[3] = {cd[0] * row[0] + cd[1] * row[1] + cd[2] * row[2], cd[0] * row[4] + cd[1] * row[5] + cd[2] * row[6], cd[0] * row[8] + cd[1] * row[9] + cd[2] * row[10]};
+    for (int i = 0; i < 3; ++i) pos[i] += r[i] * x + b[i] * z;
+    // the game's head camera is fixed 8 in behind the bike's middle, behind the shoulders of a rider who leans into it: forward to his eyes
+    if (head && g_arms) { const float to = std::max(g_test.on && g_test.eyes ? (float)g_test.eyes : -20.0f, onBike[2]) - onBike[2]; for (int i = 0; i < 3; ++i) pos[i] += row[8 + i] * to; }
+    pos[1] += y;
+    auto turnBy = [](float* p1, float* p2, float ang) {   // p1 towards p2
+        const float c = std::cos(ang), s = std::sin(ang);
+        for (int i = 0; i < 3; ++i) { const float q = p1[i] * c + p2[i] * s; p2[i] = p2[i] * c - p1[i] * s; p1[i] = q; }
+    };
+    const float deg = kPi / 180;
+    turnBy(b, r, (m.look.x + 0.16f * sway * deg * std::sin(t * 0.23f + 2.0f)) * w);                                 // yaw
+    turnBy(b, u, (-m.sink.x * (head ? 0.22f : 0.10f) * deg + 0.12f * sway * deg * std::sin(t * 0.37f)) * w);        // pitch
+    turnBy(r, u, m.roll.x * w);                                                                                    // roll
+    *(float*)(cam + 0xA0) += m.wide.x * w;
+    std::memcpy(g_motionSet, cam + 0x40, sizeof g_motionSet);
+    if (g_test.on) {
+        static DWORD told = 0;
+        if (GetTickCount() - told > (head ? 400u : 1000u)) {
+            told = GetTickCount();
+            Log("camera follows: game's own camera %.0f in away, bike %.1f deg beside the middle", std::sqrt(cd[0] * cd[0] + cd[1] * cd[1] + cd[2] * cd[2]), std::atan2(-(cd[0] * ((float*)(g_motionSaved + 0x20))[0] + cd[2] * ((float*)(g_motionSaved + 0x20))[2]), cd[0] * ((float*)(g_motionSaved + 0x40))[0] + cd[2] * ((float*)(g_motionSaved + 0x40))[2]) / deg);
+            Log("camera test: roll %.2f deg, sink %.2f in, back %.2f, out %.2f, look %.2f deg, wider %.2f, weight %.2f, view %d; on the bike %.1f %.1f %.1f, looks along it %.2f, view angle %.1f", m.roll.x / deg, m.sink.x, m.back.x, m.out.x, m.look.x / deg, m.wide.x, m.weight, index, onBike[0], onBike[1], onBike[2], -(b[0] * row[8] + b[1] * row[9] + b[2] * row[10]), *(float*)(cam + 0xA0));
+        }
+    }
+}
+
+// On the bike the game's head camera sits still on it (0, 55, -8 in); when the rider is thrown off it goes its own way. Looked at when
+// the frame is drawn: before that one of the two may be a step further than the other.
+bool g_onBike = false;
+void LookOnBike() {
+    uint8_t* cam = ViewCamera();
+    uint8_t* skate = *(uint8_t**)0x6D2C28;
+    uint8_t* sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+    static int off = 0;
+    if (!cam || !sk) { g_onBike = false; return; }
+    const float *p = (const float*)(sk + 0x40), *row = (const float*)(sk + 0x60), *c = (const float*)(cam + 0x50);
+    const float d[3] = {c[0] - p[0], c[1] - p[1], c[2] - p[2]};
+    const float x = d[0] * row[0] + d[1] * row[1] + d[2] * row[2], y = d[0] * row[4] + d[1] * row[5] + d[2] * row[6], z = d[0] * row[8] + d[1] * row[9] + d[2] * row[10];
+    const bool on = std::fabs(x) < 4 && y > 42 && y < 70 && z > -20 && z < 6;
+    off = on ? 0 : x * x + y * y + z * z > 120 * 120 ? 5 : off + 1;   // another camera altogether (a race's intro): at once, or he was seen without a head
+    g_onBike = on || (g_onBike && off < 5);   // a frame or two of the camera being late are nothing
+}
+
+// First person (user 2026-12-27: "where the hand is missing"): the game hides the whole rider for the head camera. His arms and hands
+// come back; head, helmet and goggles stay off, and what is right at the camera is cut away (rider_mask.cpp).
+void FirstPersonArms() {
+    if (PhotoActive()) return;
+    static DWORD at = 0;
+    const bool head = PlayerRiding() && !GameInFrontEnd() && CameraRideIndex() == 0;
+    const bool on = head && g_onBike;
+    const DWORD t = GetTickCount();
+    if (on != g_arms) at = t + (on ? 60 : 0);
+    if (g_test.on && on != g_arms) Log("camera test: first-person arms %s (view %d)", on ? "on" : "off", CameraRideIndex());
+    if (!on && g_arms && head) EngineRunScript("mtxe_first_person_no_arms");
+    g_arms = on;
+    // a respawn hides him anew: again as soon as his gloves are no longer drawn
+    static DWORD ran = 0;
+    if (on && (t >= at || (t - ran > 200 && t - ArmsSeenAt() > 120 && t - ArmsSeenAt() < 60000))) { at = t + 3000; ran = t; EngineRunScript("mtxe_first_person_arms"); }
+}
+
+double g_gameClock = 0;
 ULONGLONG g_worldAt = 0;   // the last world render (GetTickCount64)
+
+// background test: how unevenly the bike sits in the picture from frame to frame (change of its movement there), and the view turns
+void TestSmooth() {
+    static float last[2][5] = {}, move[2][5] = {};
+    static double sum[2][2] = {};
+    static int n = 0;
+    uint8_t* cam = ViewCamera();
+    float r[3];
+    if (!cam || !CameraRiderPos(r) || !PlayerRiding()) return;
+    const uint8_t* from[2] = {cam + 0x40, g_motionCam ? g_motionSaved : cam + 0x40};   // as drawn, and the game's own
+    for (int k = 0; k < 2; ++k) {
+        const float *p = (const float*)(from[k] + 0x10), *m = (const float*)(from[k] + 0x20);
+        const float d[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
+        float now[5];
+        for (int i = 0; i < 3; ++i) now[i] = d[0] * m[i * 4] + d[1] * m[i * 4 + 1] + d[2] * m[i * 4 + 2];
+        now[3] = std::atan2(m[8], m[10]); now[4] = std::asin(std::clamp(m[9], -1.0f, 1.0f));
+        double s[2] = {};
+        for (int i = 0; i < 5; ++i) {
+            float mv = now[i] - last[k][i];
+            if (i == 3) mv = std::remainder(mv, 2 * kPi);
+            s[i > 2] += std::pow(mv - move[k][i], 2);
+            move[k][i] = mv; last[k][i] = now[i];
+        }
+        if (s[0] < 900) { sum[k][0] += std::sqrt(s[0]); sum[k][1] += std::sqrt(s[1]) * 180 / kPi; }
+    }
+    if (++n >= 180) {
+        Log("camera even: bike in the picture %.3f in, turning %.4f deg a frame; the game's own camera %.3f in, %.4f deg", sum[0][0] / n, sum[0][1] / n, sum[1][0] / n, sum[1][1] / n);
+        n = 0; sum[0][0] = sum[0][1] = sum[1][0] = sum[1][1] = 0;
+    }
+}
 
 void __cdecl FrameSetupHook() {   // 0x59C48B: world render starts
     g_worldAt = GetTickCount64();
+    if (g_test.on && g_test.cost) LightingCostFrame();
+    LookOnBike();
     ApplyOverride();
+    MotionApply();
+    if (g_test.on) TestSmooth();
     ((void(__cdecl*)())0x5BEE80)();
     auto* dev = *(IDirect3DDevice9**)0x79CC4C;
     if (!dev || *(volatile uint8_t*)0x7656E4) return;   // device lost
+    ProfMark(dev, "before the world (shadow)");
     if (PhotoActive()) {
         PhotoFxDepthBegin(dev);   // readable depth for the filters
         RiderMaskWorldBegin(dev);   // the riders' draws mark the stencil (Motion Blur keeps them out)
-    } else if (RideBlurFrameStart()) {
-        PhotoFxDepthBegin(dev);   // Speed Blur: readable depth, and the world drawn into a texture
+    } else if (const bool blur = RideBlurFrameStart(); blur || LightingOn() || DirtOn()) {
+        PhotoFxDepthBegin(dev);   // Speed Blur, Realistic Lighting: readable depth, and the world drawn into a texture
         PhotoFxSceneBegin(dev);
         RiderMaskWorldBegin(dev);   // the riders' draws mark the stencil (kept sharp)
-    } else if (PhotoFxSmoothEdges()) {
-        PhotoFxSceneBegin(dev);   // Smooth Edges only: the world into a texture, FXAA on the way back (SceneEnd)
+    } else if (PhotoFxSmoothEdges() || GameExposure() != 1.0f) {
+        PhotoFxSceneBegin(dev);   // Smooth Edges / Game Brightness only: the world into a texture, FXAA on the way back (SceneEnd)
     }
 }
 
@@ -151,7 +356,10 @@ void TrackRider() {
 }
 
 void __cdecl MainLoopHook() {     // 0x422AFD: before updates + render
+    MotionUndo();
+    g_gameClock += std::clamp(*(volatile float*)0x7353F0 * *(volatile float*)0x65EC14, 0.0f, 4.0f) / 60.0f;   // this step's length, as the game takes it
     TrackRider();
+    FirstPersonArms();
     PhotoTick();
     ((void(__cdecl*)())0x574EB0)();
 }
@@ -333,6 +541,65 @@ static uint8_t* PlayerBike(uint8_t* sk) {
     return bp && *(uint32_t*)bp == 0x61D240 ? bp : nullptr;
 }
 
+// A rider from that list, or null. After a level change the list can still hold a bike that is gone, its memory given back
+// (2026-12-26: a freestyle ride after the menu demo, every frame): looked up first, so that one entry is passed over and the
+// riders behind it still count.
+static bool Readable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION m;
+    if (!p || !VirtualQuery(p, &m, sizeof m) || m.State != MEM_COMMIT || (m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return (const uint8_t*)p + n <= (const uint8_t*)m.BaseAddress + m.RegionSize;
+}
+static uint8_t* ListedRider(uint8_t* bike) {
+    if (!Readable(bike, 0x174) || *(uint32_t*)bike != 0x61D240) return nullptr;
+    uint8_t* r = *(uint8_t**)(bike + 0x170);
+    return Readable(r, 0x4C) ? r : nullptr;
+}
+
+int CameraRiderObjects(void** out, int max) {
+    float me[3];
+    if (max < 1 || !CameraRiderPos(me)) return 0;
+    int n = 0;
+    __try {
+        uint8_t* skate = *(uint8_t**)0x6D2C28;
+        uint8_t* sk = *(uint8_t**)(skate + 0x4D8);
+        if (!sk) return 0;
+        out[n++] = sk;
+        uint8_t* rm = *(uint8_t**)(skate + 0x4B0);
+        const int cnt = rm ? *(int*)(rm + 0xC) : 0;
+        if (cnt < 2 || cnt > 16) return n;
+        for (int i = 0; i < cnt && n < max; ++i) {
+            uint8_t* r = ListedRider(*(uint8_t**)(rm + 0x2C + 4 * i));
+            if (r && r != sk) out[n++] = r;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return n;
+}
+
+int CameraOthers(OtherRider* out, int max) {
+    int n = 0;
+    __try {
+        uint8_t* skate = *(uint8_t**)0x6D2C28;
+        uint8_t* sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+        uint8_t* rm = sk ? *(uint8_t**)(skate + 0x4B0) : nullptr;
+        const int cnt = rm ? *(int*)(rm + 0xC) : 0;
+        if (cnt < 2 || cnt > 16) return 0;
+        for (int i = 0; i < cnt && n < max; ++i) {
+            uint8_t* b = *(uint8_t**)(rm + 0x2C + 4 * i);
+            uint8_t* r = ListedRider(b);
+            if (!r || r == sk || !Readable(b, 0xA2C)) continue;
+            const float* p = (const float*)(r + 0x40);
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
+            const uint8_t* w = b + 0x174;   // the rear wheel (terrain.cpp)
+            const int t = w[0x120] ? *(const uint16_t*)(w + 0xF2) : 0;
+            const float* g = (const float*)(w + 0x100);
+            out[n++] = {b, {p[0], p[1], p[2]}, *(int*)(b + 0xA28) > 0, t > 0 && t < 64 ? t : 22, {g[0], g[1], g[2]}};
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return n;
+}
+
 int CameraRiderPositions(float (*out)[3], int max) {
     if (max < 1) return 0;
     float me[3];
@@ -346,9 +613,7 @@ int CameraRiderPositions(float (*out)[3], int max) {
         const int cnt = rm ? *(int*)(rm + 0xC) : 0;
         if (cnt < 2 || cnt > 16) return n;
         for (int i = 0; i < cnt && n < max; ++i) {
-            uint8_t* b = *(uint8_t**)(rm + 0x2C + 4 * i);
-            if (!b || *(uint32_t*)b != 0x61D240) continue;
-            uint8_t* r = *(uint8_t**)(b + 0x170);
+            uint8_t* r = ListedRider(*(uint8_t**)(rm + 0x2C + 4 * i));
             if (!r || r == sk) continue;
             const float* p = (const float*)(r + 0x40);
             if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
@@ -416,8 +681,8 @@ void CameraRiderMask(const CamView& cv, float aspect, RiderMask& m) {
         int k = 0;
         for (int i = 0; i < n; ++i) {
             uint8_t* b = *(uint8_t**)(rm + 0x2C + 4 * i);
-            if (!b || *(uint32_t*)b != 0x61D240 || b == bp) continue;
-            uint8_t* r = *(uint8_t**)(b + 0x170);
+            if (b == bp) continue;
+            uint8_t* r = ListedRider(b);
             if (!r || r == sk) continue;
             const float* p = (const float*)(r + 0x40);
             if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
@@ -483,5 +748,11 @@ void CameraSetRideIndex(int idx) {
     uint8_t* comp = ((uint8_t*(__thiscall*)(void*, uint32_t))0x41C8E0)(obj, 0x5E43A604);
     if (comp) ((void(__thiscall*)(void*, int))0x4C4B90)(comp, idx);
 }
+
+void CameraFrameDone() { MotionUndo(); }
+
+double CameraGameClock() { return g_gameClock; }
+
+bool CameraFirstPerson() { return g_arms; }
 
 unsigned long CameraMsSinceWorld() { return g_worldAt ? (unsigned long)(GetTickCount64() - g_worldAt) : 0xFFFFFFFFu; }

@@ -15,9 +15,13 @@
 #include "audio_hook.h"
 #include "bikecolor.h"
 #include "haptics.h"
+#include "joycon2.h"
+#include "steam_haptics.h"
+#include "sdl_rescan.h"
 #include "patches.h"
 #include "log.h"
 #include "test.h"
+#include "usb_pad.h"
 
 // VirtualButtonName lives in config.cpp (shared with the setup program).
 
@@ -44,6 +48,7 @@ struct Physical {
     DWORD lastInputTick = 0;      // GetTickCount of the last input (disconnect popup: was it in use?)
     HapticOutput haptic;
     bool triggerMotors = false;   // impulse triggers reported by SDL (Xbox One/Series)
+    bool wired = false;
     Motion motion;
 };
 
@@ -118,6 +123,8 @@ std::atomic<unsigned> g_ledPreview[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};   // setting
 std::atomic<unsigned> g_lostSeq{0};
 std::atomic<unsigned long> g_lostActive{0};
 std::atomic<int> g_connected{0};
+std::atomic<bool> g_steamInput{false}, g_steamPad{false};   // for mapper.cpp
+std::atomic<bool> g_lookAgain{false};
 
 PadKind KindOf(SDL_Gamepad* p) {
     switch (SDL_GetGamepadType(p)) {
@@ -153,8 +160,11 @@ PadState Read(Physical& ph) {
     s.rx = Axis(p, SDL_GAMEPAD_AXIS_RIGHTX); s.ry = Axis(p, SDL_GAMEPAD_AXIS_RIGHTY);
     Deadzone(s.lx, s.ly, g_cfg.stickDeadzone);
     Deadzone(s.rx, s.ry, g_cfg.stickDeadzone);
-    s.lt = std::max(0.0f, Axis(p, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
-    s.rt = std::max(0.0f, Axis(p, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+    // calibrated here, so the game, the haptics and photo mode all see the same pull
+    s.ltRaw = std::max(0.0f, Axis(p, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+    s.rtRaw = std::max(0.0f, Axis(p, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+    s.lt = TriggerRange(s.ltRaw, g_cfg.brakeStart, g_cfg.brakeFull);
+    s.rt = TriggerRange(s.rtRaw, g_cfg.gasStart, g_cfg.gasFull);
     struct { int v; SDL_GamepadButton b; } map[] = {
         {VBTN_A, SDL_GAMEPAD_BUTTON_SOUTH}, {VBTN_B, SDL_GAMEPAD_BUTTON_EAST},
         {VBTN_X, SDL_GAMEPAD_BUTTON_WEST}, {VBTN_Y, SDL_GAMEPAD_BUTTON_NORTH},
@@ -195,6 +205,7 @@ void ThreadMain() {
     // directly (buttons, sticks, both motors); in DsHidMini's XInput/DS4Windows modes it shows up as those pads.
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, "1");   // both Steam Controllers without Steam
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         Log("SDL_Init failed: %s", SDL_GetError());
         return;
@@ -204,7 +215,9 @@ void ThreadMain() {
     std::vector<Physical> phys;
     SDL_JoystickID ownerId[kMaxPlayers] = {};   // who played as whom on the last pass (disconnect popup)
 
+    if (g_cfg.joyCon2) JoyCon2Start();
     while (g_run) {
+        JoyCon2Tick();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
@@ -212,7 +225,8 @@ void ThreadMain() {
                 ph.id = e.gdevice.which;
                 ph.pad = SDL_OpenGamepad(ph.id);
                 if (!ph.pad) { Log("open gamepad %u failed: %s", ph.id, SDL_GetError()); continue; }
-                ph.kind = KindOf(ph.pad);
+                const bool joyCon2 = JoyCon2IsOurs(ph.id);
+                ph.kind = joyCon2 ? PadKind::Switch : KindOf(ph.pad);
                 ph.lastActive = SDL_GetTicks();
                 Log("connected: %s (type %d, kind %d)", SDL_GetGamepadName(ph.pad), (int)SDL_GetGamepadType(ph.pad), (int)ph.kind);
                 ph.triggerMotors = SDL_GetBooleanProperty(SDL_GetGamepadProperties(ph.pad), SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
@@ -226,8 +240,15 @@ void ThreadMain() {
                     if (vid && std::strncmp(vid, "VID_045E", 8)) ph.triggerMotors = false;
                     Log("  id %04X:%04X, %s", SDL_GetGamepadVendor(ph.pad), SDL_GetGamepadProduct(ph.pad), path ? path : "(no path)");
                 }
-                Log("  rumble: %s", SDL_GetBooleanProperty(SDL_GetGamepadProperties(ph.pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false)
-                                        ? "yes" : "no (SDL found no motors on this controller / connection)");
+                ph.wired = SDL_GetGamepadConnectionState(ph.pad) == SDL_JOYSTICK_CONNECTION_WIRED;
+                Log("  connection: %s", ph.wired ? "cable" : "wireless");
+                const bool rumbles = SDL_GetBooleanProperty(SDL_GetGamepadProperties(ph.pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+                Log("  rumble: %s", rumbles ? "yes" : "no (SDL found no motors on this controller / connection)");
+                const SteamModel steam = SteamModelOf(SDL_GetGamepadVendor(ph.pad), SDL_GetGamepadProduct(ph.pad));
+                if (joyCon2) ph.haptic.hd = JoyCon2Rumble();
+                else if (steam != SteamModel::None) { if (g_cfg.steamHaptics) ph.haptic.hd = std::make_shared<SteamHaptics>(ph.pad, steam, g_cfg.steamHaptics == 2); }
+                else if (SDL_GetGamepadVendor(ph.pad) == 0x057E && SDL_GetGamepadProduct(ph.pad) == 0x2008) ph.haptic.hd = JoyConPair::Open();
+                else if (!rumbles) ph.haptic.hid.reset(HidRumble::Open(SDL_GetGamepadPath(ph.pad), SDL_GetGamepadVendor(ph.pad), SDL_GetGamepadProduct(ph.pad)));
                 if (ph.kind == PadKind::Xbox)
                     Log("  impulse triggers: %s", ph.triggerMotors ? "yes" : "no (this controller or connection has none): big motor instead");
                 ph.motion.hasGyro = SDL_GamepadHasSensor(ph.pad, SDL_SENSOR_GYRO);
@@ -276,6 +297,19 @@ void ThreadMain() {
 
         for (int p = 0; p < kMaxPlayers; ++p) ownerId[p] = owner[p] ? owner[p]->id : 0;
         g_connected = (int)phys.size();
+        if (g_lookAgain.exchange(false) && phys.empty()) SdlLookAgain();
+        static Uint64 signsAt = 0;
+        if (now >= signsAt) {   // once a second
+            signsAt = now + 1000;
+            bool input = false, pad = false;
+            for (auto& ph : phys) {
+                const Uint16 v = SDL_GetGamepadVendor(ph.pad), p = SDL_GetGamepadProduct(ph.pad);
+                input |= SDL_GetGamepadSteamHandle(ph.pad) != 0 || (v == 0x28DE && p == 0x11FF);   // Steam's virtual gamepad
+                pad |= SteamModelOf(v, p) != SteamModel::None;
+            }
+            g_steamInput = input;
+            g_steamPad = pad;
+        }
         float rumble[kMaxPlayers][2];
         {
             std::lock_guard lock(g_mutex);
@@ -370,6 +404,9 @@ void ThreadMain() {
                     in.landing = terrain.landing;
                 }
             }
+            if (player == 0 && ph.kind == PadKind::DualShock4) SpeakerOwner(SonyPad::DualShock4);
+            if (player == 0 && ph.kind == PadKind::DualSense) SpeakerOwner(SonyPad::DualSense);
+            in.wired = ph.wired;
             in.ledColor = ledFor(ph.kind);
             in.lightbar = (ph.kind == PadKind::DualSense ? g_cfg.ds5Lightbar : g_cfg.ds4Lightbar) ||
                           g_ledPreview[ph.kind == PadKind::DualSense ? 1 : 0] != 0xFFFFFFFFu;
@@ -380,6 +417,7 @@ void ThreadMain() {
     }
 
     for (auto& ph : phys) { HapticsReset(ph.pad, ph.kind, ph.haptic); SDL_CloseGamepad(ph.pad); }
+    JoyCon2Detach();
     timeEndPeriod(1);
     SDL_Quit();
 }
@@ -401,6 +439,10 @@ void PadsStop() {
         CloseHandle(g_thread);
         g_thread = nullptr;
     }
+}
+
+float TriggerRange(float raw, float start, float full) {
+    return std::clamp((raw - start) / std::max(full - start, 0.05f), 0.0f, 1.0f);
 }
 
 PadState PadsGet(int player) {
@@ -426,6 +468,8 @@ float GyroSteerValue(float tilt) {
 }
 
 PadsLost PadsLastLost() { return {g_lostSeq.load(), g_lostActive.load()}; }
+MapperPads PadsMapperSigns() { return {g_steamInput, g_steamPad}; }
+void PadsLookAgain() { g_lookAgain = true; }
 int PadsConnectedCount() { return g_test.on ? 1 : (int)g_connected; }
 
 void PadsSetLedPreview(PadKind kind, unsigned rgb) { g_ledPreview[kind == PadKind::DualSense ? 1 : 0] = rgb; }

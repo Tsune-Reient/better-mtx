@@ -142,6 +142,8 @@ bool EngineTimeFrozen() { return g_frozen; }
 
 void EngineRunScript(const char* name) { RunScript(Crc(name), nullptr, nullptr, 0, 0); }
 
+bool EngineScripts16() { static const bool has = ((int(__cdecl*)(uint32_t, int))0x413740)(Crc("mtxe_scripts_16"), 0) != 0; return has; }
+
 void EngineReturnToPauseMenu() {
     static const uint32_t kPauseMenu = Crc("motox_create_pause_menu");
     RunScript(kPauseMenu, nullptr, nullptr, 0, 0);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(BetterMTX VERSION 1.5.0 LANGUAGES C CXX)
+project(BetterMTX VERSION 1.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -16,14 +16,14 @@ add_library(BetterMTX SHARED
   src/log.cpp
   src/config.cpp
   src/pads.cpp
-  src/haptics.cpp
+  src/haptics.cpp src/hid_rumble.cpp src/joycon2.cpp
   src/dinput_wrap.cpp
   src/patches.cpp
   src/audio_hook.cpp
   src/bikecolor.cpp src/terrain.cpp src/brightness.cpp src/settings_menu.cpp src/discord.cpp src/display.cpp
-  src/ds4_speaker.cpp src/ds5_haptics.cpp src/watchdog.cpp src/unplug.cpp src/perf.cpp src/keys.cpp src/test.cpp src/throttle.cpp src/intro.cpp src/psp_music.cpp
+  src/ds4_speaker.cpp src/ds5_haptics.cpp src/usb_pad.cpp src/watchdog.cpp src/unplug.cpp src/mapper.cpp src/mapper_scan.cpp src/steam_haptics.cpp src/perf.cpp src/keys.cpp src/konami.cpp src/test.cpp src/throttle.cpp src/intro.cpp src/psp_music.cpp
   src/camera.cpp src/photo_mode.cpp src/photo_engine.cpp src/photo_fx.cpp src/photo_ui.cpp src/photo_save.cpp
-  src/photo_logo.cpp src/ride_blur.cpp src/shadows.cpp src/vignette.cpp
+  src/photo_logo.cpp src/ride_blur.cpp src/shadows.cpp src/lighting.cpp src/sun.cpp src/surface.cpp src/map_cache.cpp src/water.cpp src/tracks.cpp src/looks.cpp src/flip.cpp src/fog.cpp src/gpu_prof.cpp src/dirt.cpp src/vignette.cpp src/lens.cpp src/arms.cpp src/units.cpp src/mouse.cpp
     src/rider_mask.cpp
     res/plugin.rc
 )
@@ -45,7 +45,8 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_SOURCE_DIR}/../third_party/opus" opus EXCLUDE_FROM_ALL)
 target_include_directories(BetterMTX PRIVATE "${SDL3_ROOT}/include")
 target_link_libraries(BetterMTX PRIVATE "${SDL3_ROOT}/lib/x86/SDL3.lib" dxguid winmm setupapi hid sbc opus
-  gdiplus windowscodecs ole32 shell32)   # photo mode: overlay text, PNG writer, Pictures folder
+  gdiplus windowscodecs ole32 shell32   # photo mode: overlay text, PNG writer, Pictures folder
+  oleaut32)   # joycon2.cpp (C++/WinRT loads combase.dll itself, only when it is used)
 target_compile_definitions(BetterMTX PRIVATE MTXE_VERSION="${PROJECT_VERSION}" WIN32_LEAN_AND_MEAN NOMINMAX DIRECTINPUT_VERSION=0x0800 _CRT_SECURE_NO_WARNINGS)
 target_compile_options(BetterMTX PRIVATE /W4 /permissive-)
 set_target_properties(BetterMTX PROPERTIES SUFFIX ".asi")
@@ -58,13 +59,19 @@ target_link_libraries(harness PRIVATE dinput8 dxguid)
 
 
 
-add_executable(speaker_test test/speaker_test.cpp src/ds4_speaker.cpp src/log.cpp)
-target_link_libraries(speaker_test PRIVATE setupapi hid winmm sbc)
+add_executable(speaker_test test/speaker_test.cpp src/ds4_speaker.cpp src/usb_pad.cpp src/log.cpp)
+target_link_libraries(speaker_test PRIVATE setupapi hid winmm sbc ole32)
 target_compile_definitions(speaker_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 
-add_executable(ds5_haptics_test test/ds5_haptics_test.cpp src/ds5_haptics.cpp src/log.cpp)
-target_link_libraries(ds5_haptics_test PRIVATE setupapi hid winmm opus)
+add_executable(ds5_haptics_test test/ds5_haptics_test.cpp src/ds5_haptics.cpp src/usb_pad.cpp src/log.cpp)
+target_link_libraries(ds5_haptics_test PRIVATE setupapi hid winmm opus ole32)
 target_compile_definitions(ds5_haptics_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+
+# A wired DualSense: how much it shakes (its own accelerometer) with the plain rumble and with the waveform, and its speaker
+add_executable(wired_test test/wired_test.cpp src/ds5_haptics.cpp src/usb_pad.cpp src/log.cpp)
+target_include_directories(wired_test PRIVATE "${SDL3_ROOT}/include")
+target_link_libraries(wired_test PRIVATE "${SDL3_ROOT}/lib/x86/SDL3.lib" setupapi hid winmm opus ole32)
+target_compile_definitions(wired_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 
 add_executable(sbctest test/sbctest.cpp)
 target_link_libraries(sbctest PRIVATE sbc)
@@ -81,6 +88,30 @@ set_target_properties(setup PROPERTIES OUTPUT_NAME "BetterMTX-Setup")
 target_compile_definitions(setup PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(setup PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(setup PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
+
+add_executable(rumble_test test/rumble_test.cpp src/hid_rumble.cpp src/log.cpp)
+target_link_libraries(rumble_test PRIVATE setupapi hid winmm)
+target_compile_definitions(rumble_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+
+add_executable(haptics_test test/haptics_test.cpp src/haptics.cpp src/hid_rumble.cpp src/log.cpp)
+target_include_directories(haptics_test PRIVATE "${SDL3_ROOT}/include")
+target_link_libraries(haptics_test PRIVATE "${SDL3_ROOT}/lib/x86/SDL3.lib" setupapi hid winmm)
+target_compile_definitions(haptics_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+
+add_executable(lock_test test/lock_test.cpp src/mapper_scan.cpp)
+target_include_directories(lock_test PRIVATE "${SDL3_ROOT}/include")
+target_link_libraries(lock_test PRIVATE "${SDL3_ROOT}/lib/x86/SDL3.lib")
+target_compile_definitions(lock_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+add_executable(mapper_test test/mapper_test.cpp src/mapper_scan.cpp)
+target_compile_definitions(mapper_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+add_executable(steam_test test/steam_test.cpp src/steam_haptics.cpp src/haptics.cpp src/hid_rumble.cpp src/log.cpp)
+target_include_directories(steam_test PRIVATE "${SDL3_ROOT}/include")
+target_link_libraries(steam_test PRIVATE "${SDL3_ROOT}/lib/x86/SDL3.lib" setupapi hid winmm)
+target_compile_definitions(steam_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+add_executable(joycon2_test test/joycon2_test.cpp src/joycon2.cpp src/log.cpp)
+target_include_directories(joycon2_test PRIVATE "${SDL3_ROOT}/include")
+target_link_libraries(joycon2_test PRIVATE "${SDL3_ROOT}/lib/x86/SDL3.lib" ole32 oleaut32)
+target_compile_definitions(joycon2_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 
 add_executable(led_test test/led_test.cpp)
 target_link_libraries(led_test PRIVATE setupapi hid)
