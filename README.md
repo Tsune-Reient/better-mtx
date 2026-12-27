@@ -146,6 +146,11 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <img src="docs/images/new-light.jpg" width="100%" alt="A rider seen from behind in a stadium at sunset: golden light on the dirt, a long shadow, haze over the stands"><br>
 <sub>A stadium at sunset, in the new light</sub>
 
+<img src="docs/images/la-classic.jpg" width="400" alt="Los Angeles in Classic: a rider in an evening stadium, even light and a grey sky"> <img src="docs/images/la-better.jpg" width="400" alt="The same spot in Better: the sun blazing over the stands, a lens flare, a long shadow and wheel tracks in the dirt"><br>
+<img src="docs/images/arena-classic.jpg" width="400" alt="An arena in Classic: a clean bike under flat floodlights"> <img src="docs/images/arena-better.jpg" width="400" alt="The same arena in Better: glowing floodlights, mist under the roof and mud on the bike"><br>
+<img src="docs/images/redwoods-classic.jpg" width="400" alt="The Redwoods in Classic: a dark forest floor"> <img src="docs/images/redwoods-better.jpg" width="400" alt="The same spot in Better: sunlight falling through the leaves onto the ground"><br>
+<sub>Left: Classic, the light of 2004 &nbsp;·&nbsp; Right: Better, in the same places</sub>
+
 <ul>
 <li><b>Lighting:</b> every track, arena and free ride map has been relit from the ground up. Sunlight falls through the leaves in the Redwoods, stone dust hangs in the quarry, and floodlights glow over the arenas. Pick <b>Better</b> for all of it or <b>Classic</b> for the game's own light from 2004. It switches right away, so you can see the difference for yourself</li>
 <li><b>Shadows that belong to the world:</b> trees and buildings now cast real shadows by the sun, and your rider and bike darken and light up part by part as they tear through them</li>
@@ -166,6 +171,9 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <img src="docs/images/water.jpg" width="100%" alt="A rider crossing the quarry pond in front of a yellow dump truck, both mirrored in the water, spray behind the bike"><br>
 <sub>The quarry pond mirrors the rider and the sky</sub>
 
+<img src="docs/images/redwoods-light.jpg" width="100%" alt="A rider beside a fallen trunk in the Redwoods, patches of sunlight and leaf shadows on the ground"><br>
+<sub>Sunlight through the leaves in the Redwoods</sub>
+
 <img src="docs/images/sun-stadium.jpg" width="400" alt="A rider leaning into a turn, dark against the setting sun over the stadium"> <img src="docs/images/sun-cave.jpg" width="400" alt="A rider in mid-air at the mouth of a cave, the sun flaring through the opening"><br>
 <sub>Racing into the sun &nbsp;·&nbsp; Lens flare at the end of a cave</sub>
 
@@ -183,6 +191,9 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 <img src="docs/images/shadows-original.jpg" width="400" alt="The rider's original shadow, with blocky stepped edges"> <img src="docs/images/shadows-soft.jpg" width="400" alt="The same shadow with Soft Shadows, with a soft edge"><br>
 <sub>The original shadow &nbsp;·&nbsp; Soft Shadows</sub>
+
+<img src="docs/images/lighting-options.jpg" width="400" alt="Lighting page: lighting, surface detail, sun rays, ground fog"> <img src="docs/images/effects-options.jpg" width="400" alt="Effects page: extra dirt, speed blur, soft shadows, smooth edges, vignette"><br>
+<sub>The Lighting page &nbsp;·&nbsp; The Effects page</sub>
 
 ### Photo Mode
 
@@ -208,7 +219,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 <b>Gallery</b>, all taken in Photo Mode:
 
-<img src="docs/images/gallery-sunset.jpg" width="400" alt="A rider in mid-trick high above a stadium, dark against a bright evening sky"> <img src="docs/images/gallery-frame.jpg" width="400" alt="A rider with both feet up over the bars on a dirt slope, in a white frame"> <img src="docs/images/gallery-forest.jpg" width="400" alt="A rider leaning into a turn between tall redwoods"> <img src="docs/images/gallery-dust.jpg" width="400" alt="A rider seen from the side in a cloud of dust"> <img src="docs/images/gallery-slide.jpg" width="400" alt="A rider with one foot down, sliding through dirt in a stadium"> <img src="docs/images/gallery-compound.jpg" width="400" alt="A rider throwing up dirt out of a turn, trees blurred behind"> <img src="docs/images/gallery-bus.jpg" width="400" alt="A rider sliding past Travis Pastrana's bus"> <img src="docs/images/gallery-berm.jpg" width="400" alt="A rider in front of a dirt berm and tall trees, dust behind the bike">
+<img src="docs/images/gallery-sunset.jpg" width="400" alt="A rider in mid-trick high above a stadium, dark against a bright evening sky"> <img src="docs/images/gallery-frame.jpg" width="400" alt="A rider with both feet up over the bars on a dirt slope, in a white frame"> <img src="docs/images/gallery-forest.jpg" width="400" alt="A rider leaning into a turn between tall redwoods"> <img src="docs/images/gallery-dust.jpg" width="400" alt="A rider seen from the side in a cloud of dust"> <img src="docs/images/gallery-slide.jpg" width="400" alt="A rider with one foot down, sliding through dirt in a stadium"> <img src="docs/images/gallery-compound.jpg" width="400" alt="A rider throwing up dirt out of a turn, trees blurred behind"> <img src="docs/images/gallery-bus.jpg" width="400" alt="A rider sliding past Travis Pastrana's bus"> <img src="docs/images/gallery-berm.jpg" width="400" alt="A rider in front of a dirt berm and tall trees, dust behind the bike"> <img src="docs/images/gallery-sun-jump.jpg" width="400" alt="A rider in mid-air over a stadium track, the evening sun flaring behind the bike">
 
 ### Camera
 
@@ -219,7 +230,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>First person shows your rider's arms on the bars</li>
 </ul>
 
-<img src="docs/images/camera-options.jpg" width="100%" alt="Camera page: Field of View and More Cameras">
+<img src="docs/images/camera-options.jpg" width="100%" alt="Camera page: Field of View, More Cameras and Camera Motion">
 
 ### Settings in the game
 
