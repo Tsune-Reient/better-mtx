@@ -31,13 +31,15 @@
 
 Better MTX is a fan-made mod that **OVERHAULS** **MTX Mototrax** (the 2004 Retail PC release by Beenox, Aspyr) up to speed on today's PCs with several quality-of-life features that further enhances your gameplay experience. All it takes is a simple installation, plug in just about any controller and you're good to go. You'll begin to see the right buttons on screen, feel the bike through your hands with advanced haptics and speakers, play in a proper window, and the menus won't get stretched on a wide screen. There's even a settings menu built right into the game.
 
-It lets you experience the game as if it were on Console, with better controller support (we mean, **COMPLETE support** for DualShock 4, DualSense specific features, and XBOX mappings), and the same fast-paced motocross action that you're after.
+**It looks the part.** Your game now runs at your screen's full resolution with a wider view, menus that don't stretch, and modern effects made for it: **new lighting** for every track, with sun shadows, rays and lens flares, **sharper textures** with real depth, **water** that reflects, **fog**, **dirt** and wheel tracks, **speed blur**, **soft shadows**, **smoother edges** and a **vignette**. All of them are built to hold a steady 60 fps even on low-end laptop graphics, and each one can be switched off.
 
-Better MTX not just further optimizes the game for modern hardware by adding UI fixes and careful code refactoring, it also brings back certain features which were once **exclusive** to console! 
+**It has a full Photo Mode.** Freeze the race at any moment, fly the camera anywhere, put your rider into any of **33 trick poses**, then finish the shot with blurs, filters and film grain. In a game from 2004!
 
-There's a full **Photo Mode** in the pause menu too, plus a few modern touches for the graphics: **speed blur**, **soft shadows**, **smoother edges** and a **vignette**. All of them are made to hold a steady 60 fps even on low-end laptop graphics, and each one can be switched off.
+**You can feel the bike.** Plug in just about any controller and you're good to go, with the right buttons on screen. DualShock 4, DualSense and Xbox controllers get **COMPLETE support**: HD haptics that follow the engine and the ground, adaptive and impulse triggers, gyro steering, lightbars, and the announcer talking through your controller's speaker.
 
-Optionally, you can provide your own dump of the game for the PS2, Xbox or PSP and the setup will add **5 bonus tracks** (plus all the existing music tracks in better quality), and from the PSP, **32 new racetracks** for you to try out! Along with the **Help** page that were unused in the PC version that auto-adapts depending on your current controller.
+**It brings the console versions home.** The **Help** page that sat unused in the PC version is back, and adapts to the controller you're holding. With your own disc image of the PS2, Xbox or PSP game, setup also adds the **5 songs PC never got** and better-sounding copies of the other 31, and from the PSP, **32 extra race tracks**!
+
+There are also five more chase cameras, a field of view slider, windowed and borderless modes, Discord status, fixes for old crashes, and a settings menu built right into the game. All it takes is a simple installation.
 
 A copy of the game is required, as none of its files are included here. The setup program works on the existing installation, backs up every file it changes, and can restore them at any time.
 
@@ -54,7 +56,7 @@ Installing requires MTX Mototrax for PC, already installed, and takes a couple o
 2. **Download the zip** from the [latest release](https://github.com/steb-git/better-mtx/releases/latest).
 3. **Extract everything** into the MTX Mototrax folder (the one containing `MTX.exe`), and replace files when Windows asks. An existing `winmm.dll` from another ASI mod can stay, as it is the same loader.
 4. **Run `BetterMTX-Setup.exe`.** It patches the game, backs up every file it changes, adds a **Better MTX Mototrax** shortcut to the desktop and Start menu, and shows where the settings are saved. When the game is installed in Program Files, Windows asks for permission first; click **Yes**.
-5. **Play.** Use the new shortcut, or start `MTX.exe` as usual. The game opens in a window, and borderless and fullscreen modes are under **Options > Better MTX > Display > Advanced Display**.
+5. **Play.** Use the new shortcut, or start `MTX.exe` as usual. The game opens in a window, and borderless and fullscreen modes are under **Options > Better MTX > Display > Advanced**.
 
 At the end, setup asks whether to add the **console extras** (see below). Answering **n** skips them, and setup offers them again whenever it runs.
 
@@ -122,7 +124,8 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 <li>The window can be resized, minimized and maximized, with size presets from 720p to 2160p</li>
 <li>On wide screens, the menus, HUD, text and videos keep their original 4:3 proportions instead of stretching</li>
 <li>Separate brightness sliders for the 3D world and for the menus and HUD</li>
-<li>Smooth, tear-free frame pacing at a steady 60 fps in every window mode</li>
+<li>Smooth, tear-free frame pacing in every window mode, aiming for a steady 60 fps</li>
+<li>Speed in mph or km/h, wheelies and jumps in feet or metres</li>
 <li>In a window or borderless, the game keeps running while another window is in front, so screen sharing and overlays don't freeze it</li>
 <li>An option to skip the logo and intro movies and go straight to the menus</li>
 </ul>
@@ -139,12 +142,20 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 ### Graphics
 
 <ul>
-<li><b>Speed Blur:</b> the world streaks past with your speed while your rider and bike stay sharp, the way modern racing games do it. The ground beside you blurs the most and the distance hardly at all, and it looks the same at any frame rate</li>
+<li><b>Speed Blur:</b> from Off to 10, the world streaks past with your speed while your rider and bike stay sharp, the way modern racing games do it. The ground beside you blurs the most and the distance hardly at all, and it looks the same at any frame rate</li>
+<li><b>Lighting:</b> pick <b>Better</b> for the new look or <b>Classic</b> for the game's own light from 2004. It switches right away, so you can compare</li>
+<li>With Better, every place gets its own light and air: sunlight falling through the leaves in the Redwoods, stone dust in the quarry, glowing floodlights in the arenas. Trees and buildings cast real shadows, and your rider and bike light up or darken as they ride through them</li>
+<li>Lakes and ponds reflect what's around them, and your wheels leave rings and a white wake</li>
+<li><b>Surface Detail:</b> sharper textures, with bumps, roughness and metal of their own, worked out on your PC from the game's own pictures (mods included). Bikes shine, and pick up mud until you ride through water</li>
+<li><b>Sun Rays:</b> light streaming past whatever stands in front of the sun, and lens flares when you look at it</li>
+<li><b>Ground Fog:</b> mist in the hollows of damp places, and dust hanging behind the bikes on dry ground</li>
+<li><b>Extra Dirt:</b> dirt off the rear wheel, jumps and landings, splashes in water, and soft exhaust smoke from each bike's own silencer</li>
+<li>Wheels leave their tracks in dirt, mud, sand, snow and grass</li>
 <li><b>Soft Shadows:</b> the rider's shadow gets a soft edge instead of the original blocky, stepped one</li>
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
 <li><b>Vignette:</b> darker edges while you ride, for a focused look. Sides darkens the corners, Top shades the sky from the top down, and Both does both</li>
-<li>Everything is under <b>Display &gt; Advanced Display</b>, and Speed Blur, Soft Shadows and Smooth Edges are on by default</li>
-<li>60 fps comes first: where a heavy part of a level drops below 60, the blur takes fewer samples, then Smooth Edges and then the blur step aside, and each comes back after 30 seconds at 60</li>
+<li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default except the vignette</li>
+<li>60 fps comes first: where a heavy part of a level drops below 60, the effects are drawn more cheaply first, then step aside one after another, the heavy ones first, and come back once the game runs smoothly again</li>
 </ul>
 
 <img src="docs/images/speed-blur.jpg" width="100%" alt="Riding at 53 mph in a night stadium: the ground and track markers streak past, the rider stays sharp"><br>
@@ -187,6 +198,8 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 <ul>
 <li><b>Field of View:</b> widen or narrow the riding camera, from -10 to +30 degrees. The camera keeps its distance from the bike, so a wider view shows more around you</li>
 <li><b>More Cameras:</b> the change-view button cycles through five more chase views after the game's three: Close, Far, Very Far, High and Low</li>
+<li><b>Camera Motion:</b> the camera moves slightly with the bike, from Off to 10</li>
+<li>First person shows your rider's arms on the bars</li>
 </ul>
 
 <img src="docs/images/camera-options.jpg" width="100%" alt="Camera page: Field of View and More Cameras">
@@ -195,7 +208,7 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 
 <ul>
 <li>All settings are under <b>Options &gt; Better MTX</b>, and apply and save when leaving a page, no restart needed</li>
-<li>Separate pages for Display, Advanced Display, Controls, Camera, Vibration, Xbox controller, DualShock 4 and DualSense</li>
+<li>Separate pages for Display, Advanced, Lighting, Effects, Alerts, Controls, Camera, Vibration, Xbox controller, DualShock 4 and DualSense</li>
 <li>No config file editing required, though <code>BetterMTX.ini</code> is still there for manual changes</li>
 </ul>
 
@@ -205,16 +218,27 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 
 <ul>
 <li>Xbox, DualShock 4, DualSense, Switch Pro and most other controllers work without extra tools</li>
+<li>Steam Controllers, the 2015 one and the 2026 one, work without Steam: vibration on each side and gyro steering <i>(new, not tried on a real one yet)</i></li>
 <li>RT accelerates and LT brakes by default, with the original Xbox and PS2 layouts available as alternatives</li>
 <li>The triggers are fully analog: a light pull gives gentle throttle or light braking, and the full effect comes as you squeeze them all the way</li>
 <li>Gyro steering: on a DualShock 4, DualSense or Switch Pro, steer by tilting the controller like a wheel, with adjustable sensitivity (Controls &gt; Steering)</li>
-<li>Menus can be navigated with the d-pad or the sticks</li>
-<li>A controller disconnecting mid-race pauses the game until it reconnects, or the keyboard can take over</li>
+<li>Trigger Calibration: set where the gas and brake triggers start and where they reach full, with live readings</li>
+<li>Menus can be navigated with the d-pad, the sticks or the mouse</li>
 <li>The pause menu's Help page shows the controls for the connected controller</li>
 </ul>
 
 <img src="docs/images/pause-help.jpg" width="400" alt="Pause menu help page with the Xbox controller layout"> <img src="docs/images/pause-help-ps.jpg" width="400" alt="Pause menu help page with the PlayStation controller layout"><br>
 <sub>Help with an Xbox controller &nbsp;·&nbsp; Help with a PlayStation controller</sub>
+
+### Alerts
+
+<ul>
+<li>If your controller runs out of battery or gets unplugged mid-race, the game pauses and tells you, instead of letting you ride into a wall</li>
+<li>If DS4Windows, DSX, Steam Input, reWASD or another controller mapper is at work, a warning in the menu names it, since it can take away vibration, button icons, the lightbar, adaptive triggers, the speaker and gyro steering</li>
+<li>If another program is keeping your controller to itself (DS4Windows can do that even after pressing Stop), it says who, and the controller starts working as soon as that program is closed, no restart needed</li>
+<li>The mapper warning shows once per start, has a <b>Don't Show Again</b> button, and never pops up while you ride</li>
+<li>Both can be switched on or off under Display &gt; Advanced &gt; Alerts</li>
+</ul>
 
 ### Button icons
 
@@ -349,6 +373,10 @@ plugin/            CMake project (Visual Studio 18 2026, Win32)
     ride_blur.*      Speed Blur while riding, and the 60 fps guard that steps the effects down
     rider_mask.*     the stencil mask that keeps riders and bikes sharp
     shadows.*        Soft Shadows
+    lighting.*       Realistic Lighting and the shine on bikes and riders; looks.* the light and air of each place
+    sun.*            Sun Rays and lens flares; sun_map.* the world's shadows; canopy.h light through leaves; lamps.* arena lights
+    surface.*        Surface Detail; surface_maps.h its bumps and metal; upscale.h sharper textures; map_cache.* keeps both on disk
+    water.*          reflections, rings and wake; tracks.* wheel tracks; dirt.* Extra Dirt and exhaust; fog.* Ground Fog
     vignette.*       the race vignette (Sides / Top / Both)
     shaders/         photo.hlsl and the compiled photo_shaders.h (tools/build_shaders.ps1)
     test.*           background test mode (hidden window, no sound; plugin/test/bgtest.ps1)
@@ -360,6 +388,8 @@ plugin/            CMake project (Visual Studio 18 2026, Win32)
     ds4_speaker.*    DualShock 4 Bluetooth audio (SBC via libsbc) and lightbar
     ds5_haptics.*    DualSense Bluetooth HD haptics and speaker (Opus)
     unplug.*         controller disconnect warning
+    mapper*.*        warning when DS4Windows, DSX, Steam Input... are at work
+    steam_haptics.*  vibration of the Steam Controllers
     watchdog.*       hang detection (writes a minidump next to the log)
   setup/setup.cpp  BetterMTX-Setup.exe: LAA patch, qb.pre patch, settings, shortcuts, uninstall
   setup/psp_import.h  console extras: reads the PS2 / Xbox / PSP disc images, converts the songs (Opus), copies the PSP tracks
@@ -413,12 +443,12 @@ Every patch checks the original bytes before changing anything. When they don't 
 
 ## Credits
 
-- **AlphaYellow** for the [MTX Mototrax Widescreen Fix](https://github.com/alphayellow1/AlphaYellowWidescreenFixes), included in the zip
-- **ThirteenAG** for the [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader)
+- **[AlphaYellow](https://github.com/alphayellow1)** for the [MTX Mototrax Widescreen Fix](https://github.com/alphayellow1/AlphaYellowWidescreenFixes), included in the zip
+- **[ThirteenAG](https://github.com/ThirteenAG)** for the [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader)
 - **[SDL](https://libsdl.org)** for controller support _(thank god for whoever invented the SDL driver suite. i love you so much.)_
 - **[libsbc](https://github.com/google/libsbc)** and **[Opus](https://opus-codec.org)** for the DualShock 4 and DualSense speaker audio
-- **[SAxense](https://github.com/egormanga/SAxense)** by egormanga and **[dualsense-tester](https://github.com/daidr/dualsense-tester)** by Xuezhou Dai, whose notes on the DualSense haptics and speaker reports made those features possible
-- **[DS4AudioStreamer](https://github.com/asimonf/DS4AudioStreamer)** by Alberto Simon and **[Playing sound on DualShock4 from a computer](https://habr.com/ru/articles/302356/)** by a1ien_n3t on Habr, which showed how the DualShock 4 takes sound over Bluetooth
+- **[SAxense](https://github.com/egormanga/SAxense)** by [egormanga](https://github.com/egormanga) and **[dualsense-tester](https://github.com/daidr/dualsense-tester)** by [Xuezhou Dai](https://github.com/daidr), whose notes on the DualSense haptics and speaker reports made those features possible
+- **[DS4AudioStreamer](https://github.com/asimonf/DS4AudioStreamer)** by [Alberto Simon](https://github.com/asimonf) and **[Playing sound on DualShock4 from a computer](https://habr.com/ru/articles/302356/)** by a1ien_n3t on Habr, which showed how the DualShock 4 takes sound over Bluetooth
 - **[FFmpeg](https://ffmpeg.org)**'s ATRAC3plus decoder, as extracted by **[PPSSPP](https://github.com/hrydgard/ppsspp)** (at3_standalone), which reads the songs on the PSP disc image
 - **Shaalek** for the [MTX PRO mod](https://www.moddb.com/mods/mtx-pro-mod-v01/downloads/mtx-pro-v0-1)
 
