@@ -19,6 +19,7 @@
 #include "patches.h"
 #include "photo_mode.h"
 #include "ride_blur.h"
+#include "rider_mask.h"
 #include "terrain.h"
 #include "test.h"
 #include "tracks.h"
@@ -32,11 +33,11 @@ struct Grain {
     float floor[3];   // the ground under it: its height is [0] + [1] x + [2] z (x, z from where it was thrown)
     float from[2];
     uint8_t puff, shape, rgb[3], down;
-    bool seen, water;   // rgb is already the picture's colour; a drop
+    bool seen, water, smoke;   // rgb is already the picture's colour; a drop; exhaust
 };
-constexpr int kClods = 1400, kPuffs = 80;   // the most at once (the puffs are what costs the graphics card)
+constexpr int kClods = 1400, kPuffs = 170;   // the most at once (the puffs are what costs the graphics card)
 Grain g_g[kClods + kPuffs];
-int g_n = 0, g_puffs = 0;
+int g_n = 0, g_puffs = 0, g_smoke = 0;   // (g_smoke: exhaust, among the puffs)
 uint32_t g_seed = 0x2545F491;
 float Rnd() { g_seed ^= g_seed << 13; g_seed ^= g_seed >> 17; g_seed ^= g_seed << 5; return (g_seed & 0xFFFFFF) / 16777216.0f; }
 float Rnd(float a, float b) { return a + (b - a) * Rnd(); }
@@ -82,14 +83,14 @@ Tint TintOf(int terrain, const uint8_t rgb[3], float light) {
 
 IDirect3DTexture9* g_tex = nullptr;
 bool g_texFail = false;
-// 128 x 64: four clods (32 x 32, shaded lumps) on the left, one soft puff (64 x 64) on the right
+// 256 x 64: four clods (32 x 32, shaded lumps) on the left, one soft puff (64 x 64), and the exhaust's smoke (128 x 64), softer still, no lumps
 IDirect3DTexture9* Texture(IDirect3DDevice9* d) {
     if (g_tex || g_texFail) return g_tex;
-    if (FAILED(d->CreateTexture(128, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_tex, nullptr))) { g_tex = nullptr; g_texFail = true; return nullptr; }
+    if (FAILED(d->CreateTexture(256, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_tex, nullptr))) { g_tex = nullptr; g_texFail = true; return nullptr; }
     D3DLOCKED_RECT lr;
     if (FAILED(g_tex->LockRect(0, &lr, nullptr, 0))) { g_tex->Release(); g_tex = nullptr; g_texFail = true; return nullptr; }
     for (int y = 0; y < 64; ++y)
-        for (int x = 0; x < 128; ++x) {
+        for (int x = 0; x < 256; ++x) {
             float a, shade = 1;
             if (x < 64) {
                 const int k = (x / 32) + (y / 32) * 2;
@@ -98,6 +99,9 @@ IDirect3DTexture9* Texture(IDirect3DDevice9* d) {
                 const float edge = 0.86f + 0.08f * std::sin(th * 2 + k * 1.7f) + 0.04f * std::sin(th * 3 + k * 2.9f);   // no star: those looked like leaves
                 a = std::clamp((edge - r) * 2.2f, 0.0f, 1.0f);   // soft: it moves
                 shade = std::clamp(0.90f - 0.16f * v - 0.08f * u + 0.06f * std::sin(u * 9 + k) * std::sin(v * 8 - k), 0.7f, 1.0f);   // lit from above
+            } else if (x >= 128) {
+                const float u = (x - 128 - 63.5f) / 63.5f, v = (y - 31.5f) / 31.5f, r = std::sqrt(u * u + v * v), f = std::clamp(1.0f - r, 0.0f, 1.0f);
+                a = std::pow(f * f * (3 - 2 * f), 1.35f);
             } else {
                 const float u = (x - 64 - 31.5f) / 31.5f, v = (y - 31.5f) / 31.5f, r = std::sqrt(u * u + v * v);
                 const float lumps = 0.80f + 0.12f * std::sin(u * 7 + 1.3f) * std::sin(v * 6 + 0.4f) + 0.08f * std::sin(u * 13 - v * 11);
@@ -151,6 +155,7 @@ struct Thrower {
     bool wasAir = false;
     float ground = 0, shed = 0, shedK = 0, clods = 0, puffs = 0, sheds = 0;   // seconds on the ground; dirt still falling off the wheels
     float rolls = 0;   // s it has been rolling
+    float smoke = 0, gas = 0;   // exhaust: puffs due, the gas a moment ago
     float pos[3] = {}, vel[3] = {};
     bool known = false, wet = false;
 };
@@ -184,7 +189,7 @@ void Clod(const Soil& s, const float at[3], const float dir[3], const float side
     ++g_made;
 }
 void Puff(const Soil& s, const float at[3], const float dir[3], const float side[3], const Bike& b, float power, float grow = 1) {
-    if (b.share < 1 && g_puffs > kPuffs / 2) return;
+    if (b.share < 1 && (g_puffs - g_smoke > kPuffs / 2 || g_puffs > 145)) return;
     Grain* g = Add(true);
     if (!g) return;
     for (int i = 0; i < 3; ++i) {
@@ -226,7 +231,7 @@ void Drop(const float at[3], const float out[3], const Bike& b, float fast, floa
     ++g_made;
 }
 void Mist(const float at[3], const float out[3], const Bike& b, float fast, float y) {
-    if (b.share < 1 && g_puffs > kPuffs / 2) return;
+    if (b.share < 1 && (g_puffs - g_smoke > kPuffs / 2 || g_puffs > 145)) return;
     Grain* g = Add(true);
     if (!g) return;
     for (int i = 0; i < 3; ++i) { g->p[i] = at[i] + out[i] * Rnd(2, 10); g->v[i] = out[i] * Rnd(20, 90) * fast + b.vel[i] * Rnd(0.2f, 0.5f); }
@@ -268,6 +273,36 @@ void Splash(Thrower& t, const Bike& b, float y, float dt) {
     const float on[3] = {b.rear[0], y, b.rear[2]};
     WakeWheel(b.id, on, b.side, speed > 0.8f, std::clamp(0.25f + 0.85f * k + 0.3f * spin, 0.0f, 1.0f), WaterClock());
     if (speed > 0.4f && b.share > 0.2f) WaterTouch(b.rear[0], b.rear[2], 0.25f + 0.75f * k);
+}
+
+// The exhaust (user 2026-12-27: "make the exhaust more prevalent"): the game's own is a faint wisp when standing. Blue-grey, a little at idle, a cloud when
+// the gas is opened, thinner once it runs clean; it hangs in the air behind the bike and is carried away. (Twice as much of it, and thicker, since the
+// user asked again on 2026-12-28. Then "soften and smear the exhaust for a bit": fewer, wider and fainter puffs that last longer and run into one another.)
+void Exhaust(Thrower& t, const Bike& b, const float (*pipes)[3], int pipeN, float dt) {
+    const float speed = std::fabs(b.speed), opened = std::max(b.gas - t.gas, 0.0f);
+    t.gas += (b.gas - t.gas) * std::min(dt * 3.5f, 1.0f);
+    const float hard = std::min(b.gas * 0.60f + opened * 1.3f, 1.0f);
+    t.smoke += (13.0f + 48.0f * hard) * (1 + 0.35f * std::min(speed / 14.0f, 1.0f)) * b.share * (b.share < 1 && RideBlurGuardLite() ? 0.5f : 1.0f) * dt;
+    for (; t.smoke >= 1; t.smoke -= 1) {
+        if (b.share < 1 && (g_smoke > 92 || g_puffs > 130)) continue;   // (dust comes first)
+        Grain* g = Add(true);
+        if (!g) continue;
+        const float out = Rnd(45, 105) * (0.5f + 0.5f * hard), back = Rnd();
+        const float* at = pipes[pipeN > 1 && Rnd() < 0.5f ? 1 : 0];
+        for (int i = 0; i < 3; ++i) {
+            g->v[i] = b.back[i] * out + b.side[i] * Rnd(-9, 9) + b.vel[i] * Rnd(0.66f, 0.86f);   // (left behind at once it was gone before it showed)
+            g->p[i] = at[i] + b.vel[i] * dt * (back - 1) + b.side[i] * Rnd(-1, 1);   // spread over the way since the last picture
+        }
+        g->v[1] += Rnd(6, 26);
+        g->smoke = true; ++g_smoke;
+        g->life = Rnd(1.0f, 1.9f) * (1.15f - 0.35f * std::min(speed / 14.0f, 1.0f));
+        g->size0 = Rnd(6.0f, 9.0f);
+        g->size1 = Rnd(36, 58) * (0.8f + 0.4f * hard) * (0.7f + 0.3f * std::min(speed / 9.0f, 1.0f));
+        g->spin = Rnd(-0.7f, 0.7f);
+        g->alpha = Rnd(0.34f, 0.46f) * (0.70f + 0.70f * hard) * (0.26f + 0.74f * std::min(speed / 9.0f, 1.0f));   // standing it piles up by itself
+        const int c = Rnd() < 0.3f ? 124 + (int)(Rnd() * 22) : 160 + (int)(Rnd() * 24);   // some of it darker: seen against pale ground and sky as well
+        g->rgb[0] = (uint8_t)(c - 5); g->rgb[1] = (uint8_t)c; g->rgb[2] = (uint8_t)(c + 5);
+    }
 }
 
 constexpr float kShed = 0.6f;   // s the wheels go on losing dirt after leaving the ground
@@ -431,6 +466,12 @@ void EmitMine(const D3DMATRIX& w, float dt) {
     std::copy(b.rear, b.rear + 3, g_look.rear); std::copy(b.back, b.back + 3, g_look.back); std::copy(b.side, b.side + 3, g_look.side);
     g_look.terrain = b.terrain; g_look.on = !b.air && !g_me.wet;
     Throw(g_me, b, dt);
+    {   // the silencer's end, wherever this bike has it
+        float pipe[2][3];
+        int n = RiderPipes(o, pipe);
+        if (!n) { n = 1; for (int i = 0; i < 3; ++i) pipe[0][i] = o[i] - f[i] * 29 + w.m[1][i] * 37 + b.side[i] * 3; }   // the usual place: on the right
+        Exhaust(g_me, b, pipe, n, dt);
+    }
     if (g_test.on && g_test.mudOnce) if (static float held = 0; held < 6) { held += dt; g_cakedMe.m.mud = 0.85f; }
     Cake(g_cakedMe, b, dt);
     if (static bool bathed = false; g_cakedMe.m.wet > 0.95f && g_cakedMe.m.mud < 0.04f) { if (!bathed) bathed = g_wash = true; } else if (g_cakedMe.m.wet < 0.5f) bathed = false;
@@ -474,6 +515,10 @@ void EmitTheirs(const CamView& cv, float dt) {
         b.speed = level / 39.37f; b.gas = 0.7f;
         if (t->wasAir && !b.air) b.landing = std::max(fell, 0.0f) / 39.37f;
         Throw(*t, b, dt);
+        float pipe[2][3];
+        int pipes = RiderPipes(r[i].pos, pipe);
+        if (!pipes) { pipes = 1; for (int m = 0; m < 3; ++m) pipe[0][m] = b.rear[m] + b.back[m] * 2 + b.side[m] * 3 + (m == 1 ? 37 : 0); }
+        Exhaust(*t, b, pipe, pipes, dt);
         Caked* c = nullptr;
         for (Caked& x : g_caked) if (x.id == b.id) c = &x;
         if (!c) for (Caked& x : g_caked) if (!x.id) { c = &x; break; }
@@ -488,6 +533,7 @@ void Move(float dt) {
         g.age += dt;
         if (g.age >= g.life) {
             if (g.puff) --g_puffs;
+            if (g.smoke) --g_smoke;
             g = g_g[--g_n];
             continue;
         }
@@ -561,7 +607,7 @@ void DirtFrame(IDirect3DDevice9* d) {
         level = now;
         away = gap = false;
     }
-    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); g_n = g_puffs = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
+    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); g_n = g_puffs = g_smoke = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
     D3DMATRIX world, view, proj;
     CamView cv;
     const bool bike = LightingBike(world, view, proj);
@@ -582,6 +628,8 @@ void DirtFrame(IDirect3DDevice9* d) {
     float lit[3] = {1, 1, 1};
     if (LevelLight l; LightingLevel(l))
         for (int i = 0; i < 3; ++i) lit[i] = std::min(l.ambient[i] + l.sun[i] * 0.75f, 1.15f);
+    // smoke is grey in any light: only a third of its colour (under Los Angeles' lamps it stood behind the bikes as a yellow glow)
+    const float grey = lit[0] * 0.3f + lit[1] * 0.59f + lit[2] * 0.11f, smokeLit[3] = {std::min(grey + (lit[0] - grey) * 0.33f, 0.95f), std::min(grey + (lit[1] - grey) * 0.33f, 0.95f), std::min(grey + (lit[2] - grey) * 0.33f, 0.95f)};
     int n = 0;
     for (int pass = 0; pass < 2; ++pass)
         for (int i = 0; i < g_n; ++i) {
@@ -590,11 +638,17 @@ void DirtFrame(IDirect3DDevice9* d) {
             const float t = g.age / g.life, q[3] = {g.p[0] - cv.pos[0], g.p[1] - cv.pos[1], g.p[2] - cv.pos[2]};
             const float z = q[0] * cv.fwd[0] + q[1] * cv.fwd[1] + q[2] * cv.fwd[2];
             if (z < 6) continue;
-            float a = g.alpha * (g.puff ? std::min(t * 6, 1.0f) * (1 - t) : std::min((1 - t) * 5, 1.0f));
+            float a = g.alpha * (g.puff ? std::min(t * (g.smoke ? 14 : 6), 1.0f) * (1 - t) * (g.smoke ? 1 - 0.35f * t : 1) : std::min((1 - t) * 5, 1.0f));
             a *= std::clamp((z - 24) / (g.puff ? 90.0f : 30.0f), 0.0f, 1.0f);   // not into the camera
             if (a < 0.01f) continue;
             const float h = (g.size0 + (g.size1 - g.size0) * std::sqrt(t)) * 0.5f;
             float c = std::cos(g.rot) * h, s = std::sin(g.rot) * h, c2 = c, s2 = s;   // along x, across it
+            if (g.smoke) {   // one trail, no row of balls
+                float x = 0, y = 0;
+                for (int m = 0; m < 3; ++m) { const float rv = g.v[m] - camV[m]; x += rv * cv.right[m]; y += rv * cv.up[m]; }
+                const float v2 = std::sqrt(x * x + y * y), l = h + std::min(v2 * 0.07f, 3.0f * h + 14);
+                if (l > h * 1.1f) { a *= 0.50f + 0.50f * h / l; c = x / v2 * l; s = y / v2 * l; c2 = x / v2 * h; s2 = y / v2 * h; }
+            }
             if (!g.puff) {   // a fast one is drawn long, the way it flies
                 float x = 0, y = 0;
                 for (int m = 0; m < 3; ++m) { const float rv = g.v[m] - camV[m]; x += rv * cv.right[m]; y += rv * cv.up[m]; }
@@ -606,9 +660,9 @@ void DirtFrame(IDirect3DDevice9* d) {
                 }
             }
             DWORD col = (DWORD)std::lround(std::min(a, 1.0f) * 255) << 24;
-            for (int k = 0; k < 3; ++k) col |= (DWORD)std::clamp((int)std::lround(g.rgb[k] * (g.seen ? 1.0f : g.water ? 0.35f + 0.65f * lit[k] : lit[k])), 0, 255) << (16 - 8 * k);
+            for (int k = 0; k < 3; ++k) col |= (DWORD)std::clamp((int)std::lround(g.rgb[k] * (g.seen ? 1.0f : g.smoke ? smokeLit[k] : g.water ? 0.35f + 0.65f * lit[k] : lit[k])), 0, 255) << (16 - 8 * k);
             const bool soft = g.puff || g.water;
-            const float u0 = soft ? 0.5f : (g.shape & 1) * 0.25f, v0 = soft ? 0.0f : (g.shape >> 1) * 0.5f, du = soft ? 0.5f : 0.25f, dv = soft ? 1.0f : 0.5f;
+            const float u0 = g.smoke ? 0.5f : soft ? 0.25f : (g.shape & 1) * 0.125f, v0 = soft ? 0.0f : (g.shape >> 1) * 0.5f, du = g.smoke ? 0.5f : soft ? 0.25f : 0.125f, dv = soft ? 1.0f : 0.5f;
             DirtVertex k[4];
             static const float cx[4] = {-1, 1, -1, 1}, cy[4] = {1, 1, -1, -1};
             for (int j = 0; j < 4; ++j) {
@@ -665,11 +719,11 @@ bool DirtGround(float (&rgb)[3]) {
 void DirtLook(IDirect3DDevice9* d) {
     constexpr int W = 4, H = 3;
     static DWORD next = 0;
-    static float uv[W * H][2];
-    static uint32_t got[W * H];
+    static float uv[W * H * 2][2];   // (twice: as seen, and before our own shadows)
+    static uint32_t got[W * H * 2];
     static int askedFor = -1;
     if (!d || !DirtOn() || PhotoActive()) return;
-    const int r = PhotoFxSunProbe(d, nullptr, W, H, got, 1);   // one under way?
+    const int r = PhotoFxSunProbe(d, nullptr, W, H * 2, got, 1);   // one under way?
     if (r == 1) return;
     if (r == 2) {
         struct C { int lum; float rgb[3]; } c[W * H];
@@ -686,7 +740,19 @@ void DirtLook(IDirect3DDevice9* d) {
             const float w = askedFor == g_groundTerrain ? 0.3f : 1.0f;
             for (int k = 0; k < 3; ++k) g_ground[k] += (m[k] - g_ground[k]) * w;
             g_groundTerrain = askedFor;
-            LightingGround(m);
+            float own[3] = {};
+            int k = 0;
+            for (int i = 0; i < W * H; ++i) {
+                if (uv[i][0] < 0 || (got[i + W * H] >> 24) >= 128) continue;
+                const uint32_t q = got[i + W * H];
+                const int R = (q >> 16) & 255, G = (q >> 8) & 255, B = q & 255;
+                c[k++] = {R * 30 + G * 59 + B * 11, {(float)R, (float)G, (float)B}};
+            }
+            if (k >= 5) {
+                std::sort(c, c + k, [](const C& a, const C& b) { return a.lum < b.lum; });
+                for (int i = k / 2 - 1; i <= k / 2 + 1; ++i) for (int j = 0; j < 3; ++j) own[j] += c[i].rgb[j] / 3;
+            }
+            LightingGround(m, k >= 5 ? own : m);
         }
     }
     const DWORD now = GetTickCount();
@@ -708,7 +774,8 @@ void DirtLook(IDirect3DDevice9* d) {
         if (x > 0.01f && x < 0.99f && y > 0.01f && y < 0.99f) { uv[i][0] = x; uv[i][1] = y; }
     }
     askedFor = g_look.terrain;
-    PhotoFxSunProbe(d, uv, W, H, got, 1);
+    std::copy_n(&uv[0][0], W * H * 2, &uv[W * H][0]);
+    PhotoFxSunProbe(d, uv, W, H * 2, got, 1);
 }
 
 int DirtTakeoffs(unsigned long* at) { if (at) *at = g_takeoffAt; return g_takeoffs; }

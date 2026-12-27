@@ -14,20 +14,31 @@
 // hard-edged patch behind the wheel.
 #include "rider_mask.h"
 
+#include <string>
 #include <windows.h>
 #include <d3d9.h>
 #include <intrin.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <tuple>
+#include <vector>
+#include <cstdio>
+#include <map>
+#include <thread>
 
 #include "arms.h"
 #include "camera.h"
+#include "config.h"
 #include "dirt.h"
 #include "lighting.h"
 #include "log.h"
+#include "looks.h"
+#include "names.h"
 #include "photo_fx.h"
+#include "photo_mode.h"
+#include "ride_blur.h"
 #include "sun.h"
 #include "surface.h"
 #include "test.h"
@@ -155,6 +166,8 @@ struct Tick {
     void To(int kind) { if (!g_test.on) return; LARGE_INTEGER n; QueryPerformanceCounter(&n); g_tk[k] += n.QuadPart - t; t = n.QuadPart; k = kind; }
     ~Tick() { To(k); }
 };
+bool g_night = false;           // a floodlit place
+int g_soft = 0, g_softs = 0;   // meshes with leaves drawn twice (SoftLeaves)
 void TickReport() {
     static double sum[kTSorts] = {}, most[kTSorts] = {}, worst = 0;
     static int frames = 0, draws = 0;
@@ -165,12 +178,15 @@ void TickReport() {
     for (int i = 0; i < kTSorts; ++i) { const double ms = g_tk[i] * 1000.0 / f.QuadPart; sum[i] += ms; all += ms; }
     if (all > worst) { worst = all; for (int i = 0; i < kTSorts; ++i) most[i] = g_tk[i] * 1000.0 / f.QuadPart; }
     draws += g_tn; ++frames;
+    g_softs += g_soft; g_soft = 0;
     for (int64_t& x : g_tk) x = 0;
     g_tn = 0;
     if (GetTickCount() - at < 3000) return;
     at = GetTickCount();
     Log("draw test: a frame %d rider draws; states %.2f ms, light %.2f, their draws %.2f, shine %.2f, the world's draws %.2f | worst %.2f %.2f %.2f %.2f %.2f", draws / frames,
         sum[0] / frames, sum[1] / frames, sum[2] / frames, sum[3] / frames, sum[4] / frames, most[0], most[1], most[2], most[3], most[4]);
+    Log("draw test: %d meshes a frame with soft leaves", g_softs / frames);
+    g_softs = 0;
     int times = 0;
     const double sb = SbMs(times);
     Log("draw test: state blocks %.2f ms a frame, %.1f times", sb / frames, (double)times / frames);
@@ -179,21 +195,67 @@ void TickReport() {
 }
 
 D3DMATRIX g_drawWorld;
-// Is a draw of the bike a wheel (tyre, rim, spokes, disc)? Its points all lie near one of the two axles. Looked at once for each.
+void WheelTell(IDirect3DDevice9* d, INT base, UINT minIdx, UINT nv) {   // background test wheels: where a few of a wheel's points are now, and their places in the texture
+    static int told = 0;
+    if ((GetTickCount() - g_test.t0) / 1000 < 26 || ++told > 160) return;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    IDirect3DVertexShader9* vs = nullptr;
+    UINT off = 0, stride = 0;
+    DWORD fvf = 0, tt = 0;
+    d->GetFVF(&fvf); d->GetVertexShader(&vs); d->GetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, &tt);
+    if (FAILED(d->GetStreamSource(0, &vb, &off, &stride)) || !vb) return;
+    D3DVERTEXBUFFER_DESC desc{};
+    vb->GetDesc(&desc);
+    void* p = nullptr;
+    const UINT from = off + (UINT)(base + (INT)minIdx) * stride;
+    if (SUCCEEDED(vb->Lock(from, nv * stride, &p, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK | (desc.Usage & D3DUSAGE_DYNAMIC ? D3DLOCK_NOOVERWRITE : 0))) && p) {
+        std::string s;
+        for (UINT i : {0u, nv / 3, nv / 2, nv - 1}) {
+            const float *q = (const float*)((const uint8_t*)p + i * stride), *t = (const float*)((const uint8_t*)q + stride - 8);
+            char b[120];
+            sprintf_s(b, " | %.1f %.1f %.1f uv %.3f %.3f", q[0], q[1], q[2], t[0], t[1]);
+            s += b;
+        }
+        vb->Unlock();
+        Log("wheel now: vb %p %u points, stride %u fvf %lX vs %d transform %lu usage %lX%s", (void*)vb, nv, stride, fvf, vs != nullptr, tt, desc.Usage, s.c_str());
+    }
+    if (vs) vs->Release();
+    vb->Release();
+}
+// Is a draw of the bike a wheel (tyre, rim, spokes, disc)? Its points all lie near one of the two axles, on both of them (or it is as
+// high as a wheel). "No" isn't the last word: with the springs pressed in or the bike tilted a wheel isn't where it stands at rest, and the mud then stood
+// still on it for the whole ride (user 2026-12-28: "the mud that clings on the wheel (the blob) doesnt spin with it"). Looked at again now and then.
+int g_looks = 0;       // how many more may be looked at in this picture
+unsigned g_look = 0;   // pictures
 bool WheelDraw(IDirect3DDevice9* d, INT base, UINT minIdx, UINT nv, UINT start) {
-    static struct { const void* ib; UINT nv, start; bool is; } seen[512] = {};
+    static struct { const void* ib; UINT nv, start; bool is, still; unsigned at; } seen[512] = {};
     static int n = 0;
+    static const PlaceLook* place = nullptr;
+    if (const PlaceLook* here = LookHere(); here != place) { place = here; n = 0; }   // another track: other bikes at the same addresses
+    static unsigned last = 0;
+    if (g_look - last > 200 || n >= 511) n = 0;   // (after a menu too, or full)
+    last = g_look;
+    int slot = -1;
     IDirect3DIndexBuffer9* ib = nullptr;
     if (FAILED(d->GetIndices(&ib)) || !ib) return false;
     ib->Release();
-    for (int i = 0; i < n; ++i) if (seen[i].ib == ib && seen[i].nv == nv && seen[i].start == start) return seen[i].is;
+    for (int i = 0; i < n; ++i) if (seen[i].ib == ib && seen[i].nv == nv && seen[i].start == start) {
+        if (g_test.on && g_test.wheels && seen[i].is && Near(g_drawWorld, 0, 60.0f)) WheelTell(d, base, minIdx, nv);
+        if (seen[i].is || seen[i].still || g_looks <= 0 || g_look - seen[i].at < std::max(20u, (unsigned)n + 1)) return seen[i].is;
+        --g_looks;
+        slot = i;
+        break;
+    }
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT off = 0, stride = 0;
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    bool still = false;   // not one the game moves point by point: looked at once only (reading it waits for the card: 9 ms a picture)
     int in = 0, all = 0;
+    std::vector<std::pair<float, float>> pts;
     if (SUCCEEDED(d->GetStreamSource(0, &vb, &off, &stride)) && vb && stride >= 12 && nv) {
         D3DVERTEXBUFFER_DESC desc{};
         vb->GetDesc(&desc);
+        still = !(desc.Usage & D3DUSAGE_DYNAMIC);
         const size_t from = off + (size_t)(base + (INT)minIdx) * stride;
         void* p = nullptr;
         if (from + (size_t)nv * stride <= desc.Size && SUCCEEDED(vb->Lock((UINT)from, nv * stride, &p, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK | (desc.Usage & D3DUSAGE_DYNAMIC ? D3DLOCK_NOOVERWRITE : 0))) && p) {
@@ -201,16 +263,182 @@ bool WheelDraw(IDirect3DDevice9* d, INT base, UINT minIdx, UINT nv, UINT start) 
                 const float* q = (const float*)((const uint8_t*)p + i * stride);
                 for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], q[k]); hi[k] = std::max(hi[k], q[k]); }
                 ++all;
+                pts.push_back({q[1], q[2]});
                 in += std::hypot(q[1] - 13, std::fabs(q[2]) - 27) < 17;
             }
             vb->Unlock();
         }
     }
     if (vb) vb->Release();
-    const bool is = all && in * 100 >= all * 88;   // (a leaning wheel sticks out a little)
-    if (g_test.on) Log("wheel test: ib %p start %u, %u points: %.0f..%.0f across, %.0f..%.0f up, %.0f..%.0f along, %d of %d near an axle", (void*)ib, start, nv, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], in, all);
-    if (all) { seen[n % 512] = {ib, nv, start, is}; if (n < 511) ++n; }
+    // two rounds one behind the other, wherever they are: tyres and rims in any pose
+    int round = 0;
+    for (int side = 0; side < 2; ++side) {
+        const float mid = (lo[2] + hi[2]) * 0.5f;
+        float a[4] = {1e9f, -1e9f, 1e9f, -1e9f};
+        for (const auto& [y, z] : pts) if ((z > mid) == (side == 1)) { a[0] = std::min(a[0], y); a[1] = std::max(a[1], y); a[2] = std::min(a[2], z); a[3] = std::max(a[3], z); }
+        const float h = a[1] - a[0], l = a[3] - a[2], r = (h + l) / 4;
+        if (h < 18 || h > 34 || std::fabs(h - l) > 5) break;
+        bool ok = true;
+        for (const auto& [y, z] : pts) if ((z > mid) == (side == 1)) ok = ok && std::hypot(y - (a[0] + a[1]) / 2, z - (a[2] + a[3]) / 2) < r + 2.5f;
+        round += ok;
+    }
+    const bool is = round == 2 || all && in * 100 >= all * 88 && ((lo[2] < -18 && hi[2] > 18) || hi[1] - lo[1] > 22);   // (a leaning wheel sticks out a little)
+    if (g_test.on && (slot < 0 || is)) Log("wheel test%s: ib %p start %u, %u points: %.0f..%.0f across, %.0f..%.0f up, %.0f..%.0f along, %d of %d near an axle, %d round: %s", slot < 0 ? "" : " (seen only now)", (void*)ib, start, nv, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], in, all, round, is ? "a wheel" : "no");
+    if (slot >= 0) { seen[slot].is = is; seen[slot].at = g_look; }
+    else if (all) seen[n++] = {ib, nv, start, is, still, g_look};
     return is;
+}
+// Where each bike's silencer ends (user 2026-12-28: "some bikes have the exhaust on the wrong side"). No script says it, but the mesh shows it: behind the
+// seat, over the wheel, a bike is the same left and right but for the silencer, whose end is a ring of 14 to 18 points close together; anywhere else there
+// are 8 at most (all 90 bikes of the game measured: every one on the right, the four-strokes' 6 in further back). It is a mesh of its own, looked at once;
+// from then on the matrix it is drawn with tells where its end is, in a whip or a trick too.
+int NearestRider(const float at[3]) {
+    int best = -1;
+    float d2 = 60.0f * 60.0f;
+    for (int i = 0; i < g_riderN; ++i) {
+        const float x = at[0] - g_riders[i][0], y = at[1] - g_riders[i][1], z = at[2] - g_riders[i][2], d = x * x + y * y + z * z;
+        if (d < d2) { d2 = d; best = i; }
+    }
+    return best;
+}
+// What was found is kept on the disk (BetterMTX-pipes.cache beside the settings): reading a mesh back from the card takes 0.13 ms and now and then
+// waits for it, 20 to 50 ms at a race's start when 50 new ones came at once. So each is read once ever, before its first draw, and known by its size.
+struct PipeKept { uint64_t key; int n; float tip[2][3]; int pad; };
+static_assert(sizeof(PipeKept) == 40);
+constexpr char kPipeHead[8] = {'B', 'M', 'T', 'X', 'P', 'I', 'P', '1'};
+std::map<uint64_t, PipeKept> g_pipeKept;
+std::vector<PipeKept> g_pipeNew;
+std::string g_pipeFile;
+void PipeSave() {   // on a thread of its own: a virus scanner may take its time over a file
+    if (g_pipeNew.empty() || g_pipeFile.empty()) return;
+    std::thread([file = g_pipeFile, add = std::move(g_pipeNew)] {
+        FILE* f = nullptr;
+        if (fopen_s(&f, file.c_str(), "ab") || !f) return;
+        std::fseek(f, 0, SEEK_END);
+        if (std::ftell(f) == 0) std::fwrite(kPipeHead, 1, sizeof kPipeHead, f);
+        std::fwrite(add.data(), sizeof(PipeKept), add.size(), f);
+        std::fclose(f);
+    }).detach();
+    g_pipeNew.clear();
+}
+uint64_t PipeKey(IDirect3DDevice9* d, IDirect3DIndexBuffer9* ib, INT base, UINT minIdx, UINT nv) {   // 0: bent by the game point by point, never a silencer
+    IDirect3DVertexBuffer9* vb = nullptr;
+    UINT off = 0, stride = 0;
+    if (FAILED(d->GetStreamSource(0, &vb, &off, &stride)) || !vb) return 0;
+    D3DVERTEXBUFFER_DESC v{};
+    D3DINDEXBUFFER_DESC i{};
+    vb->GetDesc(&v);
+    vb->Release();
+    ib->GetDesc(&i);
+    if (v.Usage & D3DUSAGE_DYNAMIC) return 0;
+    uint64_t h = 1469598103934665603ull;
+    for (const unsigned x : {(unsigned)base, minIdx, nv, off, stride, v.Size, i.Size}) h = (h ^ x) * 1099511628211ull;
+    return h ? h : 1;
+}
+struct PipeMesh { const void* ib; int n; bool still; unsigned at; float tip[2][3]; };
+PipeMesh g_pipeMesh[1024];   // by the index buffer (open addressing), those without a pipe too
+int g_pipeMeshes = 0, g_pipeLooks = 0, g_pipeBusy = 0, g_pipeRead = 0, g_pipeHad = 0;
+double g_pipeLock = 0, g_pipeCopy = 0, g_pipeWorst = 0;   // ms, for the tests
+struct { unsigned frame; int n; float at[2][3]; } g_pipes[8];   // world, as drawn in that picture
+int PipeLook(IDirect3DDevice9* d, INT base, UINT minIdx, UINT nv, float (&tip)[2][3], bool& still) {
+    still = false;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    UINT off = 0, stride = 0;
+    std::vector<std::array<float, 3>> pts;
+    if (SUCCEEDED(d->GetStreamSource(0, &vb, &off, &stride)) && vb && stride >= 12) {
+        D3DVERTEXBUFFER_DESC desc{};
+        vb->GetDesc(&desc);
+        if (desc.Usage & D3DUSAGE_DYNAMIC) { still = true; vb->Release(); return 0; }   // bent by the game point by point: never a silencer, and slow to read
+        const size_t from = off + (size_t)(base + (INT)minIdx) * stride;
+        void* m = nullptr;
+        LARGE_INTEGER t0, t1, t2, hz;
+        QueryPerformanceFrequency(&hz);
+        QueryPerformanceCounter(&t0);
+        if (from + (size_t)nv * stride <= desc.Size && SUCCEEDED(vb->Lock((UINT)from, nv * stride, &m, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK | D3DLOCK_DONOTWAIT)) && m) {
+            QueryPerformanceCounter(&t1);
+            for (UINT i = 0; i < nv; ++i) {
+                float q[3];
+                std::memcpy(q, (const uint8_t*)m + i * stride, 12);
+                if (std::fabs(q[0]) > 0.8f && std::fabs(q[0]) < 8.5f && q[1] > 26 && q[1] < 39 && q[2] > -32 && q[2] < -8) pts.push_back({std::round(q[0] * 10) / 10, std::round(q[1] * 10) / 10, std::round(q[2] * 10) / 10});
+            }
+            vb->Unlock();
+            still = true;
+            QueryPerformanceCounter(&t2);
+            const double lock = (t1.QuadPart - t0.QuadPart) * 1000.0 / hz.QuadPart;
+            g_pipeLock += lock; g_pipeCopy += (t2.QuadPart - t1.QuadPart) * 1000.0 / hz.QuadPart;
+            g_pipeWorst = std::max(g_pipeWorst, lock);
+        }
+    }
+    if (vb) vb->Release();
+    // the same point counts once, however many triangles' corners it is
+    std::sort(pts.begin(), pts.end());
+    pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+    int n = 0;
+    for (int side = 0; side < 2; ++side) {
+        int most = 0;
+        float mid[3] = {};
+        for (const auto& c : pts) {
+            if ((c[0] > 0) != (side == 1)) continue;
+            int k = 0;
+            float s[3] = {};
+            for (const auto& q : pts)
+                if ((q[0] > 0) == (side == 1) && std::fabs(q[2] - c[2]) < 2.6f && (q[0] - c[0]) * (q[0] - c[0]) + (q[1] - c[1]) * (q[1] - c[1]) < 7.3f) { ++k; for (int j = 0; j < 3; ++j) s[j] += q[j]; }
+            if (k > most) { most = k; for (int j = 0; j < 3; ++j) mid[j] = s[j] / k; }
+        }
+        if (most < 11) continue;
+        std::copy_n(mid, 3, tip[n]);
+        tip[n++][2] -= 1.5f;
+        static int told = 0;
+        if (told < 16) { ++told; Log("exhaust: a bike's silencer ends %.1f in to the %s, %.1f up, %.1f back (%d points)", std::fabs(mid[0]), side ? "left" : "right", mid[1], -mid[2], most); }
+    }
+    return n;
+}
+void PipeDraw(IDirect3DDevice9* d, INT base, UINT minIdx, UINT nv) {
+    if (nv < 14 || nv > 700) return;
+    static const PlaceLook* place = nullptr;
+    static unsigned last = 0;
+    if (const PlaceLook* here = LookHere(); here != place || g_look - last > 200 || g_pipeMeshes > 700) {   // other bikes may be at the same addresses now
+        place = here;
+        g_pipeMeshes = 0;
+        std::memset(g_pipeMesh, 0, sizeof g_pipeMesh);
+    }
+    last = g_look;
+    IDirect3DIndexBuffer9* ib = nullptr;
+    if (FAILED(d->GetIndices(&ib)) || !ib) return;
+    ib->Release();
+    unsigned h = ((uintptr_t)ib >> 4) * 2654435761u >> 22;
+    while (g_pipeMesh[h].ib && g_pipeMesh[h].ib != ib) h = (h + 1) % 1024;
+    PipeMesh& m = g_pipeMesh[h];
+    const float o[3] = {g_drawWorld._41, g_drawWorld._42, g_drawWorld._43};
+    const int who = NearestRider(o);   // (side by side at the gate they are closer than 60 in)
+    if (who < 0) return;
+    auto& p = g_pipes[who];
+    // (at its first draw: the card isn't using it yet, later every read waits 3 ms whatever the flags say)
+    if ((!m.ib || (!m.still && g_look - m.at > 300 + h % 64)) && g_pipeLooks > 0) {
+        --g_pipeLooks;
+        m.at = g_look;
+        if (!m.ib) ++g_pipeMeshes;
+        m.ib = ib;
+        const uint64_t key = PipeKey(d, ib, base, minIdx, nv);
+        const auto kept = g_pipeKept.find(key);
+        if (!key) m.still = true;
+        else if (kept != g_pipeKept.end()) { m.still = true; m.n = kept->second.n; std::memcpy(m.tip, kept->second.tip, sizeof m.tip); ++g_pipeHad; }
+        else {
+            m.n = PipeLook(d, base, minIdx, nv, m.tip, m.still);
+            if (m.still) {
+                PipeKept k{key, m.n, {}, 0};
+                std::memcpy(k.tip, m.tip, sizeof k.tip);
+                g_pipeKept[key] = k;
+                g_pipeNew.push_back(k);
+            }
+        }
+        ++(m.still ? g_pipeRead : g_pipeBusy);
+        if (g_test.on && (g_pipeRead + g_pipeBusy) % 50 == 0) Log("exhaust: %d meshes looked at (%d kept from before), %d refusals; locks %.2f ms (worst %.2f), reading %.2f", g_pipeRead, g_pipeHad, g_pipeBusy, g_pipeLock, g_pipeWorst, g_pipeCopy);
+    }
+    if (!m.n) return;
+    if (p.frame != g_look) { p.frame = g_look; p.n = 0; }
+    for (int k = 0; k < m.n && p.n < 2; ++k, ++p.n)
+        for (int j = 0; j < 3; ++j) p.at[p.n][j] = m.tip[k][0] * g_drawWorld.m[0][j] + m.tip[k][1] * g_drawWorld.m[1][j] + m.tip[k][2] * g_drawWorld.m[2][j] + g_drawWorld.m[3][j];
 }
 bool NearLight() {   // riders in the same light as the player: he himself and who is close to him
     const float dx = g_drawWorld._41 - g_riders[0][0], dy = g_drawWorld._42 - g_riders[0][1], dz = g_drawWorld._43 - g_riders[0][2];
@@ -279,13 +507,13 @@ constexpr struct { DWORD stage; D3DTEXTURESTAGESTATETYPE s; DWORD v; } kDustStag
     {1, D3DTSS_COLORARG2, D3DTA_CURRENT}, {1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1}, {1, D3DTSS_ALPHAARG1, D3DTA_CURRENT}};
 DWORD g_dustFactor = 0;
 // 1: a sprite's texture is brown, going by its smallest level; 0: it isn't; -1: can't tell
-int BrownTexture(IDirect3DDevice9* d) {
+int BrownTexture(IDirect3DDevice9* d, bool dust = false) {   // dust: it has just been seen at a wheel
     static struct { IDirect3DBaseTexture9* t; int is; } seen[24] = {};
     static int next = 0;
     IDirect3DBaseTexture9* b = nullptr;
     if (FAILED(d->GetTexture(0, &b)) || !b) return -1;
     b->Release();
-    for (const auto& e : seen) if (e.t == b) return e.is;
+    for (auto& e : seen) if (e.t == b) { if (dust && e.is < 0) e.is = 1; return e.is; }
     int is = -1;
     IDirect3DTexture9* t = nullptr;
     D3DSURFACE_DESC ds{};
@@ -352,13 +580,14 @@ void DustTint(IDirect3DDevice9* d, INT base, UINT minIdx, DWORD fvf) {
     const bool brown = R >= G && G + 4 >= B && R - B >= 12 && R - B <= 130;   // not smoke, water or confetti
     const int tex = std::max({R, G, B}) - std::min({R, G, B}) <= 12 && R > 80 && R < 215 ? BrownTexture(d) : 0;
     bool plain = tex == 1;                                                                    // the brown is in its texture
-    if (tex < 0 && std::abs(R - 127) < 4 && std::abs(G - 127) < 4 && std::abs(B - 127) < 4) {   // perhaps: only low down and near a bike
+    if (tex < 0 && R > 122 && R < 150) {   // (127s on dirt, 141 144 140 on gravel)   // perhaps: only low down and near a bike
         D3DMATRIX w;
         if (FAILED(d->GetTransform(D3DTS_WORLD, &w))) return;
         float q[3];
         for (int k = 0; k < 3; ++k) q[k] = at3[0] * w.m[0][k] + at3[1] * w.m[1][k] + at3[2] * w.m[2][k] + w.m[3][k];
         plain = false;
         for (int i = 0; i < g_riderN && !plain; ++i) plain = std::hypot(q[0] - g_riders[i][0], q[2] - g_riders[i][2]) < 1500 && q[1] - g_riders[i][1] < 90;
+        if (plain) BrownTexture(d, true);   // (known from now on: a cloud's first grain is soon high above a bike going downhill)
     }
     if (g_test.on) {
         static DWORD at = 0;
@@ -387,6 +616,31 @@ void DustUntint(IDirect3DDevice9* d) {
     g_dustTinted = false;
     for (int i = 0; i < 5; ++i) d->SetTextureStageState(kDustStage[i].stage, kDustStage[i].s, g_dustWas[i]);
     d->SetRenderState(D3DRS_TEXTUREFACTOR, g_dustFactor);
+}
+
+// Leaves, grass and fences are cut out hard by their texture's alpha: far off every pixel was all or nothing, stairs and lone dots (user 2026-12-27: "the
+// trees and leaves ... do not give it the pixellated treatment"). Drawn once more, only what the cut left away, see-through as the texture has it and
+// without depth: a soft rim round every leaf, over whatever stands behind it already.
+void SoftLeaves(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIdx, UINT nv, UINT start, UINT prims) {
+    if (TestOff(kOffLeaves) || !g_cfg.smoothEdges || (RideBlurGuardRough() && !PhotoActive())) return;
+    DWORD ref = 0, dst = 0, on = 0, zw = 0, zf = 0;
+    d->GetRenderState(D3DRS_ALPHAREF, &ref);
+    if (ref < 24) return;
+    d->GetRenderState(D3DRS_DESTBLEND, &dst);
+    d->GetRenderState(D3DRS_ALPHATESTENABLE, &on);
+    d->GetRenderState(D3DRS_ZWRITEENABLE, &zw);
+    if (dst != D3DBLEND_INVSRCALPHA || !on || !zw) return;
+    CamView cv;   // right by the camera its leaves are many pixels each, and the most work
+    if (const float* m = (const float*)WaterMeshDrawn(); m && CameraView(cv) && std::hypot(std::hypot(m[1] - cv.pos[0], m[3] - cv.pos[2]), m[2] - cv.pos[1]) + m[4] < 900) return;
+    d->GetRenderState(D3DRS_ZFUNC, &zf);
+    d->SetRenderState(D3DRS_ALPHAREF, 20);   // (fainter than that is dirt in the texture: combs of lines round the light towers)
+    d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESS);
+    g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
+    d->SetRenderState(D3DRS_ALPHAREF, ref);
+    d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
+    d->SetRenderState(D3DRS_ZFUNC, zf);
+    ++g_soft;
 }
 
 HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIdx, UINT nv, UINT start, UINT prims) {
@@ -418,7 +672,18 @@ HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base,
         if (on && src == D3DBLEND_SRCALPHA && (dst == D3DBLEND_INVSRCALPHA || dst == D3DBLEND_ONE) && op == D3DBLENDOP_ADD &&
             PhotoFxParticlesBegin(d, dst == D3DBLEND_ONE)) {
             if (dst == D3DBLEND_INVSRCALPHA) DustTint(d, base, minIdx, fvf);
+            // A cloud's flat picture reaches into the ground and was cut off there in a straight line. A tenth nearer to the camera, smaller by as much:
+            // the same picture, in front of the ground.
+            D3DMATRIX was{}, pulled;
+            CamView cv;
+            const bool pull = dst == D3DBLEND_INVSRCALPHA && CameraView(cv) && SUCCEEDED(d->GetTransform(D3DTS_WORLD, &was));
+            if (pull) {
+                pulled = was;
+                for (int r = 0; r < 4; ++r) for (int c = 0; c < 3; ++c) pulled.m[r][c] = was.m[r][c] * 0.9f + was.m[r][3] * cv.pos[c] * 0.1f;
+                d->SetTransform(D3DTS_WORLD, &pulled);
+            }
             const HRESULT hr = g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
+            if (pull) d->SetTransform(D3DTS_WORLD, &was);
             DustUntint(d);
             PhotoFxParticlesEnd(d);
             ++g_particleDraws;
@@ -426,7 +691,18 @@ HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base,
         }
     }
     Tick tick(rider ? kTStates : kTWorld);
-    if (!rider) return g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
+    if (!rider) {
+        // Glows round lamps write depth in the game: haze and fog then lay on them as on a wall in the sky, with a hard rim.
+        // (Under floodlights also the faint pictures of light laid over others by their alpha: combs of dark lines round the towers.)
+        DWORD dst = 0, zw = 0, ref = 255;
+        bool glow = mesh && !wet && SUCCEEDED(d->GetRenderState(D3DRS_DESTBLEND, &dst)) && (dst == D3DBLEND_ONE || (dst == D3DBLEND_INVSRCALPHA && g_night)) && SUCCEEDED(d->GetRenderState(D3DRS_ZWRITEENABLE, &zw)) && zw;
+        if (glow && dst == D3DBLEND_INVSRCALPHA) { d->GetRenderState(D3DRS_ALPHAREF, &ref); glow = ref <= 8; }
+        if (glow) d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        const HRESULT hr = g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
+        if (glow) d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
+        if (mesh && !wet) SoftLeaves(d, t, base, minIdx, nv, start, prims);
+        return hr;
+    }
     ++g_tn;
     // Every stencil state for this one draw, the game's put back after it (user 2026-12-21, a Supercross race: the
     // player's bike was gone. Setting them once at the world's start left them to the game, which can change them
@@ -443,6 +719,7 @@ HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base,
         sp.space[2][3] = 0.8f;
         sp.byTexture = 4.0f;
     }
+    if (DirtOn() && LightingBikeMesh(d)) PipeDraw(d, base, minIdx, nv);
     detail = detail && SurfaceRider(d, sp);   // bumps and shine in the draw itself
     if (!detail) SurfaceDrop(d);
     tick.To(kTDraw);
@@ -489,11 +766,16 @@ void RiderMaskWorldBegin(IDirect3DDevice9* d) {
     g_marked = 0;
     g_playerDraws = 0;
     g_particleDraws = 0;
+    g_looks = 1;
+    g_pipeLooks = 64;
+    if (g_look % 600 == 0) PipeSave();
+    ++g_look;
     WaterWorldBegin();
     if (!d || !PhotoFxDepthBound()) return;   // the stencil is only ours (and read back) with our readable depth
     g_riderN = CameraRiderPositions(g_riders, 8);
     if (g_riderN <= 0 || !Hook(d)) return;
     g_marking = true;
+    { const PlaceLook* l = LookHere(); g_night = l && l->arena > 0; }
     g_cut = CameraFirstPerson() && !(g_test.on && g_test.eyes);
     LightingWorldBegin(d);
     SurfaceWorldBegin(d);
@@ -534,4 +816,26 @@ void RiderMaskWorldEnd(IDirect3DDevice9* d) {
 }
 
 bool RiderMaskReady() { return g_ready; }
+
+void RiderPipesFolder(const std::string& folder) {
+    g_pipeFile = folder + "\\" BMTX_FILE "-pipes.cache";
+    FILE* f = nullptr;
+    if (fopen_s(&f, g_pipeFile.c_str(), "rb") || !f) return;
+    char head[8];
+    const bool ours = std::fread(head, 1, 8, f) == 8 && !std::memcmp(head, kPipeHead, 8);
+    PipeKept k;
+    while (ours && g_pipeKept.size() < 20000 && std::fread(&k, sizeof k, 1, f) == 1) {
+        bool good = k.key && k.n >= 0 && k.n <= 2;
+        for (int i = 0; good && i < k.n * 3; ++i) good = std::isfinite(k.tip[i / 3][i % 3]) && std::fabs(k.tip[i / 3][i % 3]) < 60;
+        if (good) g_pipeKept[k.key] = k;
+    }
+    std::fclose(f);
+    if (!ours) DeleteFileA(g_pipeFile.c_str());
+}
+int RiderPipes(const float pos[3], float (&at)[2][3]) {
+    const int best = NearestRider(pos);
+    if (best < 0 || g_pipes[best].frame != g_look) return 0;
+    std::memcpy(at, g_pipes[best].at, sizeof at);
+    return g_pipes[best].n;
+}
 
