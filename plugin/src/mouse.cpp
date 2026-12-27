@@ -502,7 +502,25 @@ const Picture& GameArrow() {
     Log("mouse: the game's own pointer (%d x %d)", a.w, a.h);
     return a;
 }
-// h rows high, smooth. Colours are weighted by how solid they are, or the edge picks up the see-through white.
+// The shadow the game's menu text has (user 2026-12-28: "style the cursor to have subshadow like the mtx graphics"): the same shape in black at 42 %
+// (measured in a picture of the menu), down and to the right. The picture grows by that much; the tip stays where it is.
+void AddShadow(Picture& a) {
+    const int by = std::max(2, (int)std::lround(a.h * 0.13f));
+    Picture o;
+    o.w = a.w + by; o.h = a.h + by;
+    o.px.resize((size_t)o.w * o.h);
+    auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= a.w || y >= a.h ? 0u : a.px[(size_t)y * a.w + x]; };
+    for (int y = 0; y < o.h; ++y)
+        for (int x = 0; x < o.w; ++x) {
+            const uint32_t c = at(x, y);
+            const float top = (c >> 24) / 255.0f, under = (at(x - by, y - by) >> 24) / 255.0f * 0.42f * (1 - top), all = top + under;
+            uint32_t p = (uint32_t)std::lround(all * 255);
+            for (int n = 16; n >= 0; n -= 8) p = p << 8 | (all > 0 ? (uint32_t)std::lround((c >> n & 255) * top / all) : 0);
+            o.px[(size_t)y * o.w + x] = p;
+        }
+    a = std::move(o);
+}
+// The arrow h rows high (its shadow comes on top of that), smooth. Colours are weighted by how solid they are, or the edge picks up the see-through white.
 const Picture& Arrow(int h) {
     static std::map<int, Picture> made;
     Picture& out = made[h];
@@ -532,6 +550,7 @@ const Picture& Arrow(int h) {
             }
             out.px[(size_t)y * out.w + x] = c;
         }
+    AddShadow(out);
     return out;
 }
 int ArrowHeight(int picture) { return std::clamp((int)std::lround(picture * 0.037f), 20, 96); }   // 40 at 1080
@@ -678,10 +697,11 @@ void MouseDraw(IDirect3DDevice9* dev) {
     dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
     const float px = std::floor(g_u * d.Width) - 0.5f, py = std::floor(g_v * d.Height) - 0.5f;
     struct V { float x, y, z, rhw; D3DCOLOR c; };
-    if (const Picture& a = Arrow(ArrowHeight((int)d.Height)); !a.px.empty()) {   // the game's: a small square for each of its points, so nothing has to outlive a reset
+    const int high = ArrowHeight((int)d.Height);
+    if (const Picture& a = Arrow(high); !a.px.empty()) {   // the game's: a small square for each of its points, so nothing has to outlive a reset
         static std::vector<V> q;
         q.clear();
-        const float ox = px - a.h / 16, oy = py - a.h / 16;
+        const float ox = px - high / 16, oy = py - high / 16;
         for (int y = 0; y < a.h; ++y)
             for (int x = 0; x < a.w; ++x) {
                 const uint32_t c = a.px[(size_t)y * a.w + x];
