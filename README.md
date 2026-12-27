@@ -31,7 +31,7 @@
 
 Better MTX is a fan-made mod that **OVERHAULS** **MTX Mototrax** (the 2004 Retail PC release by Beenox, Aspyr) up to speed on today's PCs with several quality-of-life features that further enhances your gameplay experience. All it takes is a simple installation, plug in just about any controller and you're good to go. You'll begin to see the right buttons on screen, feel the bike through your hands with advanced haptics and speakers, play in a proper window, and the menus won't get stretched on a wide screen. There's even a settings menu built right into the game.
 
-**It looks the part.** Your game now runs at your screen's full resolution with a wider view, menus that don't stretch, and modern effects made for it: **new lighting** for every track, with sun shadows, rays and lens flares, **sharper textures** with real depth, **water** that reflects, **fog**, **dirt** and wheel tracks, **speed blur**, **soft shadows**, **smoother edges** and a **vignette**. All of them are built to hold a steady 60 fps even on low-end laptop graphics, and each one can be switched off.
+**It has never looked like this.** Version 1.6 is the biggest visual leap Better MTX has ever made. More than twenty years after release, the sun finally rises over MTX Mototrax: **new lighting** for every track, **real shadows** from trees and buildings, **sunlight** breaking through the leaves, **floodlights** glowing over the arenas, **water** that mirrors the world around it, and **sharper textures** you can almost feel under your tyres. Mist hangs in the hollows, dirt and exhaust smoke fill the air, and every wheel leaves its mark on the ground. And the ride itself? **Speed blur** tears the world past you while **soft shadows**, **smoother edges** and a **vignette** finish the picture. It's all built with 60 fps on low-end laptop graphics in mind, and you can go back to the original look whenever you like.
 
 **It has a full Photo Mode.** Freeze the race at any moment, fly the camera anywhere, put your rider into any of **33 trick poses**, then finish the shot with blurs, filters and film grain. In a game from 2004!
 
@@ -141,22 +141,39 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 
 ### Graphics
 
+This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 rebuilds the picture from the sky down to the dirt, and it does it to the game's own tracks, bikes and riders, with no texture packs to install.
+
+<img src="docs/images/new-light.jpg" width="100%" alt="A rider seen from behind in a stadium at sunset: golden light on the dirt, a long shadow, haze over the stands"><br>
+<sub>A stadium at sunset, in the new light</sub>
+
 <ul>
+<li><b>Lighting:</b> every track, arena and free ride map has been relit from the ground up. Sunlight falls through the leaves in the Redwoods, stone dust hangs in the quarry, and floodlights glow over the arenas. Pick <b>Better</b> for all of it or <b>Classic</b> for the game's own light from 2004. It switches right away, so you can see the difference for yourself</li>
+<li><b>Shadows that belong to the world:</b> trees and buildings now cast real shadows by the sun, and your rider and bike darken and light up part by part as they tear through them</li>
+<li><b>Water:</b> lakes and ponds come alive, mirroring the sky, the shore and the riders in them, while your wheels cut rings and a white wake</li>
+<li><b>Surface Detail:</b> the textures of 2004, reborn. They're sharper, with bumps, roughness and metal of their own, all worked out on your PC from the game's own pictures (mods included). Bikes gleam, and gather mud until you ride through water</li>
+<li><b>Sun Rays:</b> light streams past whatever stands in front of the sun, and flares across the lens when you look right at it</li>
+<li><b>Ground Fog:</b> mist settles in the hollows of damp places, and dust hangs in the air behind every bike on dry ground</li>
+<li><b>Extra Dirt:</b> dirt flies off the rear wheel, the jumps and the landings, water splashes, and soft exhaust smoke trails from each bike's own silencer</li>
+<li><b>Wheel tracks:</b> every lap leaves its mark in dirt, mud, sand, snow and grass</li>
 <li><b>Speed Blur:</b> from Off to 10, the world streaks past with your speed while your rider and bike stay sharp, the way modern racing games do it. The ground beside you blurs the most and the distance hardly at all, and it looks the same at any frame rate</li>
-<li><b>Lighting:</b> pick <b>Better</b> for the new look or <b>Classic</b> for the game's own light from 2004. It switches right away, so you can compare</li>
-<li>With Better, every place gets its own light and air: sunlight falling through the leaves in the Redwoods, stone dust in the quarry, glowing floodlights in the arenas. Trees and buildings cast real shadows, and your rider and bike light up or darken as they ride through them</li>
-<li>Lakes and ponds reflect what's around them, and your wheels leave rings and a white wake</li>
-<li><b>Surface Detail:</b> sharper textures, with bumps, roughness and metal of their own, worked out on your PC from the game's own pictures (mods included). Bikes shine, and pick up mud until you ride through water</li>
-<li><b>Sun Rays:</b> light streaming past whatever stands in front of the sun, and lens flares when you look at it</li>
-<li><b>Ground Fog:</b> mist in the hollows of damp places, and dust hanging behind the bikes on dry ground</li>
-<li><b>Extra Dirt:</b> dirt off the rear wheel, jumps and landings, splashes in water, and soft exhaust smoke from each bike's own silencer</li>
-<li>Wheels leave their tracks in dirt, mud, sand, snow and grass</li>
 <li><b>Soft Shadows:</b> the rider's shadow gets a soft edge instead of the original blocky, stepped one</li>
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
 <li><b>Vignette:</b> darker edges while you ride, for a focused look. Sides darkens the corners, Top shades the sky from the top down, and Both does both</li>
 <li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default except the vignette</li>
 <li>60 fps comes first: where a heavy part of a level drops below 60, the effects are drawn more cheaply first, then step aside one after another, the heavy ones first, and come back once the game runs smoothly again</li>
 </ul>
+
+<img src="docs/images/water.jpg" width="100%" alt="A rider crossing the quarry pond in front of a yellow dump truck, both mirrored in the water, spray behind the bike"><br>
+<sub>The quarry pond mirrors the rider and the sky</sub>
+
+<img src="docs/images/sun-stadium.jpg" width="400" alt="A rider leaning into a turn, dark against the setting sun over the stadium"> <img src="docs/images/sun-cave.jpg" width="400" alt="A rider in mid-air at the mouth of a cave, the sun flaring through the opening"><br>
+<sub>Racing into the sun &nbsp;·&nbsp; Lens flare at the end of a cave</sub>
+
+<img src="docs/images/fog-mud-tracks.jpg" width="400" alt="A muddy bike on a dirt clearing, mist along the trees behind it and a tyre track leading up to it"> <img src="docs/images/muddy-bike.jpg" width="400" alt="A rider and bike covered in mud, sliding along a berm under a blue sky"><br>
+<sub>Mist, mud and a fresh wheel track &nbsp;·&nbsp; Mud that sticks</sub>
+
+<img src="docs/images/flying-dirt.jpg" width="100%" alt="Two riders side by side, clods of dirt flying off the rear wheel"><br>
+<sub>Extra Dirt</sub>
 
 <img src="docs/images/speed-blur.jpg" width="100%" alt="Riding at 53 mph in a night stadium: the ground and track markers streak past, the rider stays sharp"><br>
 <sub>Speed Blur at 53 mph</sub>
