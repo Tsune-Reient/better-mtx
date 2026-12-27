@@ -14,6 +14,7 @@
 // called from the main loop) then releases its video memory, calls Reset with its parameters at 0x765520 (our
 // ResetHook switches them) and restores everything.
 #include "gpu_prof.h"
+#include "surface.h"
 #include "display.h"
 #include "flip.h"
 #include "brightness.h"
@@ -406,6 +407,35 @@ void TellPacing(const D3DPRESENT_PARAMETERS* pp) {
 }
 
 IDirect3DQuery9* g_flush = nullptr;
+void PumpMessages();
+HRESULT TryReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
+    if (g_test.on && g_test.resetFail > 0) { --g_test.resetFail; Log("test: reset refused"); return D3DERR_DEVICELOST; }
+    return g_reset(dev, pp);
+}
+// The game (0x422890) frees everything it has on the card and then resets the device once. If Windows says no, it goes on drawing with what it has
+// just freed, and frees it a second time a frame later: a crash (user 2026-12-27: "the game crashes when switching window modes"). So it never hears
+// a no: asked again here until it works, and when real fullscreen isn't to be had, the whole screen without a border.
+HRESULT ResetUntilDone(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp, HRESULT hr) {
+    if (g_test.on && g_test.oldReset) return hr;
+    Log("display: the reset was refused (0x%08lX), trying again", (unsigned long)hr);
+    const DWORD from = GetTickCount();
+    DWORD limit = from;   // 30 s, not counting the time the player is in another program
+    int tries = 0;
+    while (FAILED(hr) && GetTickCount() - limit < 30000 && IsWindow(g_hwnd)) {
+        PumpMessages();   // (the screen comes back through a message)
+        Sleep(30);
+        if (GetTickCount() - from > 1500 && g_mode == Mode::Fullscreen && g_resetFrom != Mode::Fullscreen) {
+            Log("display: no fullscreen (0x%08lX), borderless instead", (unsigned long)hr);
+            g_mode = Mode::Borderless;
+            Adjust(pp, nullptr);
+        }
+        if (g_tcl(dev) == D3DERR_DEVICELOST) { hr = D3DERR_DEVICELOST; limit = GetTickCount(); continue; }
+        ++tries;
+        hr = TryReset(dev, pp);
+    }
+    Log("display: reset %s after %lu ms, %d more tries (0x%08lX)", SUCCEEDED(hr) ? "done" : "NOT done", GetTickCount() - from, tries, (unsigned long)hr);
+    return hr;
+}
 HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
     PhotoDeviceLost();   // its render targets live in the default pool: they must go before a reset
     RideBlurDeviceLost();
@@ -417,13 +447,14 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
         SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
     }
     const bool fromFullscreen = g_fs.valid && pp && pp->Windowed && g_resetFrom == Mode::Fullscreen && g_secondReset == 0 && !g_afterFirst;
-    HRESULT hr = g_reset(dev, pp);
+    HRESULT hr = TryReset(dev, pp);
     if (FAILED(hr) && hr != D3DERR_DEVICELOST && pp && !g_plainBuffers && pp->BackBufferCount > 1) {
         Log("display: %u back buffers refused (0x%08lX), the game's own count", pp->BackBufferCount, (unsigned long)hr);
         g_plainBuffers = true;
         Adjust(pp, nullptr);
-        hr = g_reset(dev, pp);
+        hr = TryReset(dev, pp);
     }
+    if (FAILED(hr) && pp) hr = ResetUntilDone(dev, pp, hr);
     g_afterFirst = false;
     if (SUCCEEDED(hr) && fromFullscreen) { g_secondReset = 3; g_afterFirst = true; }
     if (SUCCEEDED(hr)) g_resetFrom = g_mode;   // a later reset (alt-tab) isn't a switch from fullscreen
@@ -469,6 +500,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* dev, const RECT* src, co
         if (step < 5 && t >= g_test.modeAt + 4 * step) DisplaySetMode(kModes[step++]);
     }
     CameraFrameDone();
+    SurfaceIdle(dev);
     ProfFrame(dev);
     const int64_t t0 = PerfNow();
     HRESULT hr = PresentInner(dev, src, dst, wnd, dirty);

@@ -4,6 +4,7 @@
 #include <d3d9.h>
 
 #include "log.h"
+#include "surface.h"
 
 namespace {
 bool g_on = false;
@@ -39,6 +40,7 @@ IDirect3DTexture9* Twin(IDirect3DTexture9* t) {   // (with a reference)
 IDirect3DTexture9* g_reading = nullptr;
 
 HRESULT STDMETHODCALLTYPE LockHook(IDirect3DTexture9* t, UINT level, D3DLOCKED_RECT* r, const RECT* part, DWORD flags) {
+    if (!(flags & D3DLOCK_READONLY)) SurfaceTextureChanged(t);
     IDirect3DTexture9* s = Twin(t);
     if (!s) return g_lock(t, level, r, part, flags);
     const HRESULT hr = g_lock(s, level, r, part, flags & ~(DWORD)(D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE));
