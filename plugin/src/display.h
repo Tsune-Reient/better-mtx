@@ -14,4 +14,5 @@ void DisplaySetWindowSize(const std::string& size);
 // pointer then), and a screen position as 0..1 across / down the picture (false outside it).
 void DisplayPictureSize(unsigned& w, unsigned& h);
 bool DisplayExclusive();
+HWND DisplayWindow();   // the game's window, null before it is there
 bool DisplayToPicture(POINT screen, float& u, float& v);

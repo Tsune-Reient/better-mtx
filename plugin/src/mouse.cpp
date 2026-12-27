@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <map>
+#include <vector>
 
 #include "camera.h"
 #include "config.h"
@@ -456,6 +458,117 @@ bool InARow(const uint8_t* menu) {
 
 }  // namespace
 
+// ---- the pointer's picture ---------------------------------------------------------------------------------
+// user 2026-12-28: "is there any way we can change the in game cursor with the one on the game?" The game has a yellow arrow of its own, left over from
+// its makers' tools (scripts\\debugger\\mouse.qb). Read from the player's data folder: 16 or 256 colours (BGRA), Morton order, bottom row first.
+namespace {
+struct Picture { int w = 0, h = 0; std::vector<uint32_t> px; };   // 0xAARRGGBB
+const Picture& GameArrow() {
+    static Picture a;
+    static bool read = false;
+    if (read) return a;
+    read = true;
+    std::vector<uint8_t> b(8192);
+    FILE* f = nullptr;
+    const std::string path = g_cfg.gameDir + "\\data\\images\\PanelSprites\\SkateSprites\\mouse_cursorZimg";
+    if (fopen_s(&f, path.c_str(), "rb") || !f) { Log("mouse: the game's pointer isn't there, the usual arrow"); return a; }
+    b.resize(fread(b.data(), 1, b.size(), f));
+    fclose(f);
+    auto u32 = [&](size_t at) { uint32_t v; memcpy(&v, &b[at], 4); return v; };
+    const bool head = b.size() > 32;
+    const uint32_t w = head ? u32(8) : 0, h = head ? u32(12) : 0, pal = head ? u32(28) : 0, uw = head ? u32(24) & 0xFFFF : 0, uh = head ? u32(24) >> 16 : 0;
+    auto pow2 = [](uint32_t v) { return v >= 4 && v <= 64 && !(v & (v - 1)); };
+    if (!pow2(w) || !pow2(h) || (pal != 64 && pal != 1024) || !uw || !uh || uw > w || uh > h || b.size() < 32 + pal + w * h) {
+        Log("mouse: the game's pointer can't be read (%u bytes), the usual arrow", (unsigned)b.size());
+        return a;
+    }
+    std::vector<uint32_t> all(uw * uh);
+    uint32_t x0 = uw, y0 = uh, x1 = 0, y1 = 0;
+    for (uint32_t y = 0; y < uh; ++y)
+        for (uint32_t x = 0; x < uw; ++x) {
+            const uint32_t sy = h - 1 - y;
+            uint32_t at = 0, bit = 0;
+            for (uint32_t m = 1; m < w || m < h; m <<= 1) {
+                if (m < w) { if (x & m) at |= 1u << bit; ++bit; }
+                if (m < h) { if (sy & m) at |= 1u << bit; ++bit; }
+            }
+            const uint32_t c = u32(32 + (b[32 + pal + at] % (pal / 4)) * 4);
+            all[y * uw + x] = c;
+            if (c >> 24) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x + 1); y1 = std::max(y1, y + 1); }
+        }
+    if (x1 <= x0 || y1 <= y0) return a;
+    a.w = (int)(x1 - x0); a.h = (int)(y1 - y0);
+    for (uint32_t y = y0; y < y1; ++y) a.px.insert(a.px.end(), &all[y * uw + x0], &all[y * uw + x0] + a.w);
+    Log("mouse: the game's own pointer (%d x %d)", a.w, a.h);
+    return a;
+}
+// h rows high, smooth. Colours are weighted by how solid they are, or the edge picks up the see-through white.
+const Picture& Arrow(int h) {
+    static std::map<int, Picture> made;
+    Picture& out = made[h];
+    const Picture& a = GameArrow();
+    if (!out.px.empty() || a.px.empty()) return out;
+    const float k = (float)h / a.h;
+    out.h = h;
+    out.w = std::max(1, (int)std::lround(a.w * k));
+    out.px.resize((size_t)out.w * out.h);
+    auto cubic = [](float t) { t = std::fabs(t); return t < 1 ? (1.5f * t - 2.5f) * t * t + 1 : t < 2 ? ((-0.5f * t + 2.5f) * t - 4) * t + 2 : 0.0f; };
+    for (int y = 0; y < out.h; ++y)
+        for (int x = 0; x < out.w; ++x) {
+            const float sx = (x + 0.5f) / k - 0.5f, sy = (y + 0.5f) / k - 0.5f;
+            const int ix = (int)std::floor(sx), iy = (int)std::floor(sy);
+            float s[4] = {};
+            for (int j = iy - 1; j <= iy + 2; ++j)
+                for (int i = ix - 1; i <= ix + 2; ++i) {
+                    if (i < 0 || j < 0 || i >= a.w || j >= a.h) continue;
+                    const uint32_t c = a.px[(size_t)j * a.w + i];
+                    const float q = cubic(sx - i) * cubic(sy - j) * (c >> 24) / 255.0f;
+                    s[0] += q; s[1] += q * (c >> 16 & 255); s[2] += q * (c >> 8 & 255); s[3] += q * (c & 255);
+                }
+            uint32_t c = 0;
+            if (s[0] > 0.01f) {
+                c = (uint32_t)std::lround(std::clamp(s[0], 0.0f, 1.0f) * 255);
+                for (int n = 1; n < 4; ++n) c = c << 8 | (uint32_t)std::lround(std::clamp(s[n] / s[0], 0.0f, 255.0f));
+            }
+            out.px[(size_t)y * out.w + x] = c;
+        }
+    return out;
+}
+int ArrowHeight(int picture) { return std::clamp((int)std::lround(picture * 0.037f), 20, 96); }   // 40 at 1080
+}  // namespace
+
+HCURSOR MousePointer() {
+    static std::map<int, HCURSOR> made;
+    static HCURSOR plain = LoadCursor(nullptr, IDC_ARROW);
+    RECT c{};
+    HWND wnd = DisplayWindow();
+    if (!wnd || !GetClientRect(wnd, &c) || c.bottom <= 0) return plain;
+    const int h = ArrowHeight(c.bottom);
+    if (const auto it = made.find(h); it != made.end()) return it->second;
+    HCURSOR& cur = made[h];
+    cur = plain;
+    const Picture& a = Arrow(h);
+    if (a.px.empty()) return cur;
+    BITMAPV5HEADER v{};
+    v.bV5Size = sizeof v; v.bV5Width = a.w; v.bV5Height = -a.h; v.bV5Planes = 1; v.bV5BitCount = 32; v.bV5Compression = BI_BITFIELDS;
+    v.bV5RedMask = 0xFF0000; v.bV5GreenMask = 0xFF00; v.bV5BlueMask = 0xFF; v.bV5AlphaMask = 0xFF000000;
+    void* bits = nullptr;
+    HDC dc = GetDC(nullptr);
+    HBITMAP colour = CreateDIBSection(dc, (BITMAPINFO*)&v, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, dc);
+    const std::vector<uint8_t> none((size_t)((a.w + 15) / 16 * 2) * a.h, 0);
+    HBITMAP mask = CreateBitmap(a.w, a.h, 1, 1, none.data());
+    if (colour && bits && mask) {
+        memcpy(bits, a.px.data(), a.px.size() * 4);
+        ICONINFO ii{FALSE, (DWORD)(h / 16), (DWORD)(h / 16), mask, colour};   // the tip is one of its 16 rows in
+        if (HCURSOR made1 = CreateIconIndirect(&ii)) cur = made1;
+    }
+    if (colour) DeleteObject(colour);
+    if (mask) DeleteObject(mask);
+    Log("mouse: pointer %d x %d for a picture %ld high%s", a.w, a.h, c.bottom, cur == plain ? ": not made, the usual arrow" : "");
+    return cur;
+}
+
 bool MouseInMenu() { return g_inMenu && g_visible; }
 uint32_t MouseMenuPad() { return g_now; }
 
@@ -563,12 +676,38 @@ void MouseDraw(IDirect3DDevice9* dev) {
     dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
     dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
     dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    const float px = std::floor(g_u * d.Width) - 0.5f, py = std::floor(g_v * d.Height) - 0.5f;
+    struct V { float x, y, z, rhw; D3DCOLOR c; };
+    if (const Picture& a = Arrow(ArrowHeight((int)d.Height)); !a.px.empty()) {   // the game's: a small square for each of its points, so nothing has to outlive a reset
+        static std::vector<V> q;
+        q.clear();
+        const float ox = px - a.h / 16, oy = py - a.h / 16;
+        for (int y = 0; y < a.h; ++y)
+            for (int x = 0; x < a.w; ++x) {
+                const uint32_t c = a.px[(size_t)y * a.w + x];
+                if (!(c >> 24)) continue;
+                const float l = ox + x, t = oy + y;
+                for (const auto [i, j] : {std::pair{0, 0}, {1, 0}, {0, 1}, {1, 0}, {1, 1}, {0, 1}}) q.push_back({l + i, t + j, 0, 1, c});
+            }
+        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+        dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+        dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(q.size() / 3), q.data(), sizeof(V));
+        if (static bool told = false; g_testMouse && !told) { told = true; MousePointer(); }
+        sb->Apply();
+        sb->Release();
+        return;
+    }
     // the usual arrow: outline, then the inside a little smaller; triangles over its 7 corners
     static const float kArrow[7][2] = {{0, 0}, {0, 17}, {4, 13.2f}, {6.6f, 19}, {9.4f, 17.8f}, {6.9f, 12}, {12, 12}};
     static const float kInside[7][2] = {{1.2f, 2.9f}, {1.2f, 14.2f}, {4.4f, 11.2f}, {7.2f, 17.3f}, {7.8f, 17}, {5.1f, 10.8f}, {9.1f, 10.8f}};
     static const int kTri[5][3] = {{0, 1, 2}, {0, 2, 5}, {0, 5, 6}, {2, 3, 4}, {2, 4, 5}};
-    const float k = std::max(1.0f, d.Height / 720.0f), px = std::floor(g_u * d.Width) - 0.5f, py = std::floor(g_v * d.Height) - 0.5f;
-    struct V { float x, y, z, rhw; D3DCOLOR c; } v[30];
+    const float k = std::max(1.0f, d.Height / 720.0f);
+    V v[30];
     int n = 0;
     for (const auto* shape : {kArrow, kInside})
         for (const auto& t : kTri)

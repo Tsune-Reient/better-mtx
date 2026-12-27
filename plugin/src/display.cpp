@@ -267,7 +267,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const bool pointer = windowed || MouseInMenu();   // borderless: in the menus, while the mouse is used (1.6)
         ShowPointer(pointer);
         if (LOWORD(lp) != HTCLIENT) return DefWindowProcA(hwnd, msg, wp, lp);   // arrow / resize cursors on the frame
-        SetCursor(pointer ? LoadCursor(nullptr, IDC_ARROW) : nullptr);         // the game's class has no cursor
+        SetCursor(pointer ? MousePointer() : nullptr);         // the game's class has no cursor
         return TRUE;
     }
     if (windowed) {
@@ -529,7 +529,7 @@ HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HW
     PerfHandedOver(PerfNow(), m1 - m0);
     if (g_mode == Mode::Borderless && !g_test.on) {   // the pointer comes and goes without the mouse moving (controller used)
         static bool was = false;
-        if (const bool now = MouseInMenu(); now != was) { was = now; ShowPointer(now); if (now) SetCursor(LoadCursor(nullptr, IDC_ARROW)); }
+        if (const bool now = MouseInMenu(); now != was) { was = now; ShowPointer(now); if (now) SetCursor(MousePointer()); }
     }
 
     if (g_secondReset > 0 && --g_secondReset == 0 && g_mode != Mode::Fullscreen) {   // see g_secondReset
@@ -701,6 +701,7 @@ void InstallDisplayMode() {
 }
 
 void DisplayPictureSize(unsigned& w, unsigned& h) { w = g_bbW; h = g_bbH; }
+HWND DisplayWindow() { return g_hwnd; }
 bool DisplayExclusive() { return g_mode == Mode::Fullscreen; }
 bool DisplayToPicture(POINT p, float& u, float& v) {
     RECT c;
