@@ -1,4 +1,4 @@
-Better MTX 1.5.0
+Better MTX 1.6.0
 ==================
 Quality-of-life patch for MTX Mototrax (PC, 2004): modern controllers with console button icons,
 vibration that follows the engine, brakes and ground, a windowed mode, brightness sliders, and more.
@@ -21,24 +21,33 @@ What it does
 * Includes AlphaYellow's widescreen fix: the game renders at your screen's resolution with a wider view.
 * Settings in the game: Options > Better MTX, with pages for Display, Controls, Camera, Vibration, Xbox,
   DualShock 4 and DualSense. Changes apply and are saved when you leave a page (Done or Back).
+* Mouse in the menus: point at an item to select it, left click to choose, right click to go back, wheel to
+  move up and down. On an option, click the left or right half of its box to change it.
+* Alerts: a warning when your controller disconnects while you ride (the game pauses), and one in the menus when a
+  controller mapper is at work (DS4Windows, DSX, Steam Input, reWASD...), because that can take away vibration,
+  button icons, lightbar, triggers, speaker and gyro. Each has its own switch
+  (Options > Better MTX > Display > Advanced > Alerts: Controller Lost, Controller Apps; on by default).
+* Units: speed in mph or km/h, wheelies and jumps in feet or metres (Options > Better MTX > Display > Units).
+* Trigger Calibration for every controller: where the gas and brake triggers start and where they reach
+  full, with live readings (Options > Better MTX > Controls > Trigger Calibration).
 * Brightness sliders in the game: Options > Game Options > Display Options > "Game Brightness"
   (the 3D world) and "UI Brightness" (menus, HUD and text); also on the Better MTX Options page.
 * Vibration made for each controller (see "Vibration by controller" below).
 * DualShock 4 lightbar: yellow by default, changes to your bike maker's colour.
-* DualShock 4 and DualSense speaker (Bluetooth only): menu sounds and your engine play through the
+* DualShock 4 and DualSense speaker (Bluetooth or USB cable): menu sounds and your engine play through the
   controller's speaker (menu sounds take priority), and the race announcer. Rider and mission voice lines
   stay on your speakers.
-* DualSense HD haptics (Bluetooth): the engine, the ground and impacts are played on the grip
+* DualSense HD haptics (Bluetooth or USB cable): the engine, the ground and impacts are played on the grip
   actuators as real vibration waveforms instead of plain rumble.
 * Discord status: shows what you're doing (career race, free ride, menus...), the track and the time
-  on your Discord profile while Discord is running. Off switch: Options > Better MTX Options > Display.
+  on your Discord profile while Discord is running. Off switch: Options > Better MTX > Display.
 * Photo Mode: pause the race and pick Photo Mode to circle or fly around your frozen rider, strike a
   trick pose, zoom, add motion blur, focus, filters, a logo watermark and a white frame, and save
   full-resolution photos to
   Pictures\MTX Mototrax Captures
   (see Photo Mode below).
 * Field of View: widen or narrow the riding camera, and more camera distances when you press Select to
-  change view (Options > Better MTX Options > Camera).
+  change view (Options > Better MTX > Camera).
 * Speed Blur: while you ride, the world streaks past with your speed and your rider stays sharp, the
   way modern racing games do it: everything blurs along its own path on screen (the ground beside you
   most, the distance hardly, and turns too), for the same exposure time at any frame rate. It follows the
@@ -47,21 +56,51 @@ What it does
   and bikes stay sharp down to the tyres and boots, while the ground right beside them blurs. It is made
   to hold 60 fps on low-end laptop graphics, and looks the same on every PC. 60 fps comes first: where the
   game itself misses 60 fps for a while (a heavy part of a level), the blur takes fewer samples (hardly
-  visible), then Smooth Edges and then the blur itself step aside, and each comes back after 30 s at 60.
+  visible) and the light is drawn smaller, then Sun Rays with the ground's Surface Detail, Smooth Edges, Better Lighting with Extra Dirt and at last the blur itself step
+  aside, and each comes back after 15 s at 60. Nothing is switched off while the graphics card has time to spare,
+  and what didn't help is switched on again.
   The streaks stay, frozen, behind
-  the pause menu, and the main menu's moving scenes blur too.
-  (Options > Better MTX Options > Display > Advanced Display > Speed Blur: On / Off, on by default.)
+  the pause menu, and the main menu's moving scenes blur too. Select Rider, Select Bike and the Trick Book stay sharp.
+  (Options > Better MTX > Display > Advanced > Effects > Speed Blur: Off or 1 to 10, 10 by default.)
+* Better Lighting: the level's sun shines on the bikes, helmets, goggles, boots and pads, which also reflect
+  the sky and the ground: bare metal most, paint and plastic less, mud hardly.
+  Water mirrors the sky, what stands around it and the riders in it, moves, glitters in the sun, and gets darker the deeper it is;
+  your wheels draw rings and a white wake, on every track that has some. The pool at Travis' house is clear blue.
+  Riders in the shade get the light that the ground around them throws back, so they no longer turn nearly black.
+  Corners and the ground under things get soft shade (ambient occlusion), and riders and bikes a bright rim against the light. Riders take on
+  the light of the place they are in: darker in a cave, tinted by the ground. Shadows are deeper where the light is strong.
+  Every free ride map, track and arena has its own light and air: pockets of sun between the Redwoods' trees, stone dust in the
+  quarry, dry desert air at Devils Gate. In the indoor arenas the floodlights lay bright pools on the track with faint beams above it,
+  the stands stay darker, and riders brighten as they pass under a lamp. Outdoors, trees and buildings cast shadows by the level's sun, light
+  falls through the leaves, and riders and bikes lighten and darken part by part as they cross a shadow.
+  (Options > Better MTX > Display > Advanced > Lighting > Lighting: Better, the default, or Classic, the game's own light
+  as it was in 2004. Classic also leaves out Surface Detail and Sun Rays; wheel tracks stay.)
+* Surface Detail: every picture on the ground, rocks, walls and signs gets bumps, depth, roughness and metal of its own. They are worked
+  out from the picture itself the first time the game loads it, so mods with new textures get them too, with nothing to install, and kept
+  in BetterMTX-maps.cache (up to 600 MB, safe to delete) for the next start. Small pictures also get a sharper version, kept in
+  BetterMTX-textures.cache (the same). Rock and soil look rough, steel girders and corrugated iron
+  shine. Bikes have shiny metal and paint, and pick up mud as you ride, most of it low down; riding into deep water washes it off at once. Riders'
+  clothes, gloves and helmets catch the light without any bumps
+  (Lighting > Surface Detail: On / Off, on by default; needs Better Lighting).
+* Sun Rays: rays of light past whatever stands in front of the sun, and lens flares with a slight rainbow when you look at it, where the
+  level's sky has its sun (Lighting > Sun Rays: On / Off, on by default; needs Better Lighting).
+* Ground Fog: mist that lies in the hollows of the Everglades, the Bayou, the Redwoods and other damp places and parts where bikes ride through
+  it, and dust that hangs over dry ground behind every bike (Lighting > Ground Fog: On / Off, on by default; needs Better Lighting).
+* Extra Dirt: dirt and dust thrown up by the rear wheel (little when slow, more with speed and slides), torn off the lip when you take off from a jump and off the
+  wheels in the air, and burst out where you land, in the colour of the ground under you; the other riders throw it too.
+  In water it splashes instead. Soft exhaust smoke comes out of each bike's own silencer. Wheels leave their tracks in dirt, mud, sand, snow and grass
+  (Effects > Extra Dirt: On / Off, on by default).
 * Soft Shadows: the rider's shadow gets a soft edge instead of the original blocky, stepped one
-  (Advanced Display > Soft Shadows: On / Off, on by default).
+  (Effects > Soft Shadows: On / Off, on by default).
 * Smooth Edges: anti-aliasing for the 3D world, so the edges of riders, bikes and the track blend instead
-  of showing jagged steps; menus and text stay crisp (Advanced Display > Smooth Edges: On / Off, on by default).
+  of showing jagged steps; menus and text stay crisp (Effects > Smooth Edges: On / Off, on by default).
 * Vignette: darker edges while you ride, for a focused look. Sides darkens towards the corners, Top shades
   the sky from the top of the screen down (the GTA VI look), Both does both. Once you ride it stays on, through the
-  pause menu and the game's cutscenes, and fades out for loading and the main menus; the HUD isn't touched (Advanced Display > Vignette: Off / Sides /
+  pause menu and the game's cutscenes, and fades out for loading and the main menus; the HUD isn't touched (Effects > Vignette: Off / Sides /
   Top / Both, off by default).
-* The speedometer stays in its widescreen corner while your rider falls after a crash.
-* Skip Intro: start straight at the menus, without the logo and intro movies (Options > Better MTX Options >
-  Display > Skip Intro; off by default). The intro can still be watched from the game's movie list.
+* The speedometer stays in its widescreen corner while your rider falls after a crash, and speeds of 100 and more fit its dial.
+* Skip Intro: start straight at the menus, without the logo and intro movies (Options > Better MTX >
+  Display > Advanced > Skip Intro; off by default). The intro can still be watched from the game's movie list.
 * Optional console extras from your own PS2, Xbox or PSP disc image: the console soundtrack (5 more songs,
   and better-sounding copies of the other 31), and from the PSP disc its 32 extra race tracks (see
   "Console extras" below).
@@ -110,8 +149,8 @@ Heelclicker, Cliffhanger, Hart Attack, Lazy Boy, Kiss Of Death, Indian Air and m
 bike stays where it was. None, or leaving Photo Mode, puts the rider back exactly as they were riding.
 Rider: Hide takes your rider off the bike for the picture; the bike stays where it is.
 Smooth Edges works in Photo Mode too.
-Your ride's effects come with you: with Speed Blur on, Motion Blur starts at the same shutter (Low 3,
-Medium 4, High 5), and with the Vignette on, Vignette and Top Shade start at the ride's strength (5),
+Your ride's effects come with you: with Speed Blur on, Motion Blur starts at the same shutter (4 at
+Speed Blur 10, less below it), and with the Vignette on, Vignette and Top Shade start at the ride's strength (5),
 so the picture looks as it did. Turn any of them down or off in the panel; what you change is kept for
 your next photo.
 
@@ -130,12 +169,16 @@ Not in online games or split screen.
 
 Camera
 ------
-Options > Better MTX Options > Camera:
+Options > Better MTX > Camera:
 * Field of View: -10 to +30 degrees added to the riding cameras (Original = the game's view). The
   camera keeps its distance from the bike, so a wider view shows more around you. Works together with
   the widescreen fix's FOVFactor.
 * More Cameras: Select (the change-view button) cycles through five more chase views after the game's
   three: Close, Far, Very Far, High and Low. Off = the game's three views only.
+* Camera Motion: the camera moves a little with the bike: it leans, sinks on landings, falls back on the gas and
+  looks into turns, always smoothly (Off or 1 to 10, 5 by default). The first-person view shows your rider's
+  arms and hands on the handlebar now, with a slight colour fringe at the edges of the picture as a real lens has (with Realistic
+  Lighting) and now and then a small speck of mud at the side that the wind takes away in a few seconds (with Extra Dirt).
 
 
 Install
@@ -149,7 +192,7 @@ Install
    It also creates the settings file BetterMTX.ini and shows where it is, and adds a
    "Better MTX Mototrax" shortcut to your desktop and Start menu.
    If the game is in Program Files, Windows will ask for permission - click Yes.
-4. Optional: pick windowed or fullscreen in the game (Options > Better MTX Options > Display > Advanced Display), then restart.
+4. Optional: pick windowed or fullscreen in the game (Options > Better MTX > Display > Advanced), then restart.
 5. Start the game with the "Better MTX Mototrax" shortcut (or MTX.exe as usual). It opens in a window
    unless you chose fullscreen.
 
@@ -212,15 +255,20 @@ Change it to one of:
   fullscreen   the game's original exclusive fullscreen
 For example, for the original fullscreen:  WindowMode=fullscreen
 Save the file and restart the game.
-Or change it in the game: Options > Better MTX Options > Display > Advanced Display > Window Mode (applies when you leave the page).
+Or change it in the game: Options > Better MTX > Display > Advanced > Window Mode (applies when you leave the page).
 
-Window size: Options > Better MTX Options > Display > Advanced Display > Window Size: Fit Screen (as large as fits), 720p, 900p,
+Window size: Options > Better MTX > Display > Advanced > Window Size: Fit Screen (as large as fits), 720p, 900p,
 1080p, 1440p, 2160p, or Custom (the size you last dragged the window to). It changes at once.
 You can also drag the window's edges (the picture keeps its shape) or use the maximize button
 (black bars fill the rest of the screen if its shape is different). In BetterMTX.ini: [Display] WindowSize,
 for example WindowSize=1600x900.
-The game still renders at the widescreen fix's resolution (Width/Height in MTXMototraxWidescreenFix.ini);
-the window scales the picture.
+
+FlipPresent in BetterMTX.ini (1 = on): windows and borderless are shown without Windows copying every picture. Set it
+to 0 if a window flickers or stays black.
+Render Size (same page): Window draws the game at the size picked under Window Size, in a window and in borderless
+(stretched over the screen there). That is much faster than drawing it larger; Full is a little sharper, and photo mode
+saves larger pictures. Used at the next start. If the game is drawn smaller than your screen, picking Fullscreen
+fills the screen without a border first and becomes real fullscreen at the next start.
 
 
 Brightness
@@ -238,11 +286,15 @@ gentle throttle (and a lower top speed) or light braking, the full effect comes 
 travel. To go back to the original on/off triggers (any pull = full gas / full brake), turn off
 "Analog Triggers" in the Better MTX settings, or set [Controls] AnalogTriggers=0 in BetterMTX.ini.
 
+Trigger Calibration (Options > Better MTX > Controls): if a worn trigger never reaches full, or gives gas
+without being touched, set where it starts and where it is full. "Gas Now" and "Brake Now" show what the
+trigger reads while you pull it. Trigger Point is how far a pull counts as a button press.
+
 
 Gyro steering
 -------------
 Controllers with motion sensors (DualShock 4, DualSense, Switch Pro) can steer by turning the
-controller like a steering wheel. Switch it on in the game: Options > Better MTX Options > Controls >
+controller like a steering wheel. Switch it on in the game: Options > Better MTX > Controls >
 Steering: Gyro (or [Controls] Steering=gyro in BetterMTX.ini). Hold the controller level to ride
 straight. "Gyro Sensitivity" (1-10, default 6) sets how far you turn it for full lock: higher
 means less turning (10 = 15 degrees, 6 = 35, 1 = 60). The left stick still works and adds to the
@@ -263,7 +315,20 @@ Xbox One / Series (impulse triggers, USB or Bluetooth)
     braking and landings in the left, plus the game's own rumble (crashes). Softer than the triggers;
     Engine Buzz, Ground Rumble and Brake Feel switch the parts on and off.
 
-Generic controllers, Switch Pro, Xbox 360 (no trigger motors)
+Switch Pro Controller, Joy-Cons (HD Rumble)
+  * Right grip: the engine, its tone rising with the revs, and the ground under the rear wheel.
+    Left grip: brake and front wheel. Landings and the game's own rumble in both.
+  * Joy-Cons: a left and a right one, paired with Windows over Bluetooth, act as one controller.
+  * Plain rumble instead: [Vibration] SwitchHDRumble=0.
+
+Steam Controllers (new, not tried on a real one yet)
+  * Right side: the engine and the ground under the rear wheel. Left side: brake and front wheel. Landings and
+    the game's own rumble in both.
+  * 2026 model: the motors in the grips. SteamHaptics=2 under [Vibration] adds an engine tone on the right
+    trackpad that rises with the revs (experimental).
+  * 2015 model: it has no motors; the trackpads buzz instead.
+
+Generic controllers, Xbox 360 (no trigger motors)
   * The big motor carries everything instead: engine buzz while on the gas, brake grinding, bumps and
     landings. The small motor carries the game's own rumble.
 
@@ -280,7 +345,7 @@ DualSense, in addition
     while you hold it; the buzz drops out when you pull the clutch or change gear and comes back as the
     revs climb. The brake trigger firms up near the end. Paused, in menus and between races both
     triggers are free.
-  * HD haptics over Bluetooth: instead of the body motors, the grip actuators play the engine (its beat
+  * HD haptics (Bluetooth or USB cable): instead of the body motors, the grip actuators play the engine (its beat
     follows the revs), the rear wheel's ground in the right grip and the front wheel and brake in the left,
     a handlebar shake that grows with speed, and landings and crashes, plus the same body shake a
     DualShock 4 gives (engine pulls, gear changes, brakes, bumps). Turn off: [DualSense] HDHaptics=0.
@@ -303,16 +368,18 @@ Open it with Notepad. 1 = on, 0 = off. Every option is explained inside the file
 Changes take effect the next time you start the game. Delete the file to go back to the defaults.
 
 The file is sorted like this:
-  [Display]      WindowMode, WindowSize, GameBrightness, UIBrightness, SmoothEdges (1 = on), ButtonPrompts (auto / playstation / xbox / keyboard),
+  [Display]      WindowMode, WindowSize, RenderSize (window / full), GameBrightness, UIBrightness, Units (imperial / metric), SmoothEdges (1 = on), RealisticLighting (1 = Better, 0 = Classic), SurfaceDetail (1 = on), SunRays (1 = on), GroundFog (1 = on), ExtraDirt (1 = on), ButtonPrompts (auto / playstation / xbox / keyboard),
                  UI4x3 (1 = UI keeps its 4:3 shape on wide screens, 0 = stretched like the original),
                  SkipIntro (1 = no logo / intro movies at startup)
-  [Camera]       FieldOfView (-10 to +30 degrees added to the riding camera), ExtraCameras (1 = more views),
-                 SpeedBlur (0 off, 1 low, 2 medium = On in the menu, 3 high), SoftShadows (0 off, 1 soft, 2 softer)
+  [Camera]       FieldOfView (-10 to +30 degrees added to the riding camera), ExtraCameras (1 = more views), CameraMotion (0 off, 5 normal, 10 twice),
+                 SpeedBlurAmount (0 off to 10 full), SoftShadows (0 off, 1 soft, 2 softer)
   [Controls]     every controller: Layout (triggers / xbox / ps2), deadzones, analog triggers,
-                 Steering (stick / gyro), GyroSensitivity (1-10), GyroDeadzone (degrees)
+                 GasStart / GasFull / BrakeStart / BrakeFull (trigger calibration, 0.0-1.0),
+                 Steering (stick / gyro), GyroSensitivity (1-10), GyroDeadzone (degrees), JoyCon2 (1 = look for them),
+                 DisconnectPopup and MapperWarning (the two alerts)
   [Vibration]    every controller: Rumble (game rumble) on/off + strength, EngineBuzz on/off + strength,
                  IdleBuzz (default 0 = off), GroundRumble (ground, bumps and landings), BrakeGrind
-                 (brake feel: Xbox trigger grind, DualShock heavy-motor drag)
+                 (brake feel: Xbox trigger grind, DualShock heavy-motor drag), SwitchHDRumble, SteamHaptics (0-2)
   [Xbox]         ImpulseTriggers on/off, TriggerStrength, EngineOnTriggers, TerrainOnTriggers, LandingKicks
   [DualShock4]   Lightbar, LightbarColor (RRGGBB), BikeColor, Speaker, SpeakerVolume (0-79),
                  Announcer / MenuSounds / EngineSound levels (0 = not on the speaker)
@@ -334,9 +401,15 @@ Examples:
 
 Important: DS4Windows, DSX and Steam Input
 ------------------------------------------
-Turn these off while playing (in DS4Windows press Stop; in Steam disable Steam Input for the game).
+Turn these off while playing (close DS4Windows completely: after Stop it can still keep the controller to itself, and
+the game gets no input; in Steam disable Steam Input for the game).
 They take over the controller, so the game sees a fake Xbox pad: no PlayStation icons, no lightbar
 colours, no speaker, no impulse triggers, and controls may act strangely.
+Better MTX warns you in the menus when it finds one at work: DS4Windows, DSX, Steam Input, reWASD, BetterJoy, x360ce,
+JoyToKey and others, or a virtual controller of unknown origin. Drivers that are only installed (ViGEmBus, HidHide),
+and Steam merely running don't count. If a program keeps your controller to itself, the warning says so, and the
+controller works a few seconds after you close that program. It shows once per start of the game; "Don't Show
+Again" turns it off (back on: Display > Advanced > Alerts > Controller Apps).
 
 
 Controller notes
@@ -347,9 +420,22 @@ Controller notes
   official driver; in DsHidMini's XInput or DS4Windows modes it works as an Xbox 360 / DualShock 4 pad.
 * Xbox 360: fully supported (USB or wireless receiver); it has no trigger motors, so the big motor
   carries the engine, brakes and ground.
-* Controller speaker (DualShock 4 and DualSense): only works over Bluetooth (the controller does not
-  show up as a Windows sound device; that is normal). Over a USB cable the speaker is not supported yet.
-* DualSense HD haptics: Bluetooth only. Over a USB cable the DualSense uses ordinary rumble.
+* GameSir, GuliKit, 8BitDo and other wireless controllers: vibration works in the controller's Xbox (XInput)
+  mode. In other modes Better MTX looks for a vibration command the controller itself offers and uses that.
+  Some offer none over Bluetooth; then only a cable, the dongle or another mode helps.
+  Reported so: 8BitDo Ultimate 2C Wireless over Bluetooth (its USB cable works).
+  No vibration? Send BetterMTX.log: its "rumble:" and "own rumble:" lines say what the controller offers.
+* Joy-Con 2 (Nintendo Switch 2), experimental: set JoyCon2=1 under [Controls] in BetterMTX.ini. Don't add them
+  in Windows' Bluetooth settings: start the game, then hold the small sync button on both until they
+  connect. Needed again each time you play. Left and right together make one controller, with vibration in
+  both grips; ZL and ZR are on / off switches. No gyro steering. Windows 10 or newer, with Bluetooth on.
+* Steam Controllers (2015 and 2026): work without Steam, gyro steering included. Close Steam completely while you
+  play: it takes the controller for itself, and you can get every press twice. Nobody has tried these on a real
+  controller yet; if something is off, send BetterMTX.log.
+* Controller speaker and DualSense HD haptics work over Bluetooth and over a USB cable. On the cable they go through the
+  sound device Windows shows for the controller, so don't disable it in Windows' sound settings. Over Bluetooth there is no
+  such device; that is normal. The DualShock 4's speaker on a cable is new and hasn't been tried on a real controller: if it
+  stays silent, send BetterMTX.log.
 
 
 Uninstall
@@ -382,6 +468,7 @@ Credits
 * libsbc by Google (Apache-2.0) - DualShock 4 speaker audio
 * Opus by Xiph.Org and others (BSD) - DualSense speaker audio, console songs
 * FFmpeg's ATRAC3plus decoder (LGPL-2.1), via PPSSPP's at3_standalone - reads the songs on your PSP disc image
+* switch2_controller_research by ndeadly and joycon2cpp by Frano (TheFrano) - how the Joy-Con 2 talk over Bluetooth
 * SAxense by egormanga - how the DualSense HD haptics report is laid out
 * dualsense-tester by Xuezhou Dai - how the DualSense speaker report is laid out and paced
 * DS4AudioStreamer by Alberto Simon - https://github.com/asimonf/DS4AudioStreamer
