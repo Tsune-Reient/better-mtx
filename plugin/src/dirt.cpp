@@ -685,7 +685,7 @@ void DirtFrame(IDirect3DDevice9* d) {
             const int others = CameraOthers(o, 8);
             float me[3] = {};
             CameraRiderPos(me);
-            Log("dirt test: ground colour %.0f %.0f %.0f (terrain %d), splashes %d, GPU guard %d", g_ground[0], g_ground[1], g_ground[2], g_groundTerrain, g_splashes, (int)RideBlurGuardSunOff());
+            Log("dirt test: ground colour %.0f %.0f %.0f (terrain %d), splashes %d, GPU guard %d", g_ground[0], g_ground[1], g_ground[2], g_groundTerrain, g_splashes, (int)RideBlurGuardRough());
             Log("dirt test: %d in the air (%d dust), %d thrown so far; terrain %d, speed %.1f, slide %.1f, landings %d, take-offs %d; bike y %.1f, rider y %.1f; %d others, the first: terrain %d air %d", g_n, g_puffs, g_made, s.terrain, s.speed, s.slide, s.landings, g_takeoffs, world._42, me[1], near_, others ? o[0].terrain : -9, others ? (int)o[0].air : -9);
         }
     }

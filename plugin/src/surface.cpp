@@ -443,8 +443,8 @@ Kind Read(IDirect3DPixelShader9* ps) {
 
 // ---- drawing ---------------------------------------------------------------------------------------------------------
 IDirect3DDevice9* g_dev = nullptr;
-constexpr int kShaders = 12;
-IDirect3DPixelShader9* g_ps[kShaders] = {};   // 1..4 textures, 1..4 close to the camera, a rider's 1..2, a bike's 1..2
+constexpr int kShaders = 16;
+IDirect3DPixelShader9* g_ps[kShaders] = {};   // 1..4 textures, 1..4 close to the camera, a rider's 1..2, a bike's 1..2, 1..4 close without the depth
 bool g_failed = false, g_on = false, g_ready = false, g_held = false;
 IDirect3DTexture9* g_bound[4] = {};
 constexpr int kRows = 13;
@@ -513,6 +513,7 @@ bool Begin(IDirect3DDevice9* d) {   // the frame's first draw of ours: the light
     return g_ready = true;
 }
 
+float g_deep = 1;       // the closest range's displacement and small shadows: with everything on only
 bool Put(IDirect3DDevice9* d, bool rider, bool close, bool bike = false) {
     IDirect3DPixelShader9* game = GamePs();
     if (!game) return false;
@@ -540,7 +541,7 @@ bool Put(IDirect3DDevice9* d, bool rider, bool close, bool bike = false) {
     }
     if (!g_ready) {
         if (!Begin(d)) return false;
-        if (!rider) { g_want[0][3] *= g_crisp; g_want[1][3] *= g_crisp; g_want[3][3] *= g_crisp; }   // (Begin has just put them back)
+        if (!rider) { g_want[0][3] *= g_crisp; g_want[1][3] *= g_crisp; g_want[3][3] *= g_crisp * g_deep; }   // (Begin has just put them back)
     }
     if (!rider) {
         // Gates, banners, boards: roughness from their picture, hardly any bumps (user 2026-12-27: "some textures on the starting gate on some tracks are too
@@ -561,7 +562,7 @@ bool Put(IDirect3DDevice9* d, bool rider, bool close, bool bike = false) {
         g_want[7][0] = e->coat;
         g_want[7][2] = 1.0f + 0.35f * e->coat;
     }
-    IDirect3DPixelShader9 *now = nullptr, *ours = g_ps[(bike ? 10 : rider ? 8 : close ? 4 : 0) + k.layers - 1];
+    IDirect3DPixelShader9 *now = nullptr, *ours = g_ps[(bike ? 10 : rider ? 8 : !close ? 0 : g_deep > 0 ? 4 : 12) + k.layers - 1];
     d->GetPixelShader(&now);
     if (now) now->Release();
     if (now != ours) d->SetPixelShader(ours);
@@ -580,7 +581,7 @@ bool Put(IDirect3DDevice9* d, bool rider, bool close, bool bike = false) {
     return true;
 }
 bool g_worldToo = true;
-float g_fine = 1;       // the closest range's grain and displacement: until the guard's second step, fading over a second
+float g_fine = 1;       // the closest range's grain and displacement: until the guard's third step, fading over a second
 float g_reach = 1;      // how far the bumps are seen
 float g_level[2][3];   // the level's own light, for the world after a rider
 
@@ -803,10 +804,10 @@ void SurfaceWorldBegin(IDirect3DDevice9* d) {
         }
     }
     if (!g_on) return;
-    g_worldToo = PhotoActive() || !RideBlurGuardSunOff();   // riders and bikes keep theirs: few pixels, and the first thing one looks at
+    g_worldToo = PhotoActive() || !RideBlurGuardGroundOff();   // riders and bikes keep theirs: few pixels, and the first thing one looks at
     if (g_dev != d) {
         SurfaceRelease();
-        static const DWORD* const kCode[kShaders] = {kPsSurf1, kPsSurf2, kPsSurf3, kPsSurf4, kPsSurf1C, kPsSurf2C, kPsSurf3C, kPsSurf4C, kPsSurfR1, kPsSurfR2, kPsSurfB1, kPsSurfB2};
+        static const DWORD* const kCode[kShaders] = {kPsSurf1, kPsSurf2, kPsSurf3, kPsSurf4, kPsSurf1C, kPsSurf2C, kPsSurf3C, kPsSurf4C, kPsSurfR1, kPsSurfR2, kPsSurfB1, kPsSurfB2, kPsSurf1L, kPsSurf2L, kPsSurf3L, kPsSurf4L};
         D3DCAPS9 c{};
         d->GetDeviceCaps(&c);
         bool ok = c.MaxSimultaneousTextures >= 8 && (c.PS20Caps.Caps & D3DPS20CAPS_GRADIENTINSTRUCTIONS);
@@ -819,9 +820,10 @@ void SurfaceWorldBegin(IDirect3DDevice9* d) {
     const DWORD now = GetTickCount();
     const float dt = std::min((now - at) / 1000.0f, 0.1f);
     at = now;
-    g_fine = PhotoActive() ? 1.0f : std::clamp(g_fine + (RideBlurGuardSunOff() ? -dt : dt), 0.0f, 1.0f);
+    g_fine = PhotoActive() ? 1.0f : std::clamp(g_fine + (RideBlurGuardGrainOff() ? -dt : dt), 0.0f, 1.0f);
     const PlaceLook* look = LookHere();
     g_crisp = look ? look->crisp : 1.0f;
+    g_deep = PhotoActive() ? 1.0f : TestOff(kOffDeep) ? 0.0f : std::clamp(g_deep + (RideBlurGuardLite() ? -dt : dt), 0.0f, 1.0f);
     g_reach = PhotoActive() ? 1.0f : std::clamp(g_reach + (RideBlurGuardLite() ? -dt : dt), 0.0f, 1.0f);
 }
 
@@ -867,11 +869,11 @@ bool SurfaceWorld(IDirect3DDevice9* d, const unsigned char* mesh) {
         return false;
     }
     if (g_ready) { std::memcpy(g_want[1], g_level[0], 12); std::memcpy(g_want[2], g_level[1], 12); }
-    g_want[3][3] = 0.012f * g_crisp;
+    g_want[3][3] = 0.012f * g_crisp * g_deep;
     g_want[0][3] = 0.95f * g_crisp;
     g_want[7][3] = std::max(1.0f - g_crisp, 0.0f) * 1.3f;   // mip levels
     g_want[1][3] = 0.75f * g_crisp;
-    const float part[4] = {g_fine * g_crisp, SeenTo(), kClods, 1};
+    const float part[4] = {g_fine * g_crisp, SeenTo(), kClods * g_deep, 1};
     std::memcpy(g_want[6], part, 16);
     const bool first = !g_ready;
     const bool ok = Put(d, false, close);

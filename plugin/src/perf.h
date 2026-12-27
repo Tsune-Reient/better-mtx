@@ -7,6 +7,7 @@ void PerfPresent(int64_t begin, int64_t end);   // from the Present hook: QPC be
 void PerfSetDisplay(bool vsync, unsigned hz, bool exclusive);   // device created / reset: vsync on?, screen refresh, exclusive fullscreen?
 int64_t PerfHandOver();                         // window: the moment in this frame to give the picture to the compositor (0: now)
 void PerfHandedOver(int64_t t, int64_t pump);   // ... when that was, and how long the window's messages took before
+bool PerfGameSlow();                            // the processor's work alone is longer than a frame: no effect less would help
 bool PerfCardFull();                            // window: handing a picture over waits for the card, which hasn't done the ones before it
 int64_t PerfNow();                              // QueryPerformanceCounter
 

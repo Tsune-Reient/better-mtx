@@ -300,7 +300,7 @@ float4 PS_VelSoft(float2 uv : TEXCOORD0) : COLOR {   // the average of 5 x 5 of 
 }
 // the soft copy's first level (half size): the 4 pixels it covers, riders' pixels left out (premultiplied by the mask).
 // sSrc the picture, s1 the mask (alpha 0 on riders), only made inside cRideRect (uv x0 y0 x1 y1: around the riders);
-// cRideTaps.zw one full-size pixel (uv). Point sampled.
+// cRideTaps.zw one full-size pixel (uv). The mask point sampled.
 sampler2D sRideMask : register(s1);
 float4 cRideRect : register(c25);
 float4 PS_RideMip0(float2 uv : TEXCOORD0) : COLOR {
@@ -313,7 +313,7 @@ float4 PS_RideMip0(float2 uv : TEXCOORD0) : COLOR {
             s += float4(tex2Dlod(sSrc, float4(uv + o[i], 0, 0)).rgb * w, w);
         }
     } else {
-        [unroll] for (int i = 0; i < 4; ++i) s += float4(tex2Dlod(sSrc, float4(uv + o[i], 0, 0)).rgb, 1.0);
+        return float4(tex2Dlod(sSrc, float4(uv, 0, 0)).rgb, 1.0);   // their common corner: the average of the four
     }
     return s * 0.25;
 }// ---- Speed Blur: the world is drawn into a texture of ours (sSrc) and PS_RideComposite writes it to the game's target
@@ -370,7 +370,10 @@ float3 Mood(float3 c) {
         float d = saturate(1.0 - dot(c, w));
         c *= 1.0 + cMood.w * d * d;
         float leaf = saturate((c.g - max(c.r * 0.97, c.b)) * 9.0);
-        c = lerp(dot(c, w).xxx, c, cMood2.x + 0.16 * leaf * cMood2.y) * lerp(1.0, cMood.rgb, 0.45 + 0.55 * d) * lerp(1.0, float3(0.90, 1.05, 0.92), leaf * cMood2.y);
+        // y under 0: quieter leaves and grass, from the game's emerald towards olive, as they are outdoors (user 2026-12-28, Compound and Everglades: "more
+        // natural and not too vibrant while making it look refined and lifelike")
+        float3 green = cMood2.y < 0.0 ? float3(0.84, 1.04, 1.16) : float3(0.90, 1.05, 0.92);
+        c = lerp(dot(c, w).xxx, c, cMood2.x + (cMood2.y < 0.0 ? 0.30 : 0.16) * leaf * cMood2.y) * lerp(1.0, cMood.rgb, 0.45 + 0.55 * d) * lerp(1.0, green, leaf * cMood2.y);
         c = (c - 0.42) * cMood2.z + 0.42;
     }
     return c;
@@ -395,6 +398,10 @@ static const float kDustPart = 0.35, kDustPx = 26.0;
 float3 RideOutSmear(float3 c, float2 uv, float2 m, float px) {
     [branch] if (cRideBright.y > 0.5) {
         float want = px * kDustPart;
+        [branch] if (want < 1.5) {   // hardly any smear: one look instead of three
+            float4 o = tex2Dlod(sDust, float4(uv, 0, 0));
+            c = c * (1.0 - o.a) + o.rgb;
+        } else {
         float2 st = m * (kDustPart * kDustPx / (kDustPx + want)) / 6.0;   // eases towards the longest; 7 taps
         float4 e = tex2Dlod(sDust, float4(uv - st * 2.5, 0, 0)) + tex2Dlod(sDust, float4(uv + st * 2.5, 0, 0));
         float4 d = tex2Dlod(sDust, float4(uv, 0, 0));
@@ -403,6 +410,7 @@ float3 RideOutSmear(float3 c, float2 uv, float2 m, float px) {
                 (tex2Dlod(sDust, float4(uv - st, 0, 0)) + tex2Dlod(sDust, float4(uv + st, 0, 0))) * 0.18 +
                 (tex2Dlod(sDust, float4(uv - st * 1.8, 0, 0)) + tex2Dlod(sDust, float4(uv + st * 1.8, 0, 0))) * 0.12;
             c = c * (1.0 - d.a) + d.rgb;
+        }
         }
     }
     return Fine(saturate(Expose(Mood(c), cRideBright.x)), uv);
@@ -494,7 +502,14 @@ float4 PS_RideComposite(float2 uv : TEXCOORD0) : COLOR {
         }
         if (w > 0.02) c.rgb = lerp(c.rgb, sum / w, a);
     }
-    return float4(RideOutSmear(RelitAt(c.rgb, uv), uv, m, px), c.a);
+    [branch] if (cRideBright.z > 0.5) {
+        // on a long streak the light layer has been drawn out the same way (PS_LitStreak): no edges to look for in it
+        float4 t;
+        [branch] if (cRideTaps.x < 5.0 && px * cSoft.w * cFxaa.y > 2.5) t = tex2Dlod(sLight, float4(uv, 0, 0));
+        else t = LightAt(uv);
+        c.rgb = Relit(c.rgb, t);
+    }
+    return float4(RideOutSmear(c.rgb, uv, m, px), c.a);
 }// ---- radial speed blur: streaks pointing away from the focus point, none inside its sharp area -----------
 float4 cRadial : register(c0);    // xy focus point (uv), z strength 0..1, w aspect (w/h)
 float4 cRadial2 : register(c1);   // x sharp radius (picture heights)
@@ -1195,7 +1210,10 @@ struct SfOne { float3 c; float2 dh; float2 gm; float h; };
 // a place's textures a little softer close up (cSfKind.w for the world, looks.h crisp)
 float4 SfTex(sampler2D m, float2 uv, float soft, const bool rider) { if (rider) return tex2D(m, uv); else return tex2Dbias(m, float4(uv, 0, soft)); }
 float4 SfMap(sampler2D m, float2 uv, const bool soft) { if (soft) return tex2Dbias(m, float4(uv, 0, cSfKind.y)); else return tex2D(m, uv); }
-float4 Surf(const int N, const bool rider, const bool close, const bool bike, float4 v, float2 a0, float2 a1, float2 a2, float2 a3, float3 p, float3 n0) {
+// deep: what stands up hides what is behind it, and throws a small shadow. Seven reads and half the work of the closest range; without it the bumps, the
+// clods and the grain are all still there (user 2026-12-28: "those nice looking textures seem to disappear after quite some time": they cost 6 ms a picture
+// in the Redwoods, and the 60 fps guard took them away).
+float4 Surf(const int N, const bool rider, const bool close, const bool deep_, const bool bike, float4 v, float2 a0, float2 a1, float2 a2, float2 a3, float3 p, float3 n0) {
     const float3 w = float3(0.3, 0.59, 0.11);
     float3 dx = ddx(p), dy = ddy(p), c = cross(dx, dy);       // (always towards the camera: across is right and down is down)
     float cc = rsqrt(max(dot(c, c), 1e-16)), size = 1.0 / cc, id = rsqrt(dot(p, p)), d = 1.0 / id;
@@ -1208,9 +1226,9 @@ float4 Surf(const int N, const bool rider, const bool close, const bool bike, fl
     }
     float near = rider ? 1.0 : saturate((cSfPart.y - d) * 0.0016), nearer = saturate((560.0 - d) * 0.0035) * cSfPart.x;
     float4 g0 = float4(ddx(a0), ddy(a0)), g1 = 0, g2 = 0, g3 = 0;
-    if (close && N > 1) g1 = float4(ddx(a1), ddy(a1));
-    if (close && N > 2) g2 = float4(ddx(a2), ddy(a2));
-    if (close && N > 3) g3 = float4(ddx(a3), ddy(a3));
+    if (deep_ && N > 1) g1 = float4(ddx(a1), ddy(a1));
+    if (deep_ && N > 2) g2 = float4(ddx(a2), ddy(a2));
+    if (deep_ && N > 3) g3 = float4(ddx(a3), ddy(a3));
     float2 a00 = a0;
     // g: the texture coordinates' change to the next pixel across (xy) and down (zw); size: how big a pixel is there (its area, square inches).
     // A slope of 1 along u rises by as many inches as a whole texture is wide.
@@ -1223,6 +1241,7 @@ float4 Surf(const int N, const bool rider, const bool close, const bool bike, fl
         float vn = max(dot(V, n), 0.28);
         ground = saturate((dot(n, cSfUp.xyz) - 0.5) * 3.0) * cSfKind.x * saturate((700.0 - d) * 0.0025) * cSfPart.x;
         at = float2(dot(cSfBike[0].xyz, p) + cSfBike[0].w, dot(cSfBike[1].xyz, p) + cSfBike[1].w);
+        if (deep_) {
         float2 vd = float2(dot(V, cSfBike[0].xyz), dot(V, cSfBike[1].xyz)) * (cSfPart.z * ground / vn);
         float deep = 1.0 - tex2D(sSfClod, at - vd * 0.5).b;
         deep = 1.0 - tex2D(sSfClod, at - vd * deep).b;
@@ -1233,6 +1252,7 @@ float4 Surf(const int N, const bool rider, const bool close, const bool bike, fl
         if (N > 1) a1 += g1.xy * px.x + g1.zw * px.y;
         if (N > 2) a2 += g2.xy * px.x + g2.zw * px.y;
         if (N > 3) a3 += g3.xy * px.x + g3.zw * px.y;
+        }
     }
     // The textures over each other, and their maps the same way: the slopes are turned into the picture once, by the first texture's lie (the others
     // lie the same way, only closer together or wider). Each on its own cost a third of this shader (2026-12-27).
@@ -1279,8 +1299,10 @@ float4 Surf(const int N, const bool rider, const bool close, const bool bike, fl
         float3 rise = sl.x * cSfBike[0].xyz + sl.y * cSfBike[1].xyz;
         nn = normalize(nn - (rise - n * dot(rise, n)));
         // what stands between here and the sun, looked for an inch and a half and four inches along: the clods' own shadows
+        if (deep_) {
         float2 over = float2(tex2D(sSfClod, at + cSfBike[2].xy * 1.5).b, tex2D(sSfClod, at + cSfBike[2].xy * 4.0).b) - k.b - cSfBike[2].z * float2(1.5, 4.0);
-        shade = 1.0 - saturate(max(over.x, over.y) * 4.0) * ground * 0.5;
+        shade = 1.0 - saturate(max(over.x, over.y) * 4.0) * ground * (0.5 / 2.6 * cSfPart.z);
+        }
         fine *= lerp(1.0, 0.42 + k.a, ground);
     }
     float3 t = saturate(o.c * 2.0);
@@ -1361,18 +1383,22 @@ float4 Surf(const int N, const bool rider, const bool close, const bool bike, fl
     float room = saturate(1.25 - dot(lit, w) * 1.1);      // what is bright already gets less of it: pale stone went white
     return float4(lit + (cSfSunCol.rgb * sun + env * air) * tint * (gl * saturate(gl * 2.6) * near * room), alpha);   // soil and grass (little of it): hardly any, they looked wet
 }
-float4 PS_Surf1(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4) : COLOR { return Surf(1, false, false, false, v, a, 0, 0, 0, p, 0); }
-float4 PS_Surf2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4) : COLOR { return Surf(2, false, false, false, v, a, b, 0, 0, p, 0); }
-float4 PS_Surf3(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float3 p : TEXCOORD4) : COLOR { return Surf(3, false, false, false, v, a, b, c, 0, p, 0); }
-float4 PS_Surf4(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float2 e : TEXCOORD3, float3 p : TEXCOORD4) : COLOR { return Surf(4, false, false, false, v, a, b, c, e, p, 0); }
-float4 PS_Surf1C(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4) : COLOR { return Surf(1, false, true, false, v, a, 0, 0, 0, p, 0); }
-float4 PS_Surf2C(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4) : COLOR { return Surf(2, false, true, false, v, a, b, 0, 0, p, 0); }
-float4 PS_Surf3C(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float3 p : TEXCOORD4) : COLOR { return Surf(3, false, true, false, v, a, b, c, 0, p, 0); }
-float4 PS_Surf4C(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float2 e : TEXCOORD3, float3 p : TEXCOORD4) : COLOR { return Surf(4, false, true, false, v, a, b, c, e, p, 0); }
-float4 PS_SurfR1(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(1, true, false, false, v, a, 0, 0, 0, p, n); }
-float4 PS_SurfR2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(2, true, false, false, v, a, b, 0, 0, p, n); }
-float4 PS_SurfB1(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(1, true, false, true, v, a, 0, 0, 0, p, n); }
-float4 PS_SurfB2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(2, true, false, true, v, a, b, 0, 0, p, n); }
+float4 PS_Surf1(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4) : COLOR { return Surf(1, false, false, false, false, v, a, 0, 0, 0, p, 0); }
+float4 PS_Surf2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4) : COLOR { return Surf(2, false, false, false, false, v, a, b, 0, 0, p, 0); }
+float4 PS_Surf3(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float3 p : TEXCOORD4) : COLOR { return Surf(3, false, false, false, false, v, a, b, c, 0, p, 0); }
+float4 PS_Surf4(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float2 e : TEXCOORD3, float3 p : TEXCOORD4) : COLOR { return Surf(4, false, false, false, false, v, a, b, c, e, p, 0); }
+float4 PS_Surf1C(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4) : COLOR { return Surf(1, false, true, true, false, v, a, 0, 0, 0, p, 0); }
+float4 PS_Surf1L(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4) : COLOR { return Surf(1, false, true, false, false, v, a, 0, 0, 0, p, 0); }
+float4 PS_Surf2C(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4) : COLOR { return Surf(2, false, true, true, false, v, a, b, 0, 0, p, 0); }
+float4 PS_Surf2L(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4) : COLOR { return Surf(2, false, true, false, false, v, a, b, 0, 0, p, 0); }
+float4 PS_Surf3C(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float3 p : TEXCOORD4) : COLOR { return Surf(3, false, true, true, false, v, a, b, c, 0, p, 0); }
+float4 PS_Surf3L(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float3 p : TEXCOORD4) : COLOR { return Surf(3, false, true, false, false, v, a, b, c, 0, p, 0); }
+float4 PS_Surf4C(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float2 e : TEXCOORD3, float3 p : TEXCOORD4) : COLOR { return Surf(4, false, true, true, false, v, a, b, c, e, p, 0); }
+float4 PS_Surf4L(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float2 c : TEXCOORD2, float2 e : TEXCOORD3, float3 p : TEXCOORD4) : COLOR { return Surf(4, false, true, false, false, v, a, b, c, e, p, 0); }
+float4 PS_SurfR1(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(1, true, false, false, false, v, a, 0, 0, 0, p, n); }
+float4 PS_SurfR2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(2, true, false, false, false, v, a, b, 0, 0, p, n); }
+float4 PS_SurfB1(float4 v : COLOR0, float2 a : TEXCOORD0, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(1, true, false, false, true, v, a, 0, 0, 0, p, n); }
+float4 PS_SurfB2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, float3 p : TEXCOORD4, float3 n : TEXCOORD5) : COLOR { return Surf(2, true, false, false, true, v, a, b, 0, 0, p, n); }
 
 // With Surface Detail the pass over the picture has only the ambient occlusion left to do: the bumps and the shine are in the draws.
 // Bright ground and walls throw light back into their own corners: less of it there.

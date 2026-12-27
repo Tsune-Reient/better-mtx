@@ -89,6 +89,7 @@ double g_phase = 0;        // how far off, smoothed, in refreshes
 constexpr double kSlot = 0.69;   // the picture is handed over this far into the frame (of 1/60 s)
 int64_t g_handed = 0, g_pump = 0, g_prevHanded = 0;
 double g_cardWait = 0;      // ms Present itself took, smoothed over about a second
+double g_work = 0;          // ms of the processor's own work, the same way
 int g_phaseAge = 1000;
 using DwmTiming_t = HRESULT(WINAPI*)(HWND, DWM_TIMING_INFO*);
 DwmTiming_t DwmTiming() {
@@ -267,6 +268,7 @@ void PerfPresent(int64_t begin, int64_t end) {
             w.wGame = game; w.wPresent = g_prevPresent; w.wLimit = g_limitFrame; w.wOwn = own; w.wAudio = g_audioFrame;
         }
         w.pump += g_pump;
+        g_work += (std::min(Ms(game + own), 50.0) - g_work) / 60;
         if (g_handed) {
             w.call += end - g_handed;
             w.callMax = std::max(w.callMax, end - g_handed);
@@ -310,7 +312,10 @@ int64_t PerfHandOver() {
 // In a window Present waits for nothing but the card (display.cpp: interval IMMEDIATE, spare pictures): when it does wait, the card is behind,
 // whatever the timers inside the frame say. They miss what Windows draws itself: on the user's PC 26 to 38 % of the card (a see-through
 // terminal, desktop widgets), 2026-12-27: 54 fps in a window with "7 ms a frame" timed.
-bool PerfCardFull() { return g_follow && g_cardWait > 3.0; }
+bool PerfCardFull() { return g_follow && g_cardWait > 3.0 && !PerfGameSlow(); }
+// The game's own work alone takes longer than a frame has: eight riders in a race, 17 to 21 ms in the background tests of 2026-12-28, where the
+// 60 fps guard took one effect after another away and not one of them made it faster.
+bool PerfGameSlow() { return g_work > 16.5; }
 void PerfHandedOver(int64_t t, int64_t pump) { g_handed = t; g_pump = pump; }
 
 void InstallFrameLimiter() {

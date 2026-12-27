@@ -81,11 +81,11 @@ int Chosen() {
     }
     return std::clamp(g_cfg.speedBlur, 0, 10);
 }
-int g_step = 0;   // the 60 fps guard (below): 0 all on, 1 fewer taps and the light at a third of the size, 2 + Sun Rays and the relief off, 3 + the light smaller still, 4 + Realistic Lighting and Extra Dirt off, 5 + Speed Blur and Smooth Edges off
-constexpr int kLastStep = 5;
+int g_step = 0;   // the 60 fps guard (below), see StepName
+constexpr int kLastStep = 6;
 // No streaks where the rider or the bike is shown close (user 2026-12-27: "the character select also has that motion blur, same goes to trick
 // book and bike select, can we turn them off for that scenarios only?")
-int Level() { return g_step >= 5 || GameCloseUpMenu() || GameTalking() ? 0 : Chosen(); }
+int Level() { return g_step >= kLastStep || GameCloseUpMenu() || GameTalking() ? 0 : Chosen(); }
 
 // The camera's velocity over about the last 0.1 s, from where it was drawn each frame. A jump (a cut, a respawn)
 // starts again.
@@ -135,7 +135,7 @@ int g_gpuN = 0, g_cpuN = 0, g_frames = 0, g_blurFrames = 0;
 // 60 fps guard below and the background tests' A/B report
 struct FrameStat { double sum = 0; int n = 0, over18 = 0; } g_ft[2];
 double g_lastCall = 0;
-bool g_lastBlur = false;
+bool g_lastBlur = false, g_still = false;   // the frame before: with streaks; standing, without any
 
 // ---- 60 fps guard: one fixed look for every machine, with cheaper steps only as a safety net ----
 // User 2026-12-21: "can we optimize it on a way that it removes stutter and achieves constant 60 whenever possible for
@@ -166,23 +166,27 @@ int g_gFrom = 0;                                      // ... and the step it was
 int g_quality = 0;   // what the blur draws with: 0 all taps, 1 fewer (g_step >= 1)
 int g_gN = 0, g_gMiss = 0, g_gBadRun = 0;
 // how long the game has to run clean before the step up from step s is tried: for each step by itself, and forgotten on another track
-double g_gUpWait[kLastStep + 1] = {15, 15, 15, 15, 15, 15};
+double g_gUpWait[kLastStep + 1] = {15, 15, 15, 15, 15, 15, 15};
 int g_gHeld = 0;   // windows of 120 ridden frames since the step up (not time: a pause proves nothing)
 double g_gCleanSince = 0;
 bool g_gUpTrying = false;   // a step up in its first minute
 
 const char* StepName(int s) {
-    static const char* n[] = {"everything on", "everything on, drawn more cheaply", "fewer taps, Sun Rays and the ground's Surface Detail off", "fewer taps, the light rougher, Sun Rays and the ground's Surface Detail off",
-                              "fewer taps, Better Lighting and Extra Dirt off", "all effects off"};
+    // (User 2026-12-28: "those nice looking textures seem to disappear after quite some time, can we make a way to optimize the game into keeping them
+    // persistent". They went at step 2, five seconds into a ride. Now what is hardly missed goes first, and the ground's bumps and shine nearly last.)
+    static const char* n[] = {"everything on", "everything on, drawn more cheaply", "ambient occlusion off, the light rougher", "ambient occlusion and the ground's finest grain off, the light rougher",
+                              "ambient occlusion and the ground's Surface Detail off, the light rougher", "Better Lighting and Extra Dirt off", "all effects off"};
     return n[std::clamp(s, 0, kLastStep)];
 }
 double g_rideAt = -1e9;   // when this ride began
 void GuardFrame(double ms) {
     if (g_test.on && g_test.noGuard) { g_step = g_quality = 0; return; }
+    if (g_test.on && g_test.guardStep >= 0) { g_step = g_test.guardStep; g_quality = g_step >= 1; return; }
     const double now = Now();
     static double last = 0;
     if (now - last > 1) { g_gCleanSince = 0; g_gN = g_gMiss = g_gBadRun = 0; g_gSum = 0; }   // a pause or a menu in between: it says nothing about the ride
     last = now;
+    if (g_still && g_gCleanSince > 0) g_gCleanSince += ms / 1000;   // standing is easy: it says nothing for the step up
     ++g_gN;
     g_gMiss += ms > 25.0;
     g_gSum += std::min(ms, 34.0);   // (a lone stall is no slow game)
@@ -200,7 +204,7 @@ void GuardFrame(double ms) {
         if (g_gCleanSince == 0) g_gCleanSince = now;
         float at[8][3];   // a race: not before the field has spread out
         const bool crowd = now - g_rideAt < 45 && CameraRiderPositions(at, 8) >= 5;
-        if (g_step > 0 && !crowd && now - g_gCleanSince > g_gUpWait[g_step]) {
+        if (g_step > 0 && !crowd && !g_still && now - g_gCleanSince > g_gUpWait[g_step]) {
             const double waited = g_gUpWait[g_step];
             --g_step;
             g_gCleanSince = now;
@@ -212,8 +216,9 @@ void GuardFrame(double ms) {
         g_gCleanSince = 0;
     }
     g_gBadRun = g_gMiss > 12 ? g_gBadRun + 1 : 0;
-    if (g_gUpTrying && !g_gBadRun && ++g_gHeld >= 30) { g_gUpTrying = false; g_gUpWait[std::min(g_step + 1, kLastStep)] = 15; }   // it held for a minute: back to the short wait
-    const bool spare = gpu > 0 && gpu < kGpuRoom && !full;   // something else was slow: no failed try
+    if (g_gUpTrying && !g_gBadRun && !g_still && ++g_gHeld >= 30) { g_gUpTrying = false; g_gUpWait[std::min(g_step + 1, kLastStep)] = 15; }   // it held for a minute: back to the short wait
+    const bool slow = PerfGameSlow();
+    const bool spare = gpu > 0 && gpu < (slow ? kGpuFull : kGpuRoom) && !full;   // something else was slow: no failed try
     if (g_gUpTrying && g_gBadRun >= 1 && !spare) {   // the step up didn't hold: wait longer next time
         // User's log 2026-12-28: a steady 60 for minutes, but for the two or three seconds after each try (15, 60, 120, 240 s; and 5 minutes
         // later from 15 s again). A try that fails costs more than it can bring: few of them.
@@ -225,8 +230,8 @@ void GuardFrame(double ms) {
     } else if (g_step >= 1 && g_gBadRun >= 2 && spare) {
         static double told = -1e9;
         g_gBadRun = 0;
-        if (now - told > 60) { told = now; Log("60 fps guard: %.0f %% of frames late, but the graphics card needs only %.1f ms a frame: not the effects, they stay", pct, gpu); }
-    } else if (g_step >= 3 && g_step > g_gFrom && g_gBadRun >= 2 && pct > g_gWorse * 0.6 && (g_step == kLastStep || !(gpu > kGpuFull))) {
+        if (now - told > 60) { told = now; Log("60 fps guard: %.0f %% of frames late, but the graphics card needs only %.1f ms a frame%s: not the effects, they stay", pct, gpu, slow ? " and the game's own work more than a frame has" : ""); }
+    } else if (g_step >= 5 && g_step > g_gFrom && g_gBadRun >= 2 && pct > g_gWorse * 0.6 && (g_step == kLastStep || !(gpu > kGpuFull))) {
         g_step = g_gFrom;
         g_gBadRun = 0;
         g_gHold = now + g_gHoldFor;
@@ -336,10 +341,11 @@ void Report() {
 
 int RideBlurChosen() { return Chosen(); }
 
-bool RideBlurGuardEdgesOff() { return g_step >= 5; }
-bool RideBlurGuardRough() { return g_step >= 3; }
-bool RideBlurGuardLightingOff() { return g_step >= 4; }
-bool RideBlurGuardSunOff() { return g_step >= 2; }
+bool RideBlurGuardEdgesOff() { return g_step >= 6; }
+bool RideBlurGuardLightingOff() { return g_step >= 5; }
+bool RideBlurGuardGroundOff() { return g_step >= 4; }
+bool RideBlurGuardGrainOff() { return g_step >= 3; }
+bool RideBlurGuardRough() { return g_step >= 2; }
 bool RideBlurGuardCrowd() {
     if (g_step >= 2) return true;
     if (g_step < 1 || Now() - g_rideAt > 45) return false;
@@ -386,7 +392,7 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
             if (!g_test.blurAB && !g_test.cost) GuardFrame(dt);
         }
         g_lastCall = now;
-        g_lastBlur = false;
+        g_lastBlur = g_still = false;
     }
     if (g_test.on) {
         QueriesPoll();
@@ -479,6 +485,14 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
         tc[j] = d[0] * cur[j][0] + d[1] * cur[j][1] + d[2] * cur[j][2];
         wc[j] = (g_sTurn[0] * cur[j][0] + g_sTurn[1] * cur[j][1] + g_sTurn[2] * cur[j][2]) * sh;
     }
+    // Standing (a start gate, the heaviest seconds of a race): no pixel moves by half its size, so none of the streaks' passes
+    {
+        static bool still = false;
+        const float go = std::sqrt(tc[0] * tc[0] + tc[1] * tc[1] + tc[2] * tc[2]), spin = std::sqrt(wc[0] * wc[0] + wc[1] * wc[1] + wc[2] * wc[2]);
+        const float px = (go / (CameraFirstPerson() ? 40.0f : 90.0f) + spin * 1.5f) * vp.Height / (2 * std::max(p.tan[1], 0.1f));
+        still = px < (still ? 0.8f : 0.5f);
+        if (still && !(g_test.on && g_test.cost)) { g_still = true; g_lastValid = false; return; }   // (the picture goes out in PhotoFxSceneEnd, as in any frame without streaks)
+    }
     // rotation back from the small-angle vector (Rodrigues), then translation = Rs * tc
     float Rs[3][3];
     {
@@ -552,7 +566,7 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
 
 // background test: photos of the blurred picture (bshot=N: N and N+2 s in), after the vignette (the finished picture)
 void RideBlurTestShot(IDirect3DDevice9* dev) {
-    if (g_test.on && g_test.blurShotAt > 0 && (g_lastBlur || Level() == 0)) {
+    if (g_test.on && g_test.blurShotAt > 0 && (g_lastBlur || g_still || Level() == 0)) {
         static int shots = 0;
         static double lastShot = 0;
         const double t = (GetTickCount() - g_test.t0) / 1000.0;

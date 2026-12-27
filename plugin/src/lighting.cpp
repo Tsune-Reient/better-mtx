@@ -611,7 +611,7 @@ void LightingWorldPass(IDirect3DDevice9* d) {
         p.floor = g_floor;
         p.riderShade = 0.35f + 0.60f * Smooth(0.40f, 0.95f, g_place.fOwn);   // (what is painted dark is dark already)
         p.plain = SurfaceOn();
-        p.relief = p.plain || (g_test.on && g_test.flatGround) || TestOff(kOffRelief) || RideBlurGuardSunOff() ? 0.0f : 1.0f;
+        p.relief = p.plain || (g_test.on && g_test.flatGround) || TestOff(kOffRelief) || RideBlurGuardRough() ? 0.0f : 1.0f;
         // not while a race gets going: eight bikes in view leave no room for it. (Going by the guard's first step it came and went while riding.) It comes and goes over a second.
         static float ao = 0;
         static DWORD aoAt = 0;

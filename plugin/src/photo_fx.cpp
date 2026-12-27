@@ -277,6 +277,11 @@ void PictureConstants(IDirect3DDevice9* d, const float br[4], bool mood) {
     d->SetPixelShaderConstantF(27, m, 1);
     d->SetPixelShaderConstantF(29, m2, 1);
 }
+// the riders after it: quieter leaves are not for green bikes
+void RiderMood(IDirect3DDevice9* d, bool mood) {
+    const float m2[4] = {g_look.colour, std::max(g_look.leaf, 0.0f), g_look.contrast, mood && g_look.level ? 1.0f : 0.0f};
+    d->SetPixelShaderConstantF(29, m2, 1);
+}
 // PS_RideComposite / PS_Fxaa / PS_RideKeep: 0 no light on the ground, 1 light, 2 light and relief
 // Smooth Edges' softness of what is far away: its constant and the depth (off: near things and the riders)
 bool SoftFar(IDirect3DDevice9* d, bool on, bool light = false) {   // light: also for LightAt; whether it can
@@ -882,6 +887,7 @@ void PhotoFxSceneEnd(IDirect3DDevice9* d) {
     if (ds) {   // the riders, without the ground's light
         const float plain[4] = {br[0], br[1], 0, 0};
         SoftFar(d, false);
+        RiderMood(d, true);
         d->SetPixelShaderConstantF(26, plain, 1);
         d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
         Pass(d, g_rideGameRt, rd.Width, rd.Height, edges ? g_psFxaa : g_psRideKeep);
@@ -1296,12 +1302,13 @@ void Dapple(IDirect3DDevice9* d, const RelightParams& p) {
 }
 // ---- shadows of the world and the pockets of light on it (PS_Sunlit), at full size onto the picture ----
 bool g_riderLit = false, g_smallNow = false;   // the riders have had the light place by place; g_small is this picture, before our own shadows
-void Sunlit(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, const SunMaps* maps) {
+// sw, sh: the size of the first look, which decides what is worked out at full size (smaller, it missed posts and fences)
+void Sunlit(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, const SunMaps* maps, UINT sw, UINT sh) {
     static bool fail = false;
     const bool spots = g_look.level && !p.onlyTracks && g_look.spots > 0 && !TestOff(kOffPockets);
     if (fail || (!maps && !spots)) return;
     if ((!g_psSunlit && FAILED(d->CreatePixelShader(kPsSunlit, &g_psSunlit))) || (!g_psSunFirst && FAILED(d->CreatePixelShader(kPsSunFirst, &g_psSunFirst))) || (!g_psSunEdge && FAILED(d->CreatePixelShader(kPsSunEdge, &g_psSunEdge))) || (!g_psSunlitAll && FAILED(d->CreatePixelShader(kPsSunlitAll, &g_psSunlitAll)))) { fail = true; return; }
-    if (!g_sunFirst[0].Make(d, g_lit.w, g_lit.h, D3DFMT_A8R8G8B8) || !g_sunFirst[1].Make(d, g_lit.w, g_lit.h, D3DFMT_A8R8G8B8) || !g_small.Make(d, g_lit.w, g_lit.h, pic.fmt) || FAILED(d->StretchRect(pic.surf, nullptr, g_small.surf, nullptr, D3DTEXF_LINEAR))) return;
+    if (!g_sunFirst[0].Make(d, sw, sh, D3DFMT_A8R8G8B8) || !g_sunFirst[1].Make(d, sw, sh, D3DFMT_A8R8G8B8) || !g_small.Make(d, sw, sh, pic.fmt) || FAILED(d->StretchRect(pic.surf, nullptr, g_small.surf, nullptr, D3DTEXF_LINEAR))) return;
     g_smallNow = true;
     if (!Gaps(d, p)) return;
     if (!spots) { const float none[4] = {}; d->SetPixelShaderConstantF(9, none, 1); }
@@ -1320,7 +1327,7 @@ void Sunlit(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, const Su
         std::memcpy(k[6], left, 16); std::memcpy(k[7], how, 16); std::memcpy(k[8], bias, 16);
         for (int w = 0; w < 2; ++w) Sampler(d, 3 + w, maps->map[w]);
     }
-    k[8][2] = 1.0f / g_lit.w; k[8][3] = 1.0f / g_lit.h;
+    k[8][2] = 1.0f / sw; k[8][3] = 1.0f / sh;
     if (g_leaves && !wood && g_look.wide > 0 && !TestOff(kOffTrees)) {   // (woods have their pockets of light everywhere)
         k[9][0] = std::max(1.0f, std::round(g_look.wide / 1300)); k[9][1] = 0.76f;
         Sampler(d, 6, g_leaves);
@@ -1339,9 +1346,9 @@ void Sunlit(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, const Su
     Sampler(d, 1, g_depth, false);
     d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     if (!wood) {
-        Pass(d, g_sunFirst[0].surf, g_lit.w, g_lit.h, g_psSunFirst);
+        Pass(d, g_sunFirst[0].surf, sw, sh, g_psSunFirst);
         Sampler(d, 5, g_sunFirst[0].tex, false);
-        Pass(d, g_sunFirst[1].surf, g_lit.w, g_lit.h, g_psSunEdge);
+        Pass(d, g_sunFirst[1].surf, sw, sh, g_psSunEdge);
         Sampler(d, 5, g_sunFirst[1].tex);
     }
     const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, FALSE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
@@ -1613,7 +1620,7 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
     if (rd.Width != zd.Width || rd.Height != zd.Height || (g_rideGameRt && !ours)) return false;
     // About 360 rows whatever the size of the picture: half of 720p, a third of 1080p. Half of 1080p cost 2.25 times as much for the same look
     // (user 2026-12-27: a race's start at 1080p ran at 41 fps, the card 16 ms a frame).
-    const UINT div = std::max(2u, (rd.Height + 180) / 360) + (p.lite ? 1 : 0) + (RideBlurGuardRough() && !PhotoActive() ? 1 : 0), hw = std::max(1u, rd.Width / div), hh = std::max(1u, rd.Height / div);
+    const UINT sdiv = std::max(2u, (rd.Height + 180) / 360) + (p.lite ? 1 : 0), div = sdiv + (RideBlurGuardRough() && !PhotoActive() ? 1 : 0), hw = std::max(1u, rd.Width / div), hh = std::max(1u, rd.Height / div);
     if (!g_lit.Make(d, hw, hh, LightFormat(d)) || (!ours && !CopyTarget(d, rt, rd, g_scene))) return false;
     SunMaps maps;
     if (!p.onlyTracks) SunMapSeen();
@@ -1643,7 +1650,7 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
                            {div % 2 ? 0.0f : 0.5f / rd.Width, div % 2 ? 0.0f : 0.5f / rd.Height, 1.0f / hw, 1.0f / hh},
                            {(float)rd.Width, (float)rd.Height, div % 2 ? 0.5f / rd.Width : 0.0f, div % 2 ? 0.5f / rd.Height : 0.0f}};
     d->SetPixelShaderConstantF(0, &c[0][0], 7);
-    Sunlit(d, p, ours ? g_rideScene : g_scene, shade ? &maps : nullptr);
+    Sunlit(d, p, ours ? g_rideScene : g_scene, shade ? &maps : nullptr, std::max(1u, rd.Width / sdiv), std::max(1u, rd.Height / sdiv));
     if (ao > 0) {
         const UINT aw = g_ao[0].w, ah = g_ao[0].h;
         const float half[4] = {0, 0, 1.0f / aw, 1.0f / ah}, across[4] = {0, 0, 1.0f / aw, 0}, down[4] = {0, 0, 0, 1.0f / ah};
@@ -1703,6 +1710,7 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
         Pass(d, rt, rd.Width, rd.Height, g_psRideKeep);
         if (ds && g_look.level) {   // the riders, in the track's mood only
             const float plain[4] = {1, 0, 0, 0};
+            RiderMood(d, true);
             d->SetPixelShaderConstantF(26, plain, 1);
             d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
             Pass(d, rt, rd.Width, rd.Height, g_psRideKeep);
@@ -2025,7 +2033,7 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
     IDirect3DSurface9* lvl = nullptr;
     const float taps[4] = {maxTaps, 0, 1.0f / W, 1.0f / H};
     d->SetPixelShaderConstantF(24, taps, 1);
-    Sampler(d, 0, src, false);
+    Sampler(d, 0, src);   // (linear: PS_RideMip0 reads four pixels at once away from the riders)
     Sampler(d, 1, g_rideMask.tex, false);
     if (SUCCEEDED(g_rideMip->GetSurfaceLevel(0, &lvl))) {
         Pass(d, lvl, mw, mh, g_psRideMip0);
@@ -2104,6 +2112,7 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
         SoftFar(d, false);
         if (mask) {
             const float plain[4] = {br[0], br[1], 0, 0};   // the riders without the ground's light
+            RiderMood(d, !PhotoActive() && g_picture);
             d->SetPixelShaderConstantF(26, plain, 1);
             d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
             Pass(d, out, W, H, fxaa ? g_psFxaa : g_psRideKeep);
