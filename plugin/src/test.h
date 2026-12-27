@@ -51,6 +51,7 @@ struct TestMode {
     int menuAt = 0;            // menu=N: N s in (main menu), the Better MTX pages and the mouse on them, with photos (mouse.cpp)
     const char* shot = nullptr;   // a photo of the next frame shown, menus included
     char script[640] = {};        // do=40S/42u/43a/44.5p/46!mtxe_test_place: from the start, seconds and a key each (S Start, u d l r, a accept, b back, y, x, G / g gas on / off), p a photo with the UI's pieces in the log, !name a script, oA:D:H orbit camera, vX:Y:Z:YAW:PITCH fixed camera, cN ride camera, mF mud, sN Surface Detail, #N effects off, kOff* (mouse.cpp)
+    int stuck = 0;                 // stuck=1: Alt counts as held when Photo Mode is left; 2: and nothing is done about it (as before 2026-12-28)
     float mud = -1;               // mud=0..1: that much mud on the bikes
     float fast = 1;               // fast=F: the speedometer shows F times the speed
     bool events = false;          // with race: the holeshot's sign and the end-of-race box, photos
@@ -78,10 +79,15 @@ struct TestMode {
     int sweep = 0;             // sweep=S: the bike parked, the hand-over's place in the refresh moved on every S s, Windows' missed updates of each in the log
     float slot = 0, phase = -1;   // slot=F, phase=F: when in the frame / in the refresh the picture is handed over
     int gpuPriority = -1;      // gprio=N: this program's place in the graphics card's queue (0 idle, 1 below normal, 2 normal, 3 above)
+    bool wheels = false;       // wheels: where a wheel's points are, to see how the game turns it
     bool mudOnce = false;      // mudonce: the ride begins muddy, and what follows is the game's
+    bool bigAB = false;        // bigab: the sharper textures and the finer filter on / off every 2 s, timed as surfab does
+    bool noBig = false;        // nobig: the game's own textures, not the sharper ones
     bool noGuard = false;      // noguard: everything on, however slow
     bool oldBias = false;      // oldbias: the game's own, too sharp reading of its textures
     bool flipBad = false;      // flipbad: flip refused when the device is made, to try the way back
+    int resetFail = 0;         // resetfail=N: the first N device resets are refused
+    bool oldReset = false;     // oldreset: ... and the game hears of it, as before 2026-12-27
     bool noFlip = false;       // noflip: windows shown the old way, with a copy (flip.cpp)
     bool oldSync = false;      // oldsync: a window waits for the refresh in Present, as before 2026-12-27
     int backBuffers = 0;       // bb=N: N back buffers instead of the usual
@@ -109,7 +115,7 @@ struct TestMode {
     bool keyPrompts = false;   // keys: keyboard key names instead of controller icons (ButtonPrompts=keyboard, not saved)
 };
 extern TestMode g_test;
-enum : unsigned { kOffWater = 1, kOffLight = 2, kOffTracks = 4, kOffRays = 8, kOffDirt = 16, kOffEdges = 32, kOffBlur = 64, kOffGloss = 128, kOffLooks = 256, kOffRelief = 512, kOffAo = 1024, kOffSurface = 2048, kOffPockets = 4096, kOffFog = 8192, kOffArena = 16384, kOffVig = 32768, kOffShadow = 65536, kOffClods = 131072, kOffFilter = 262144 };
+enum : unsigned { kOffWater = 1, kOffLight = 2, kOffTracks = 4, kOffRays = 8, kOffDirt = 16, kOffEdges = 32, kOffBlur = 64, kOffGloss = 128, kOffLooks = 256, kOffRelief = 512, kOffAo = 1024, kOffSurface = 2048, kOffPockets = 4096, kOffFog = 8192, kOffArena = 16384, kOffVig = 32768, kOffShadow = 65536, kOffClods = 131072, kOffFilter = 262144, kOffShade = 524288, kOffLeaves = 1048576, kOffRider = 2097152, kOffTrees = 4194304 };
 inline bool TestOff(unsigned what) { return g_test.on && (g_test.off & what); }
 
 void TestPhotoFolder();                           // the tests' photos go to BetterMTX-test-photos in the game folder

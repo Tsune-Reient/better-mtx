@@ -113,9 +113,15 @@ void TestRead() {
         else if (!std::strncmp(p, "phase=", 6)) g_test.phase = (float)std::atof(p + 6);
         else if (!std::strncmp(p, "gprio=", 6)) g_test.gpuPriority = std::atoi(p + 6);
         else if (!std::strcmp(p, "oldsync")) g_test.oldSync = true;
+        else if (!std::strncmp(p, "resetfail=", 10)) g_test.resetFail = std::atoi(p + 10);
+        else if (!std::strcmp(p, "oldreset")) g_test.oldReset = true;
         else if (!std::strcmp(p, "noflip")) g_test.noFlip = true;
         else if (!std::strcmp(p, "flipbad")) g_test.flipBad = true;
+        else if (!std::strncmp(p, "stuck=", 6)) g_test.stuck = std::atoi(p + 6);
+        else if (!std::strcmp(p, "wheels")) g_test.wheels = true;
         else if (!std::strcmp(p, "mudonce")) g_test.mudOnce = true;
+        else if (!std::strcmp(p, "bigab")) g_test.bigAB = g_test.surfAB = true;
+        else if (!std::strcmp(p, "nobig")) g_test.noBig = true;
         else if (!std::strcmp(p, "noguard")) g_test.noGuard = true;
         else if (!std::strcmp(p, "oldbias")) g_test.oldBias = true;
         else if (!std::strncmp(p, "bb=", 3)) g_test.backBuffers = std::atoi(p + 3);
