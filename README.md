@@ -194,7 +194,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li><b>Ground Fog:</b> mist settles in the hollows of damp places, and dust hangs in the air behind every bike on dry ground</li>
 <li><b>Extra Dirt:</b> dirt flies off the rear wheel, the jumps and the landings, water splashes, and soft exhaust smoke trails from each bike's own silencer</li>
 <li><b>Wheel tracks:</b> every lap leaves its mark in dirt, mud, sand, snow and grass</li>
-<li><b>Ruts:</b> the ground gives way now. Wheels dig real grooves that your bike sinks into, and corners, slides, landings, donuts and burnouts dig them deeper. Everyone in the race cuts up the same track, so the popular line gets deeper lap after lap: 8 inches and more in soft, damp dirt, less in dry soil, and none on metal, planks, cement or bare rock. They come with Extra Dirt (not in split screen), and <code>Ruts=0</code> in <code>BetterMTX.ini</code> turns off just the ruts</li>
+<li><b>Ruts:</b> the ground gives way now. Wheels dig real grooves that your bike sinks into, and corners, slides, landings, donuts and burnouts dig them deeper. The soil piles up beside them, and everyone in the race cuts up the same track (even the riders behind the main menu), so the popular line gets deeper lap after lap: 8 inches and more in soft, damp dirt, less in dry soil, and none on metal, planks, cement or bare rock. They come with Extra Dirt (not in split screen), and <code>Ruts=0</code> in <code>BetterMTX.ini</code> turns off just the ruts</li>
 <li><b>Speed Blur:</b> from Off to 10, the world streaks past with your speed while your rider and bike stay sharp, the way modern racing games do it. The ground beside you blurs the most and the distance hardly at all, and it looks the same at any frame rate</li>
 <li><b>Soft Shadows:</b> the rider's shadow gets a soft edge instead of the original blocky, stepped one</li>
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
@@ -202,6 +202,15 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default</li>
 <li>60 fps comes first, and the look stays: where a heavy part of a level drops below 60, only small things such as the ambient occlusion step aside, and come back shortly after. The lighting, sun, fog, water, textures and blur are never switched off</li>
 </ul>
+
+<img src="docs/images/ruts-corner.jpg" width="100%" alt="A rider leaving a stadium corner, with dozens of dark ruts curving round the turn behind the bike"><br>
+<sub>A corner in San Francisco, well cut up</sub>
+
+<img src="docs/images/ruts-close.jpg" width="400" alt="Low view across deep ruts fanning out in a stadium corner, a rider with one foot down in the background"> <img src="docs/images/ruts-bike.jpg" width="400" alt="A muddy yellow bike on a berm among deep, rough-edged ruts, with soil heaped up between them"><br>
+<sub>Up close: real grooves, with the soil heaped up beside them</sub>
+
+<img src="docs/images/ruts-berm.jpg" width="100%" alt="A berm in San Francisco seen from further away, covered in long ruts, with the stadium's scoreboard behind it"><br>
+<sub>A berm seen from further back</sub>
 
 <img src="docs/images/water.jpg" width="100%" alt="A rider crossing the quarry pond in front of a yellow dump truck, both mirrored in the water, spray behind the bike"><br>
 <sub>The quarry pond mirrors the rider and the sky</sub>
@@ -343,7 +352,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <ul>
 <li>Tuned separately for each type of controller</li>
 <li>Xbox One and Series controllers carry the engine through RT, the brakes through LT, and bumps and landings through both triggers</li>
-<li>Controllers without trigger motors get the same feedback through the main rumble motors</li>
+<li>Xbox 360 and generic controllers use both of their motors together: the big one growls at low revs and surges when the engine pulls, the small one takes over as the revs climb, and at idle they stay quiet</li>
 <li>The DualShock 4 adds a light engine buzz</li>
 <li>The DualSense's adaptive triggers add resistance and vibration while riding (and go slack when paused or in menus), and its HD haptics, over Bluetooth or a USB cable, play the engine, the ground and every landing</li>
 </ul>
