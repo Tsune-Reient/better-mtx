@@ -15,6 +15,9 @@
 
 <a href="https://www.moddb.com/mods/better-mtx" title="View Better MTX on ModDB" target="_blank"><img src="https://button.moddb.com/popularity/medium/mods/75359.png" alt="Better MTX" /></a>
 
+> [!TIP]
+> **There's a wiki now!** The [Better MTX Wiki](https://github.com/steb-git/better-mtx/wiki) explains every setting, effect and controller, helps when something doesn't work, and shows developers how it all fits together. In a hurry? Start with the [FAQ](https://github.com/steb-git/better-mtx/wiki/FAQ) or [Troubleshooting](https://github.com/steb-git/better-mtx/wiki/Troubleshooting).
+
 > [!NOTE]
 > **Is it safe?** Yes! The code is all open for you to read, and every release is scanned on VirusTotal before it goes up. You can check that your download is the exact same file:
 >
@@ -39,7 +42,7 @@
 > - Earlier releases did get flagged by a few vendors. For 1.5.0, Microsoft reviewed both the setup and the plugin (`BetterMTX.asi`) and found them **clean**, and so did Bitdefender for the plugin.
 > - If a file gets blocked or goes missing, update your antivirus, check your ZIP's hash as shown above, then restore the file from quarantine only if it matches.
 
-Better MTX is a fan-made mod that **OVERHAULS** **MTX Mototrax** (the 2004 Retail PC release by Beenox, Aspyr) up to speed on today's PCs with several quality-of-life features that further enhances your gameplay experience. All it takes is a simple installation, plug in just about any controller and you're good to go. You'll begin to see the right buttons on screen, feel the bike through your hands with advanced haptics and speakers, play in a proper window, and the menus won't get stretched on a wide screen. There's even a settings menu built right into the game.
+Better MTX is a fan-made mod that **OVERHAULS** **MTX Mototrax** (the 2004 Retail PC release by Left Field Productions, Beenox, Aspyr) up to speed on today's PCs with several quality-of-life features that further enhances your gameplay experience. All it takes is a simple installation, plug in just about any controller and you're good to go. You'll begin to see the right buttons on screen, feel the bike through your hands with advanced haptics and speakers, play in a proper window, and the menus won't get stretched on a wide screen. There's even a settings menu built right into the game.
 
 **It has never looked like this.** Version 1.6 is the biggest visual leap Better MTX has ever made. More than twenty years after release, the sun finally rises over MTX Mototrax: **new lighting** for every track, **real shadows** from trees and buildings, **sunlight** breaking through the leaves, **floodlights** glowing over the arenas, **water** that mirrors the world around it, and **sharper textures** you can almost feel under your tyres. Mist hangs in the hollows, dirt and exhaust smoke fill the air, and every wheel leaves its mark on the ground. And the ride itself? **Speed blur** tears the world past you while **soft shadows**, **smoother edges** and a **vignette** finish the picture. It's all built with 60 fps on low-end laptop graphics in mind, and you can go back to the original look whenever you like.
 
@@ -57,6 +60,8 @@ A copy of the game is required, as none of its files are included here. The setu
 > Best paired with the [MTX PRO mod](https://www.moddb.com/mods/mtx-pro-mod-v01/downloads/mtx-pro-v0-1) by Shaalek for the best experience! The [MTX Mototrax Widescreen Fix](https://github.com/alphayellow1/AlphaYellowWidescreenFixes/releases/tag/mtxmototrax) by AlphaYellow now comes included.
 
 ## How to install
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Installation">Installation</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Requirements">Requirements</a> · <a href="https://github.com/steb-git/better-mtx/wiki/What-Setup-Changes">What Setup Changes</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Using-Other-Mods">Using Other Mods</a></sub>
 
 Installing requires MTX Mototrax for PC, already installed, and takes a couple of minutes.
 > [!IMPORTANT]
@@ -79,6 +84,8 @@ At the end, setup asks whether to add the **console extras** (see below). Answer
 
 
 ### Console extras (optional)
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Console-Extras">Console Extras</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Console-Songs">Console Songs</a> · <a href="https://github.com/steb-git/better-mtx/wiki/PSP-Race-Tracks">PSP Race Tracks</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Console-Extras-Problems">Problems</a></sub>
 
 MTX Mototrax on the PS2, Xbox and PSP had stuff that the PC port never had: 5 bonus tracks, better-sounding copies of the other 31 (the PC's songs lose everything above 12 kHz), and on the PSP, 32 extra race tracks ("MTX Racing Track").
 
@@ -114,21 +121,29 @@ The console soundtrack then plays in place of the PC's, and with the PSP disc, t
 
 ### Updating
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Updating">Updating</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Version-History">Version History</a></sub>
+
 Updating follows the same steps. Existing backups and settings are kept as they are.
 
 Installs of MTX Enhanced (this mod's former name) update the same way. Setup removes the old `MTXEnhanced.asi`, since the two can't run together, and carries the settings over. The old `MTXEnhanced-Setup.exe` and `Uninstall MTX Enhanced.bat` can be deleted afterwards.
 
 ### Uninstalling
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Uninstalling">Uninstalling</a></sub>
+
 `Uninstall Better MTX.bat` in the game folder removes the mod and its shortcuts, and restores the original game files, controller settings included. It leaves `winmm.dll` in place, since other mods may use it.
 
 ### Reporting a problem
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Reporting-a-Problem">Reporting a Problem</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Troubleshooting">Troubleshooting</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Known-Issues">Known Issues</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Reading-the-Log">Reading the Log</a></sub>
 
 Reports with `BetterMTX.log` attached are much easier to track down. The log is saved next to `BetterMTX.ini`. The `README.txt` in the zip has more details.
 
 ## Better MTX features
 
 ### Display
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Window-Modes">Window Modes</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Brightness">Brightness</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Widescreen-and-4-3-Menus">Widescreen and 4:3 Menus</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Speed-and-Distance-Units">Units</a></sub>
 
 <ul>
 <li>Renders at the screen's resolution with a wider field of view, through AlphaYellow's widescreen fix (included). If a window or borderless runs slowly, set <b>Render Size</b> to Window: the game is then drawn at the <b>Window Size</b> you pick, which is much faster</li>
@@ -152,6 +167,8 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 <sub>The Display page &nbsp;·&nbsp; Advanced Display: the window, and the way to Lighting, Effects and Alerts</sub>
 
 ### Graphics
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Lighting-and-Shadows">Lighting and Shadows</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Surface-Detail">Surface Detail</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Water">Water</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Sun-Rays-and-Ground-Fog">Sun Rays and Ground Fog</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Dirt-Mud-and-Wheel-Tracks">Dirt, Mud and Wheel Tracks</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Speed-Blur">Speed Blur</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Performance">Performance</a></sub>
 
 This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 rebuilds the picture from the sky down to the dirt, and it does it to the game's own tracks, bikes and riders, with no texture packs to install.
 
@@ -210,6 +227,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Photo Mode
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Photo-Mode">Photo Mode</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Photo-Mode-Settings">Photo Mode Settings</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Rider-Poses">Rider Poses</a></sub>
+
 <ul>
 <li>Pause a race or free ride and pick <b>Photo Mode</b>: the game freezes, rider, bike and flying dirt included, and the camera is yours</li>
 <li>Orbit around your bike or fly a free camera, with zoom and tilt</li>
@@ -236,6 +255,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Camera
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Cameras-and-First-Person">Cameras and First Person</a></sub>
+
 <ul>
 <li><b>Field of View:</b> widen or narrow the riding camera, from -10 to +30 degrees. The camera keeps its distance from the bike, so a wider view shows more around you</li>
 <li><b>More Cameras:</b> the change-view button cycles through five more chase views after the game's three: Close, Far, Very Far, High and Low</li>
@@ -247,6 +268,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Settings in the game
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Settings-Overview">Settings Overview</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Configuration-File">Configuration File</a></sub>
+
 <ul>
 <li>All settings are under <b>Options &gt; Better MTX Options</b>. They apply right away or when leaving a page, and are saved for you. Almost nothing needs a restart: Render Size and Skip Intro wait for the next start, and so can real fullscreen when the game is drawn smaller than your screen</li>
 <li>Separate pages for Display, Advanced, Lighting, Effects, Alerts, Controls, Camera, Vibration, Xbox controller, DualShock 4 and DualSense</li>
@@ -257,8 +280,10 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Controllers
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Supported-Controllers">Supported Controllers</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Button-Layouts">Button Layouts</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Analog-Triggers">Analog Triggers</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Gyro-Steering">Gyro Steering</a></sub>
+
 <ul>
-<li>Xbox, DualShock 4, DualSense, Switch Pro and most other controllers work without extra tools</li>
+<li>Xbox, DualShock 4, DualSense, Google Stadia (rumble included), Switch Pro and most other controllers work without extra tools</li>
 <li>Steam Controllers, the 2015 one and the 2026 one, work without Steam: vibration on each side and gyro steering <i>(new, not tried on a real one yet)</i></li>
 <li>RT accelerates and LT brakes by default, with the original Xbox and PS2 layouts available as alternatives</li>
 <li>The triggers are fully analog: a light pull gives gentle throttle or light braking, and the full effect comes as you squeeze them all the way</li>
@@ -273,6 +298,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Alerts
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Controller-Alerts">Controller Alerts</a> · <a href="https://github.com/steb-git/better-mtx/wiki/DS4Windows-DSX-and-Steam-Input">DS4Windows/DSX/Steam Input</a></sub>
+
 <ul>
 <li>If your controller runs out of battery or gets unplugged mid-race, the game pauses and tells you, instead of letting you ride into a wall</li>
 <li>If DS4Windows, DSX, Steam Input, reWASD or another controller mapper is at work, a warning in the menu names it, since it can take away vibration, button icons, the lightbar, adaptive triggers, the speaker and gyro steering</li>
@@ -282,6 +309,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 </ul>
 
 ### Button icons
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Button-Icons">Button Icons</a></sub>
 
 <ul>
 <li>On-screen prompts show controller buttons instead of keyboard keys</li>
@@ -304,6 +333,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Vibration
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Vibration">Vibration</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Vibration-Settings">Vibration Settings</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Xbox-Controllers">Xbox Controllers</a></sub>
+
 <ul>
 <li>Tuned separately for each type of controller</li>
 <li>Xbox One and Series controllers carry the engine through RT, the brakes through LT, and bumps and landings through both triggers</li>
@@ -316,6 +347,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### DualShock 4
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/DualShock-4">DualShock 4</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Controller-Speaker">Controller Speaker</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Lightbar-Colours">Lightbar Colours</a></sub>
+
 <ul>
 <li>The lightbar glows green or matches the colour of the bike's brand</li>
 <li>The announcer, menu sounds and engine play through the controller's speaker, over Bluetooth or a USB cable <i>(the DualShock 4's cable is new, not tried on a real one yet)</i></li>
@@ -324,6 +357,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <img src="docs/images/dualshock4.jpg" width="100%" alt="DualShock 4 page: lightbar, colour, bike colour, speaker settings">
 
 ### DualSense
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/DualSense">DualSense</a> · <a href="https://github.com/steb-git/better-mtx/wiki/DualSense-Settings">DualSense Settings</a></sub>
 
 <ul>
 <li>Over Bluetooth or a USB cable, HD haptics replace plain rumble: the engine's beat follows the revs, each grip feels its own wheel, and landings and crashes hit hard</li>
@@ -345,6 +380,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Discord
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Discord-Status">Discord Status</a></sub>
+
 <ul>
 <li>Discord shows the current mode, track, race position and lap, and when you're in Photo Mode</li>
 <li>The status can be turned off on the Display page</li>
@@ -365,6 +402,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 ### Under the hood
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/What-Setup-Changes">What Setup Changes</a> · <a href="https://github.com/steb-git/better-mtx/wiki/The-60-fps-Guard">The 60 fps Guard</a></sub>
+
 <ul>
 <li>A 4 GB memory patch makes out-of-memory crashes less likely</li>
 <li>A bigger buffer for the game's script text fixes random crashes and freezes</li>
@@ -382,13 +421,15 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 This section covers how the mod works and how to build it.
 
-Under the hood, Better MTX is two things: an ASI plugin (`BetterMTX.asi`, which Ultimate ASI Loader loads through `winmm.dll`) and a setup program that patches the player's own game files. MTX Mototrax itself runs on Neversoft's THUG engine, ported to PC by Aspyr and Beenox.
+Under the hood, Better MTX is two things: an ASI plugin (`BetterMTX.asi`, which Ultimate ASI Loader loads through `winmm.dll`) and a setup program that patches the player's own game files. MTX Mototrax itself was made by Left Field Productions on Neversoft's THUG engine, and ported to PC by Beenox and Aspyr.
 
 <p align=center><img src="docs/images/how-it-works.png" width="900" alt="How it works: 1. Setup patches MTX.exe and qb.pre once, keeping backups. 2. When the game executes, MTX.exe loads winmm.dll, which loads BetterMTX.asi. 3. Inside the plugin: controls go from your controller through SDL3 and a virtual pad into the game; the screen is handled through Direct3D hooks; vibration comes from the bike physics and engine; menus are added through new script functions."></p>
 
 Some internal names still use `MTXE` or `mtxe` (script functions, menu scripts, `*.mtxe-backup` files, the virtual controller IDs). They are kept on purpose, since existing installs and their backups depend on them.
 
 ### What's where
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/How-It-Works">How It Works</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Source-Code-Map">Source Code Map</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Rendering-Pipeline">Rendering Pipeline</a></sub>
 
 ```
 plugin/            CMake project (Visual Studio 18 2026, Win32)
@@ -445,6 +486,8 @@ release/           README.txt, LICENSES.txt and the uninstall .bat that go in th
 
 ### Building it
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Building-from-Source">Building from Source</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Adding-a-Menu-Option">Adding a Menu Option</a></sub>
+
 Building requires Visual Studio 2026 with C++, CMake 3.20 or newer, and SDL3 3.4.22 for Visual C++ (`SDL3-devel-3.4.22-VC.zip` from the [SDL releases](https://github.com/libsdl-org/SDL/releases)). SDL3 is unzipped into `deps/`, giving `deps/SDL3-3.4.22/include` and `deps/SDL3-3.4.22/lib/x86`. The build commands are:
 
 ```
@@ -462,6 +505,8 @@ Changes to the menus the mod adds need the setup headers regenerated with Python
 
 ### Testing it
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Testing">Testing</a></sub>
+
 - **`harness.exe <full path of the asi> <seconds>`** loads the plugin the same way the game does and runs its controller side. It writes `BetterMTX.log` next to the ASI, which makes it a quick check of settings and controllers without starting the game.
 - **`xbox_test.exe live`** vibrates the triggers as they are pulled, while the sticks drive the grip motors. Its window needs to stay in front.
 - **`speaker_test.exe`, `led_test.exe` and `padlist.exe`** test the DualShock 4 speaker and lightbar, and list the controllers Windows can see. **`ds5_haptics_test.exe`** plays a test sound through a DualSense's speaker over Bluetooth.
@@ -471,9 +516,13 @@ Changes to the menus the mod adds need the setup headers regenerated with Python
 
 ### How the patches stay safe
 
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Hooks-and-Patches">Hooks and Patches</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Setup-Internals">Setup Internals</a></sub>
+
 Every patch checks the original bytes before changing anything. When they don't match, it leaves that spot alone and notes it in the log, so other versions of the game still start normally. Call sites are redirected with `E8 rel32`, and new script functions get added by wrapping the game's CFunction registration call (0x4FE93D). Setup checks game files by SHA-256 and keeps the originals as `*.mtxe-backup`.
 
 ### Making a release
+
+<sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Making-a-Release">Making a Release</a></sub>
 
 1. Bump the version in `plugin/CMakeLists.txt` (`project(... VERSION x.y.z)`) and `kVersion` in `setup.cpp`, then build.
 2. Put `BetterMTX.asi`, `BetterMTX-Setup.exe`, `BetterMTX-at3.dll`, `SDL3.dll`, `winmm.dll` (Ultimate ASI Loader), `MTXMototraxWidescreenFix.asi` (AlphaYellow's release `mtxmototrax`), `README.txt`, `LICENSES.txt` and `Uninstall Better MTX.bat` in a `BetterMTX-x.y.z/` folder and zip it up.
