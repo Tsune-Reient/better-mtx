@@ -174,7 +174,7 @@ static void Init(HMODULE self) {
     if (!g_test.on)   // the session before: after a crash the player starts the game again, and its log is the one that tells
         MoveFileExA((data + "\\" BMTX_FILE ".log").c_str(), (data + "\\" BMTX_FILE "-previous.log").c_str(), MOVEFILE_REPLACE_EXISTING);
     LogInit(data + "\\" BMTX_FILE + (g_test.on ? "-test.log" : ".log"));
-    Log(BMTX_NAME " %s loaded from %s", MTXE_VERSION, path);
+    Log(BMTX_NAME " %s (built " __DATE__ " " __TIME__ ") loaded from %s", MTXE_VERSION, path);
     if (data != dir) Log("settings and log folder: %s", data.c_str());
     LoadConfig(data);
     MapCacheFolder(data);

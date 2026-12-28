@@ -72,6 +72,12 @@ int g_barsAge = 0;
 // frames after the first one.
 int g_secondReset = 0;
 bool g_afterFirst = false;   // the next Reset is that second one (not another switch from fullscreen)
+// Going to fullscreen while playing (user 2026-12-28: "when I switch to fs, the inputs and sounds still work but the display is frozen"): that way
+// there was one Reset only, with a window that wasn't topmost and one row too tall. Now the window is first made what it is at a start in
+// fullscreen (FullscreenWindow), and a second Reset follows here too. Until that one is done g_resetFrom stays the old mode: the way back.
+bool g_entering = false;
+DWORD g_reportAt = 0;        // when to write down how the window stands after a change of mode (0: nothing to report)
+unsigned g_shown = 0;        // pictures handed over since that change
 // The game's own fullscreen parameters (it always asks for fullscreen; we change them in place for a window).
 struct { UINT refresh; D3DFORMAT format; D3DSWAPEFFECT swap; bool valid; } g_fs{};
 
@@ -383,6 +389,29 @@ void PlaceWindow(UINT w, UINT h) {
     SetWindowPos(g_hwnd, HWND_NOTOPMOST, x, y, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
 }
 
+// The window as the game makes it for fullscreen (0x5F4FA0): a topmost popup, exactly the screen.
+void FullscreenWindow(IDirect3DDevice9* dev) {
+    if (IsZoomed(g_hwnd) || IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
+    MONITORINFO mi{sizeof mi};
+    HMONITOR mon = nullptr;   // the device's screen: the window can stand on another
+    D3DDEVICE_CREATION_PARAMETERS cp{};
+    if (IDirect3D9* d3d = nullptr; dev && SUCCEEDED(dev->GetCreationParameters(&cp)) && SUCCEEDED(dev->GetDirect3D(&d3d)) && d3d) {
+        mon = d3d->GetAdapterMonitor(cp.AdapterOrdinal);
+        d3d->Release();
+    }
+    const bool known = GetMonitorInfoA(mon ? mon : MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi) != 0;
+    const RECT& m = mi.rcMonitor;
+    SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+    SetWindowPos(g_hwnd, HWND_TOPMOST, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW | (known ? 0 : SWP_NOMOVE | SWP_NOSIZE));
+}
+void LogWindow(const char* when) {
+    RECT r{};
+    GetWindowRect(g_hwnd, &r);
+    Log("display: %s: window %ld,%ld %ldx%ld, style %08lX/%08lX, %s, game %s", when, r.left, r.top, r.right - r.left, r.bottom - r.top,
+        (unsigned long)GetWindowLongA(g_hwnd, GWL_STYLE), (unsigned long)GetWindowLongA(g_hwnd, GWL_EXSTYLE),
+        GetForegroundWindow() == g_hwnd ? "in front" : "not in front", *kGameActive ? "running" : "stopped");
+}
+
 const char* ModeName(Mode m) { return m == Mode::Windowed ? "windowed" : m == Mode::Borderless ? "borderless" : "fullscreen"; }
 
 // Frame pacing (perf.cpp) follows the screen's refresh when the game presents with vsync on a ~60 Hz screen.
@@ -422,6 +451,13 @@ bool ScreenOf(IDirect3DDevice9* dev, D3DDISPLAYMODE& m) {
 HRESULT TryReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
     if (g_test.on && g_test.resetFail > 0) { --g_test.resetFail; Log("test: reset refused"); return D3DERR_DEVICELOST; }
     if (!pp || pp->Windowed) return g_reset(dev, pp);
+    if (g_test.on && g_test.fakeFs) {   // the same steps, in a window
+        D3DPRESENT_PARAMETERS w = *pp;
+        w.Windowed = TRUE;
+        w.FullScreen_RefreshRateInHz = 0;
+        Log("test: fullscreen, in a window");
+        return g_reset(dev, &w);
+    }
     if (g_test.on) { Log("test: real fullscreen, refused"); return D3DERR_INVALIDCALL; }   // (never on the user's screen)
     IDirect3DDevice9Ex* ex = nullptr;
     if (!FlipOn() || FAILED(dev->QueryInterface(__uuidof(IDirect3DDevice9Ex), (void**)&ex)) || !ex) return g_reset(dev, pp);
@@ -460,12 +496,13 @@ HRESULT Cooperative(IDirect3DDevice9* dev) {
 HRESULT ResetUntilDone(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp, HRESULT hr) {
     if (g_test.on && g_test.oldReset) return hr;
     Log("display: the reset was refused (0x%08lX), trying again", (unsigned long)hr);
-    const DWORD from = GetTickCount();
-    DWORD limit = from;   // 30 s, not counting the time the player is in another program
+    const DWORD start = GetTickCount();
+    DWORD from = start, limit = start;   // 1.5 s for fullscreen, 30 s in all, not counting the time the player is in another program
     int tries = 0;
     while (FAILED(hr) && GetTickCount() - limit < 30000 && IsWindow(g_hwnd)) {
         PumpMessages();   // (the screen comes back through a message)
         Sleep(30);
+        if (IsIconic(g_hwnd)) from = GetTickCount();
         if (GetTickCount() - from > (hr == D3DERR_INVALIDCALL ? 300u : 1500u) && g_mode == Mode::Fullscreen && g_resetFrom != Mode::Fullscreen) {
             Log("display: no fullscreen (0x%08lX), borderless instead", (unsigned long)hr);
             g_mode = Mode::Borderless;
@@ -476,7 +513,7 @@ HRESULT ResetUntilDone(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp, HRESULT
         ++tries;
         hr = TryReset(dev, pp);
     }
-    Log("display: reset %s after %lu ms, %d more tries (0x%08lX)", SUCCEEDED(hr) ? "done" : "NOT done", GetTickCount() - from, tries, (unsigned long)hr);
+    Log("display: reset %s after %lu ms, %d more tries (0x%08lX)", SUCCEEDED(hr) ? "done" : "NOT done", GetTickCount() - start, tries, (unsigned long)hr);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
@@ -485,9 +522,15 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
     if (g_flush) { g_flush->Release(); g_flush = nullptr; }
     ProfRelease();
     Adjust(pp, nullptr);
+    static Mode placed = Mode::Fullscreen;   // the mode the window stands in
+    const bool entering = pp && !pp->Windowed && g_resetFrom != Mode::Fullscreen, second = g_entering;
     if (pp && !pp->Windowed && g_hwnd) {   // exclusive fullscreen wants a plain popup window
-        SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-        SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | (g_test.on ? SWP_NOACTIVATE : 0));
+        if (entering && !g_test.on) FullscreenWindow(dev);
+        else {
+            SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+            SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | (g_test.on ? SWP_NOACTIVATE : 0));
+        }
+        placed = Mode::Fullscreen;   // (refused and back to borderless: placed again)
     }
     const bool fromFullscreen = g_fs.valid && pp && pp->Windowed && g_resetFrom == Mode::Fullscreen && g_secondReset == 0 && !g_afterFirst;
     HRESULT hr = TryReset(dev, pp);
@@ -500,10 +543,15 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
     if (FAILED(hr) && pp) hr = ResetUntilDone(dev, pp, hr);
     g_afterFirst = false;
     if (SUCCEEDED(hr) && fromFullscreen) { g_secondReset = 3; g_afterFirst = true; }
-    if (SUCCEEDED(hr)) g_resetFrom = g_mode;   // a later reset (alt-tab) isn't a switch from fullscreen
+    g_entering = false;
+    if (SUCCEEDED(hr) && entering) {
+        if (g_mode == Mode::Fullscreen && !second) { g_secondReset = 3; g_entering = true; }   // the first of two
+        else if (g_mode == Mode::Fullscreen) g_secondReset = 0;
+        else if (second) { g_secondReset = 3; g_afterFirst = true; }   // had been in fullscreen, and out again
+    }
+    if (SUCCEEDED(hr) && !g_entering) g_resetFrom = g_mode;   // a later reset (alt-tab) isn't a switch from fullscreen
     // Only a change of mode places the window. Resets also happen when the game loses the focus (clicking another
     // program, minimizing): placing it then restored a minimized window, undid a move and raised it again.
-    static Mode placed = Mode::Fullscreen;
     static bool placedOnce = false;
     if (SUCCEEDED(hr) && pp && (!placedOnce || placed != g_mode)) {
         placedOnce = true;
@@ -513,7 +561,12 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
     }
     if (SUCCEEDED(hr)) TellPacing(pp);
     static Mode logged = g_mode;
-    if (SUCCEEDED(hr) && logged != g_mode) { Log("display: now %s", ModeName(g_mode)); logged = g_mode; }
+    if (SUCCEEDED(hr) && logged != g_mode) {
+        Log("display: now %s", ModeName(g_mode));
+        logged = g_mode;
+        g_shown = 0;
+        g_reportAt = GetTickCount() + 1500;
+    }
     if (FAILED(hr) && g_mode != g_resetFrom) {   // the new mode didn't work: the game retries with the old one
         Log("display: %s failed (0x%08lX), back to %s", ModeName(g_mode), (unsigned long)hr, ModeName(g_resetFrom));
         g_mode = g_resetFrom;
@@ -522,7 +575,11 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
 }
 
 HRESULT STDMETHODCALLTYPE TclHook(IDirect3DDevice9* dev) {
-    if (g_forceReset.exchange(false)) return D3DERR_DEVICENOTRESET;
+    if (g_forceReset) {
+        if (g_mode == Mode::Fullscreen && IsIconic(g_hwnd)) return D3DERR_DEVICELOST;   // the player is in another program: when they are back
+        g_forceReset = false;
+        return D3DERR_DEVICENOTRESET;
+    }
     return Cooperative(dev);
 }
 
@@ -550,6 +607,17 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* dev, const RECT* src, co
     HRESULT hr = PresentInner(dev, src, dst, wnd, dirty);
     PerfPresent(t0, PerfNow());
     ProfMark(dev, "");
+    static HRESULT was = S_OK;
+    static int changes = 0;
+    if (hr != was && changes < 40) { ++changes; Log("display: Present says 0x%08lX (before: 0x%08lX)", (unsigned long)hr, (unsigned long)was); }
+    was = hr;
+    ++g_shown;
+    if (g_reportAt && (LONG)(GetTickCount() - g_reportAt) >= 0 && g_hwnd) {
+        g_reportAt = 0;
+        char s[80];
+        std::snprintf(s, sizeof s, "%s for 1.5 s, %u pictures", ModeName(g_mode), g_shown);
+        LogWindow(s);
+    }
     // The screen can be taken away without the window losing the focus (a change of mode: user 2026-12-27, windowed -> fullscreen). The
     // game only looks for that after losing the focus and went on drawing into nothing: told here, it resets the device itself.
     if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICENOTRESET || (FlipOn() && g_mode == Mode::Fullscreen && g_resetFrom == Mode::Fullscreen && (hr == S_PRESENT_OCCLUDED || hr == S_PRESENT_MODE_CHANGED))) {
@@ -576,8 +644,8 @@ HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HW
         if (const bool now = MouseInMenu(); now != was) { was = now; ShowPointer(now); if (now) SetCursor(MousePointer()); }
     }
 
-    if (g_secondReset > 0 && --g_secondReset == 0 && g_mode != Mode::Fullscreen) {   // see g_secondReset
-        Log("display: second reset after leaving fullscreen");
+    if (g_secondReset > 0 && !IsIconic(g_hwnd) && --g_secondReset == 0 && (g_mode != Mode::Fullscreen || g_entering)) {   // see g_secondReset, g_entering (minimized: when it is back)
+        Log("display: second reset after %s fullscreen", g_mode == Mode::Fullscreen ? "going to" : "leaving");
         g_forceReset = true;
         *(volatile uint8_t*)0x765558 = 1;
     }
@@ -790,7 +858,7 @@ void DisplaySetMode(const std::string& m) {
         D3DDISPLAYMODE dm{};
         if (g_noFullscreen) {
             want = Mode::Borderless;
-        } else if ((g_test.on && !FlipOn()) || (g_mode != Mode::Fullscreen && g_bbW && ScreenOf(*(IDirect3DDevice9**)0x79CC4C, dm) && (g_bbW != dm.Width || g_bbH != dm.Height))) {
+        } else if ((g_test.on && !FlipOn() && !g_test.fakeFs) || (g_mode != Mode::Fullscreen && g_bbW && ScreenOf(*(IDirect3DDevice9**)0x79CC4C, dm) && (g_bbW != dm.Width || g_bbH != dm.Height))) {
             Log("display: drawn at %ux%u, another size than the screen: borderless now, fullscreen from the next start", g_bbW, g_bbH);
             want = Mode::Borderless;
         }
@@ -808,7 +876,9 @@ void DisplaySetMode(const std::string& m) {
         Log("display: now %s", ModeName(want));
         return;
     }
-    g_resetFrom = was;
+    if (!g_forceReset) g_resetFrom = was;   // (two changes before the device was reset: it is still in the first mode)
+    g_secondReset = 0;   // whatever the last change still wanted
+    g_afterFirst = g_entering = false;
     g_forceReset = true;
     *(volatile uint8_t*)0x765558 = 1;   // the game's device-lost flag: its main loop resets the device
     Log("display: switching %s -> %s", ModeName(was), ModeName(want));

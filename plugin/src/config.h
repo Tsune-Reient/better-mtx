@@ -91,7 +91,7 @@ struct Config {
     int fovOffset = 0;                      // [Camera] FieldOfView: degrees added to the ride cameras' view (-10..30)
     bool extraCameras = true;
                                             // [Camera] ExtraCameras: more distances when cycling cameras with Select
-    int cameraMotion = 10;                  // [Camera] CameraMotion: how much the ride camera moves with the bike, 0 off, 5 as made, 10 twice that
+    int cameraMotion = 6;                   // [Camera] CameraMotion: how much the ride camera moves with the bike, 0 off, 5 as made, 10 twice that
     int speedBlur = 10;                     // [Camera] SpeedBlurAmount: 0 off .. 10 (= 1.5's Medium, the only look its menu had)
     int softShadows = 1;                    // [Camera] SoftShadows: 0 off, 1 soft, 2 softer (shadows.cpp)
     bool smoothEdges = true;                // [Display] SmoothEdges: FXAA on the 3D world (photo_fx.cpp)

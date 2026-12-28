@@ -89,6 +89,7 @@ struct TestMode {
     bool oldBias = false;      // oldbias: the game's own, too sharp reading of its textures
     bool flipBad = false;      // flipbad: flip refused when the device is made, to try the way back
     int resetFail = 0;         // resetfail=N: the first N device resets are refused
+    bool fakeFs = false;       // fakefs: a change to fullscreen takes all its steps, but in the window
     bool oldReset = false;     // oldreset: ... and the game hears of it, as before 2026-12-27
     bool noFlip = false;       // noflip: windows shown the old way, with a copy (flip.cpp)
     bool oldSync = false;      // oldsync: a window waits for the refresh in Present, as before 2026-12-27
