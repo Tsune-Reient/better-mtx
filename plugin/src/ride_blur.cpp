@@ -85,7 +85,7 @@ int g_step = 0;   // the 60 fps guard (below), see StepName
 constexpr int kLastStep = 3;
 // No streaks where the rider or the bike is shown close (user 2026-12-27: "the character select also has that motion blur, same goes to trick
 // book and bike select, can we turn them off for that scenarios only?")
-int Level() { return GameCloseUpMenu() || GameTalking() ? 0 : Chosen(); }
+int Level() { return GameCloseUpMenu() || GameBuildingTrack() || GameTalking() ? 0 : Chosen(); }
 
 // The camera's velocity over about the last 0.1 s, from where it was drawn each frame. A jump (a cut, a respawn)
 // starts again.

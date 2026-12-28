@@ -26,6 +26,7 @@
 #include "names.h"
 #include "patches.h"
 #include "settings_menu.h"
+#include "terrain.h"
 
 bool PhotoActive();   // photo_mode.h (not included: its headers define small)
 
@@ -459,6 +460,15 @@ bool GameCloseUpMenu() {
         was = is;
     }
     return is;
+}
+
+// Dirt Wurx, the track being built from above (not its test ride). Its boxes pause the game while the camera is on its way: the streaks of
+// that moment stayed over the picture (user 2026-12-29: "dirtwurx looks blurry"). Game thread.
+bool GameBuildingTrack() {
+    static const uint32_t kEdit = Crc("TrackEditorRaceEdit");
+    uint8_t* sk = *(uint8_t**)0x6D2C28;
+    void* md = sk ? *(void**)(sk + 0xD0) : nullptr;
+    return md && ((uint32_t(__fastcall*)(void*, void*))0x47A620)(md, nullptr) == kEdit && MsSincePlayerRiding() > 2000;
 }
 
 // Game thread.
