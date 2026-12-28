@@ -138,6 +138,11 @@ target_include_directories(at3dec PRIVATE "${AT3_ROOT}" "${CMAKE_SOURCE_DIR}/../
 target_compile_definitions(at3dec PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 target_compile_options(at3dec PRIVATE /W0)
 
+# Opus names its source files in its checks: without the folder they were built in
+get_filename_component(REPO_DIR "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
+file(TO_NATIVE_PATH "${REPO_DIR}/" REPO_DIR)
+target_compile_options(opus PRIVATE "/d1trimfile:${REPO_DIR}")
+
 # Version information (Properties > Details) on the binaries that ship: name, description, version, author
 function(bettermtx_version_info target filename filetype description)
   set(VI_NAME "${target}")
