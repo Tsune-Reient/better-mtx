@@ -122,6 +122,7 @@ void Adjust(D3DPRESENT_PARAMETERS* pp, HWND focus) {
             pp->BackBufferFormat = g_fs.format;
             pp->SwapEffect = g_fs.swap;
         }
+        if (pp->SwapEffect == D3DSWAPEFFECT_FLIPEX) pp->BackBufferCount = std::max<UINT>(pp->BackBufferCount, 2);
         return;
     }
     pp->Windowed = TRUE;
@@ -408,9 +409,50 @@ void TellPacing(const D3DPRESENT_PARAMETERS* pp) {
 
 IDirect3DQuery9* g_flush = nullptr;
 void PumpMessages();
+bool g_noFullscreen = false;   // refused since it was picked: not asked for again until another mode has been
+// The screen the device belongs to, in real pixels (its window can stand on another, and Windows' scaling makes a monitor look smaller to the game)
+bool ScreenOf(IDirect3DDevice9* dev, D3DDISPLAYMODE& m) {
+    D3DDEVICE_CREATION_PARAMETERS cp{};
+    IDirect3D9* d3d = nullptr;
+    if (!dev || FAILED(dev->GetCreationParameters(&cp)) || FAILED(dev->GetDirect3D(&d3d)) || !d3d) return false;
+    const bool ok = SUCCEEDED(d3d->GetAdapterDisplayMode(cp.AdapterOrdinal, &m)) && m.Width && m.Height;
+    d3d->Release();
+    return ok;
+}
 HRESULT TryReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
     if (g_test.on && g_test.resetFail > 0) { --g_test.resetFail; Log("test: reset refused"); return D3DERR_DEVICELOST; }
-    return g_reset(dev, pp);
+    if (!pp || pp->Windowed) return g_reset(dev, pp);
+    if (g_test.on) { Log("test: real fullscreen, refused"); return D3DERR_INVALIDCALL; }   // (never on the user's screen)
+    IDirect3DDevice9Ex* ex = nullptr;
+    if (!FlipOn() || FAILED(dev->QueryInterface(__uuidof(IDirect3DDevice9Ex), (void**)&ex)) || !ex) return g_reset(dev, pp);
+    // Real fullscreen on a window's device (flip.cpp; user 2026-12-28: "if I go to switch to fs from windowed/borderless, it doesnt switch to there"):
+    // the picture is as large as the screen (DisplaySetMode), so its resolution stays as it is.
+    if (D3DDISPLAYMODE dm; ScreenOf(dev, dm)) pp->FullScreen_RefreshRateInHz = dm.RefreshRate;
+    D3DDISPLAYMODEEX m{sizeof m, pp->BackBufferWidth, pp->BackBufferHeight, pp->FullScreen_RefreshRateInHz, pp->BackBufferFormat, D3DSCANLINEORDERING_PROGRESSIVE};
+    HRESULT hr = ex->ResetEx(pp, &m);
+    if (FAILED(hr) && hr != D3DERR_DEVICELOST && pp->SwapEffect != D3DSWAPEFFECT_FLIPEX) {
+        const D3DPRESENT_PARAMETERS was = *pp;
+        pp->SwapEffect = D3DSWAPEFFECT_FLIPEX;
+        pp->BackBufferCount = std::max<UINT>(pp->BackBufferCount, 2);
+        const HRESULT first = hr;
+        hr = ex->ResetEx(pp, &m);
+        Log("display: fullscreen 0x%08lX, by flipping 0x%08lX", (unsigned long)first, (unsigned long)hr);
+        if (FAILED(hr)) *pp = was;
+    }
+    ex->Release();
+    return hr;
+}
+// A 9Ex device in fullscreen is never "lost" to the game, though it is when the player goes to another program: told apart here, in the words the game knows.
+HRESULT Cooperative(IDirect3DDevice9* dev) {
+    HRESULT hr = g_tcl(dev);
+    IDirect3DDevice9Ex* ex = nullptr;
+    if (!FlipOn() || g_mode != Mode::Fullscreen || g_resetFrom != Mode::Fullscreen || FAILED(hr) || FAILED(dev->QueryInterface(__uuidof(IDirect3DDevice9Ex), (void**)&ex)) || !ex) return hr;
+    const HRESULT st = ex->CheckDeviceState(g_hwnd);
+    ex->Release();
+    static DWORD last = 0;
+    if (st == S_PRESENT_OCCLUDED) return D3DERR_DEVICELOST;
+    if ((st == S_PRESENT_MODE_CHANGED || FAILED(st)) && GetTickCount() - last > 2000) { last = GetTickCount(); return D3DERR_DEVICENOTRESET; }
+    return hr;
 }
 // The game (0x422890) frees everything it has on the card and then resets the device once. If Windows says no, it goes on drawing with what it has
 // just freed, and frees it a second time a frame later: a crash (user 2026-12-27: "the game crashes when switching window modes"). So it never hears
@@ -424,12 +466,13 @@ HRESULT ResetUntilDone(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp, HRESULT
     while (FAILED(hr) && GetTickCount() - limit < 30000 && IsWindow(g_hwnd)) {
         PumpMessages();   // (the screen comes back through a message)
         Sleep(30);
-        if (GetTickCount() - from > 1500 && g_mode == Mode::Fullscreen && g_resetFrom != Mode::Fullscreen) {
+        if (GetTickCount() - from > (hr == D3DERR_INVALIDCALL ? 300u : 1500u) && g_mode == Mode::Fullscreen && g_resetFrom != Mode::Fullscreen) {
             Log("display: no fullscreen (0x%08lX), borderless instead", (unsigned long)hr);
             g_mode = Mode::Borderless;
+            g_noFullscreen = true;
             Adjust(pp, nullptr);
         }
-        if (g_tcl(dev) == D3DERR_DEVICELOST) { hr = D3DERR_DEVICELOST; limit = GetTickCount(); continue; }
+        if (Cooperative(dev) == D3DERR_DEVICELOST) { hr = D3DERR_DEVICELOST; limit = GetTickCount(); continue; }
         ++tries;
         hr = TryReset(dev, pp);
     }
@@ -444,11 +487,11 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
     Adjust(pp, nullptr);
     if (pp && !pp->Windowed && g_hwnd) {   // exclusive fullscreen wants a plain popup window
         SetWindowLongA(g_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-        SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+        SetWindowPos(g_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | (g_test.on ? SWP_NOACTIVATE : 0));
     }
     const bool fromFullscreen = g_fs.valid && pp && pp->Windowed && g_resetFrom == Mode::Fullscreen && g_secondReset == 0 && !g_afterFirst;
     HRESULT hr = TryReset(dev, pp);
-    if (FAILED(hr) && hr != D3DERR_DEVICELOST && pp && !g_plainBuffers && pp->BackBufferCount > 1) {
+    if (FAILED(hr) && hr != D3DERR_DEVICELOST && pp && !g_plainBuffers && pp->BackBufferCount > 1 && (pp->Windowed || !FlipOn())) {
         Log("display: %u back buffers refused (0x%08lX), the game's own count", pp->BackBufferCount, (unsigned long)hr);
         g_plainBuffers = true;
         Adjust(pp, nullptr);
@@ -480,7 +523,7 @@ HRESULT STDMETHODCALLTYPE ResetHook(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS
 
 HRESULT STDMETHODCALLTYPE TclHook(IDirect3DDevice9* dev) {
     if (g_forceReset.exchange(false)) return D3DERR_DEVICENOTRESET;
-    return g_tcl(dev);
+    return Cooperative(dev);
 }
 
 // In a window whose client area isn't the game's shape (maximized, resized by Windows): the picture keeps its
@@ -508,7 +551,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* dev, const RECT* src, co
     ProfMark(dev, "");
     // The screen can be taken away without the window losing the focus (a change of mode: user 2026-12-27, windowed -> fullscreen). The
     // game only looks for that after losing the focus and went on drawing into nothing: told here, it resets the device itself.
-    if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICENOTRESET) {
+    if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICENOTRESET || (FlipOn() && g_mode == Mode::Fullscreen && g_resetFrom == Mode::Fullscreen && (hr == S_PRESENT_OCCLUDED || hr == S_PRESENT_MODE_CHANGED))) {
         static int told = 0;
         if (told < 20) { ++told; Log("display: the screen was taken away (0x%08lX), the game gets it back", (unsigned long)hr); }
         *(volatile uint8_t*)0x765558 = 1;
@@ -718,12 +761,15 @@ void DisplaySetMode(const std::string& m) {
     // Drawn smaller than the screen: exclusive fullscreen would change the screen's resolution in the middle of the game, and the screen was
     // lost for good (user 2026-12-27: "fullscreen just crashed"). The whole screen without a border now, real fullscreen from the next start.
     if (want == Mode::Fullscreen) {
-        MONITORINFO mi{sizeof mi};
-        const bool known = g_hwnd && GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-        if (g_test.on || FlipOn() || (known && g_bbW && (int)g_bbW < mi.rcMonitor.right - mi.rcMonitor.left)) {
-            Log("display: %s: borderless now, fullscreen from the next start", FlipOn() ? "a window's device" : "drawn smaller than the screen");
+        D3DDISPLAYMODE dm{};
+        if (g_noFullscreen) {
+            want = Mode::Borderless;
+        } else if ((g_test.on && !FlipOn()) || (g_mode != Mode::Fullscreen && g_bbW && ScreenOf(*(IDirect3DDevice9**)0x79CC4C, dm) && (g_bbW != dm.Width || g_bbH != dm.Height))) {
+            Log("display: drawn at %ux%u, another size than the screen: borderless now, fullscreen from the next start", g_bbW, g_bbH);
             want = Mode::Borderless;
         }
+    } else {
+        g_noFullscreen = false;
     }
     if (want == g_mode) return;
     if (!g_reset || !g_tcl || !g_hwnd) { Log("display: no device hooks, %s mode after a restart", m.c_str()); return; }
