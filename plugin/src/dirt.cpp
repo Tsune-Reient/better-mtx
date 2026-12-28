@@ -583,7 +583,7 @@ void DirtFrame(IDirect3DDevice9* d) {
     ran = GetTickCount();
     static float was[3] = {};
     if (GameInFrontEnd() || GameInPaddock()) {   // the menus' scenes: clean at once (user 2026-12-27: "after a race, the mud mechanic still is persistent while it should have been reset")
-        if (!away) { away = true; CakeClean(); if (g_test.on) Log("dirt test: clean bikes (menus)"); }
+        if (!away) { away = true; CakeClean(); RutsClear(); if (g_test.on) Log("dirt test: clean bikes (menus)"); }
     } else if (D3DMATRIX w, v, p; LightingBike(w, v, p) && !PhotoActive()) {
         // from one picture to the next somewhere else, out of a menu: a race started again (without one: put back on the track after a fall)
         static DWORD menu = 0;
@@ -618,7 +618,7 @@ void DirtFrame(IDirect3DDevice9* d) {
         level = now;
         away = gap = false;
     }
-    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); RutsClear(); g_n = g_puffs = g_smoke = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
+    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); if (!d || !DirtOn()) RutsClear(); g_n = g_puffs = g_smoke = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
     D3DMATRIX world, view, proj;
     CamView cv;
     const bool bike = LightingBike(world, view, proj);

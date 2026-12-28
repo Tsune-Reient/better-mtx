@@ -62,7 +62,7 @@ constexpr float kLevel = 50;           // a point of the grid further above or b
 constexpr float kOuter = 13.0f;        // a wheel's reach: its groove and the soil beside it
 
 struct Vert { float x, y, z, h, sx, sz, dark; uint32_t damp; };   // dark: in the shadow of the rut's own wall
-struct Tri { float x0, x1, z0, z1, u[3], v[3], y[3]; float damp; bool soil, named, loose; uint32_t rgb; };   // from its texture (Judge)
+struct Tri { float x0, x1, z0, z1, u[3], v[3], y[3]; float damp; bool soil, named, loose; uint32_t rgb, mat; };   // from its texture (Judge)
 struct Tile {
     int x = 0, z = 0, next = -1;
     float y0 = 0;
@@ -260,6 +260,10 @@ void Judge(const std::unordered_map<IDirect3DBaseTexture9*, double>& area) {
         if (const float joined = s.second ? (float)s.first / s.second : 0; joined > 0.2f && a != area.end() && a->second > 300 && tx->GetType() == D3DRTYPE_TEXTURE) look(tx, a->second, joined);
     }
     for (Mesh& q : g_meshes) if (const auto v = is.find(TextureOf(q)); v != is.end()) { q.damp = v->second.damp; q.soil = v->second.soil; q.named = v->second.named; q.loose = v->second.loose; q.rgb = v->second.rgb; }
+    // the arena behind the start menu: grey grain that its points colour brown, by the picture as good as concrete (user 2026-12-29: "i cant see the rutting on the menu screen")
+    std::unordered_set<IDirect3DBaseTexture9*> grey;   // (each of the two under many materials)
+    for (const Mesh& q : g_meshes) if (const unsigned id = (*(const unsigned* const*)(q.m + 0x14))[2]; id == 0xAC1675C7 || id == 0xB22D613C) if (auto* tx = TextureOf(q)) grey.insert(tx);
+    if (!grey.empty()) for (Mesh& q : g_meshes) if (grey.count(TextureOf(q))) { q.soil = q.named = true; q.damp = 0.6f; q.rgb = 0xFF5C4833; }
     QueryPerformanceCounter(&t1);
     Log("ruts: %d kinds of soil among %d textures looked at, %.0f ms", soils, read, 1000.0 * (t1.QuadPart - t0.QuadPart) / f.QuadPart);
 }
@@ -321,7 +325,7 @@ void Gather(Tile& t) {
         o.v[0] = (c[2] - a[2]) / d; o.v[1] = (a[0] - c[0]) / d; o.v[2] = -(o.v[0] * c[0] + o.v[1] * c[2]);
         for (int i = 0; i < 3; ++i) o.y[i] = o.u[i] * (a[1] - c[1]) + o.v[i] * (b[1] - c[1]);
         o.y[2] += c[1];
-        o.soil = q.soil; o.named = q.named; o.loose = q.loose; o.rgb = q.rgb; o.damp = q.damp;
+        o.soil = q.soil; o.named = q.named; o.loose = q.loose; o.rgb = q.rgb; o.damp = q.damp; o.mat = (*(const unsigned* const*)(q.m + 0x14))[2];
         t.tris.push_back(o);
     };
     const uint64_t key = Key(t.x >> 1, t.z >> 1);
@@ -794,6 +798,7 @@ void Open(IDirect3DDevice9* d) {
     CamView cv;
     if (!RutsOn() || !CameraView(cv) || !RiderMaskOwn(d, g_draw)) return;
     g_shownAt = GetTickCount();
+    if (!g_tiles.empty()) Meshes();   // the level may have gone without a wheel turning since: its triangles with it
     if (!Make(d) || !Fill(cv)) return;
     D3DMATRIX v, p;
     if (FAILED(d->GetTransform(D3DTS_VIEW, &v)) || FAILED(d->GetTransform(D3DTS_PROJECTION, &p))) return;
@@ -865,7 +870,7 @@ void RutsBike(uintptr_t bp, float (&back)[2]) {
     static bool was = false;
     if (now - last > 250) resumed = was ? now : now - 1000;
     last = now;
-    const bool on = RutsOn() && (now - g_shownAt < 400 || now - resumed < 400) && !GameInFrontEnd();
+    const bool on = RutsOn() && (now - g_shownAt < 400 || now - resumed < 400);   // (the race behind the start menu too)
     was = on;
     static const int kAt[2] = {0x174, 0x29C};   // rear, front
     const float dt = std::clamp(Of<float>(bp, 0x4C4), 0.0f, 0.1f), steps = std::clamp(dt * 60, 0.5f, 3.0f), speed = std::fabs(Of<float>(bp, 0x598));
@@ -935,6 +940,16 @@ void RutsBike(uintptr_t bp, float (&back)[2]) {
         if (now - at > 500) {
             at = now;
             const Wheel &r = WheelOf(bp, 0), &f = WheelOf(bp, 1);
+            {   // what lies under it, all layers
+                const int i = (int)std::floor(r.at[0] / kCell), j = (int)std::floor(r.at[2] / kCell), n = Find(Cell(i), Cell(j), r.at[1], false);
+                char s[300] = {}; int k = 0;
+                const float x = i * kCell, z = j * kCell;
+                if (n >= 0) for (const Tri& q : g_tiles[n]->tris) {
+                    const float u = q.u[0] * x + q.u[1] * z + q.u[2], v = q.v[0] * x + q.v[1] * z + q.v[2];
+                    if (u > -1e-3f && v > -1e-3f && u + v < 1.001f && k < 240) k += sprintf_s(s + k, sizeof s - k, " %08X%s %+.1f", q.mat, q.soil ? " soil" : "", q.y[0] * x + q.y[1] * z + q.y[2] - r.at[1]);
+                }
+                Log("ruts under:%s", s);
+            }
             Log("ruts test: on %d speed %.1f gas %d brake %d air %d | bike %.3f m | rear: terrain %d flags %04X touch %d rut %.2f down %.2f press %.3f spring %.3f slide %.1f | front: rut %.2f down %.2f press %.3f | at %.0f %.0f %.0f | %d tiles, %d + %d triangles",
                 on, speed, gas, brake, Of<int>(bp, 0xA28), Of<float>(bp, 0xC), Of<uint16_t>(bp + 0x174, 0xF2), Of<uint16_t>(bp + 0x174, 0xF0), Of<int>(bp + 0x174, 0xBC) <= 0, At(r.at), r.down, Of<float>(bp + 0x174, 0xCC), Of<float>(bp + 0x174, 0xC8),
                 Of<float>(bp + 0x174, 8), At(f.at), f.down, Of<float>(bp + 0x29C, 0xCC), r.at[0], r.at[1], r.at[2], (int)g_tiles.size(), g_nDug, g_nAll);
