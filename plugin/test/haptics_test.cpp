@@ -75,6 +75,8 @@ struct Pad {
     }
     int LowTone(int grip) const { return hd.empty() ? 0 : hd.back().b[grip * 4 + 2] & 0x7F; }
     bool Silent() const { static const Uint8 n[8] = {0, 1, 0x40, 0x40, 0, 1, 0x40, 0x40}; return !hd.empty() && !std::memcmp(hd.back().b, n, 8); }
+    float Avg(bool small) const { double s = 0; for (const Plain& p : plain) s += small ? p.high : p.low; return plain.empty() ? 0 : (float)(s / plain.size() / 655.35); }
+    int Max(bool small) const { int m = 0; for (const Plain& p : plain) m = std::max<int>(m, small ? p.high : p.low); return m * 100 / 65535; }
     bool PlainOn() const { return std::any_of(plain.begin(), plain.end(), [](const Plain& p) { return p.low || p.high; }); }
     bool PlainOff() const { return !plain.empty() && !plain.back().low && !plain.back().high; }
 };
@@ -151,6 +153,52 @@ int main() {
         p.Run(k, idle, 300);
         Check(on && p.PlainOff() && p.hd.empty(), k == PadKind::Switch ? "Switch kind without HD packets: plain rumble, and it stops"
                                                                        : "plain pad: plain rumble, and it stops");
+        SDL_CloseGamepad(p.g);
+    }
+    for (PadKind k : {PadKind::Xbox, PadKind::Other}) {   // two motors: an Xbox 360 pad, a generic one
+        g_cfg.engineIdle = 0.2f;
+        Pad p;
+        if (!p.Open(false)) return 1;
+        std::printf("%s\n", k == PadKind::Xbox ? "Xbox 360" : "generic");
+        auto run = [&](const char* what, const HapticInputs& in) {
+            p.Run(k, in, 250);   // settle, then measure
+            p.Run(k, in, 700);
+            std::printf("      %-22s big %4.1f%% (max %d)  small %4.1f%% (max %d)  %zu sent\n", what, p.Avg(false), p.Max(false), p.Avg(true), p.Max(true), p.plain.size());
+            return std::pair<float, float>(p.Avg(false), p.Avg(true));
+        };
+        HapticInputs stand = still, half = gas, stop = brake, coast = still;
+        stand.speed = 0; half.throttle = 0.35f; stop.speed = 0;
+        p.Run(k, stand, 300);
+        Check(p.plain.empty() && !p.out.low && !p.out.high, "two motors: nothing at idle, IdleBuzz or not");
+        const auto lo = run("full gas, low revs", gas), hi = run("full gas, high revs", gasHigh);
+        const auto part = run("a third gas, low revs", half);
+        HapticInputs partHigh = half; partHigh.revs = 1;
+        const auto ph = run("a third gas, high revs", partHigh);
+        Check(lo.first > 0 && lo.second > 0 && hi.first > 0 && hi.second > 0, "two motors: both work on the gas");
+        Check(lo.first > 1.1f * lo.second && hi.second > 1.5f * hi.first, "two motors: big one leads at low revs, small one at high");
+        Check(hi.second > 1.5f * lo.second, "two motors: the buzz grows clearly with the revs");
+        Check(lo.first > 1.2f * part.first && hi.second > 1.4f * ph.second, "two motors: more gas, more of both");
+        p.Run(k, still, 300);
+        Check(p.PlainOff() && !p.out.low && !p.out.high, "two motors: silent once the gas is let go");
+        p.Run(k, stop, 300);
+        Check(p.plain.empty() && !p.out.low && !p.out.high, "two motors: brake held while standing: nothing");
+        run("brake, 54 km/h", brake);
+        Check(p.PlainOn(), "two motors: braking is felt");
+        HapticInputs rev = gas;
+        p.Run(k, rev, 400); const float steady = p.Avg(false);
+        rev.revs = 0.7f; p.Run(k, rev, 250);
+        std::printf("      revs jump: big %.1f%% -> %.1f%%\n", steady, p.Avg(false));
+        Check(p.Avg(false) > steady, "two motors: the big one surges while the engine pulls");
+        p.Run(k, crash, 200);
+        Check(p.Max(false) > 80 && p.Max(true) > 80, "two motors: the game's own rumble at full strength");
+        p.Run(k, idle, 200);
+        Check(p.PlainOff(), "two motors: paused: silent");
+        Uint64 closest = 1000;
+        p.Run(k, gasHigh, 600);
+        for (size_t i = 1; i < p.plain.size(); ++i) closest = std::min(closest, p.plain[i].at - p.plain[i - 1].at);
+        Check(closest >= 19, "two motors: at most 50 changes a second");
+        HapticsReset(p.g, k, p.out);
+        Check(!p.plain.back().low && !p.plain.back().high, "two motors: controller put aside: silent");
         SDL_CloseGamepad(p.g);
     }
     SDL_Quit();

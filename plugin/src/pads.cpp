@@ -250,7 +250,7 @@ void ThreadMain() {
                 else if (SDL_GetGamepadVendor(ph.pad) == 0x057E && SDL_GetGamepadProduct(ph.pad) == 0x2008) ph.haptic.hd = JoyConPair::Open();
                 else if (!rumbles) ph.haptic.hid.reset(HidRumble::Open(SDL_GetGamepadPath(ph.pad), SDL_GetGamepadVendor(ph.pad), SDL_GetGamepadProduct(ph.pad)));
                 if (ph.kind == PadKind::Xbox)
-                    Log("  impulse triggers: %s", ph.triggerMotors ? "yes" : "no (this controller or connection has none): big motor instead");
+                    Log("  impulse triggers: %s", ph.triggerMotors ? "yes" : "no (this controller or connection has none): the engine is in the grips");
                 ph.motion.hasGyro = SDL_GamepadHasSensor(ph.pad, SDL_SENSOR_GYRO);
                 ph.motion.hasAccel = SDL_GamepadHasSensor(ph.pad, SDL_SENSOR_ACCEL);
                 Log("  motion sensors: gyro %s, accelerometer %s%s", ph.motion.hasGyro ? "yes" : "no", ph.motion.hasAccel ? "yes" : "no",

@@ -340,8 +340,10 @@ Steam Controllers (new, not tried on a real one yet)
   * 2015 model: it has no motors; the trackpads buzz instead.
 
 Generic controllers, Xbox 360 (no trigger motors)
-  * The big motor carries everything instead: engine buzz while on the gas, brake grinding, bumps and
-    landings. The small motor carries the game's own rumble.
+  * Gas: both motors work together. The big one growls at low revs and surges while the engine pulls; as the
+    revs climb it hands over to the small one's buzz. More gas, more of both. Nothing at idle.
+  * Brake: a drag in the big motor with some grit in the small one, only while you roll.
+  * Ground, bumps and landings, plus the game's own rumble.
 
 DualShock 4 and DualSense (body motors)
   * Gas: an engine buzz that follows the revs - distinct thumps low down, a tighter buzz near the top,
@@ -362,9 +364,9 @@ DualSense, in addition
     DualShock 4 gives (engine pulls, gear changes, brakes, bumps). Turn off: [DualSense] HDHaptics=0.
 
 DualShock 3
-  * Like the generic controllers above (big motor).
+  * The big motor carries the engine, brakes, ground and landings; the small one can only be on or off.
 
-A faint engine buzz stays at idle. Set Idle Buzz to 0 (Options > Better MTX > Vibration) for none, which saves battery.
+A faint engine buzz stays at idle, except on Xbox 360 and generic controllers. Set Idle Buzz to 0 (Options > Better MTX > Vibration) for none, which saves battery.
 
 
 Settings
@@ -433,8 +435,8 @@ Controller notes
 * DualShock 3: Windows has no driver of its own. Install DsHidMini (set it to SDL mode) or Sony's
   official driver; in DsHidMini's XInput or DS4Windows modes it works as an Xbox 360 / DualShock 4 pad.
 * Google Stadia: rumble works on a cable, and wirelessly with a driver such as StadiaLink.
-* Xbox 360: fully supported (USB or wireless receiver); it has no trigger motors, so the big motor
-  carries the engine, brakes and ground.
+* Xbox 360: fully supported (USB or wireless receiver); it has no trigger motors, so both grip motors
+  carry the engine, brakes and ground.
 * GameSir, GuliKit, 8BitDo and other wireless controllers: vibration works in the controller's Xbox (XInput)
   mode. In other modes Better MTX looks for a vibration command the controller itself offers and uses that.
   Some offer none over Bluetooth; then only a cable, the dongle or another mode helps.

@@ -58,10 +58,10 @@ struct Config {
     bool xboxEngineTriggers = true;         // engine pulses on the gas trigger
     bool xboxTerrainTriggers = true;        // terrain / bumps / sliding on both triggers
     bool xboxLandingTriggers = true;        // landing + crash kicks on the triggers
-    bool brakeGrind = true;                 // brake grinding (Xbox: LT; no trigger motors: big motor)
+    bool brakeGrind = true;                 // brake grinding (Xbox: LT; no trigger motors: the grips)
     int steamHaptics = 1;                   // Steam Controllers: 0 SDL's rumble, 1 ours, 2 with the engine tone (steam_haptics.h)
     bool switchHdRumble = true;             // Switch Pro Controller, Joy-Cons: HD Rumble tones instead of SDL's plain rumble
-    bool groundRumble = true;               // controllers without trigger motors: ground + landings on the big motor
+    bool groundRumble = true;               // controllers without trigger motors: ground + landings in the grips
 
     // Lightbar per controller (lightbarColor/lightbarBikeColor above are the DualShock 4's)
     bool ds4Lightbar = true;

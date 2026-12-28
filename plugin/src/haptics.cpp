@@ -71,6 +71,10 @@ void SendRumble(SDL_Gamepad* pad, HapticOutput& out, Uint16 low, Uint16 high) {
     else SDL_RumbleGamepad(pad, low, high, low || high ? 250 : 0);
 }
 
+// A motor with a weight on its shaft doesn't turn below a certain drive, and many wireless Xbox 360 style pads run it at one
+// fixed low speed there. So: nothing at all, or from the point where it starts upwards.
+float Drive(float level, float start) { return level < 0.02f ? 0.0f : start + (1.0f - start) * std::min(level, 1.0f); }
+
 bool SendHd(SDL_Gamepad* pad, HapticOutput& out, const HdGrip& left, const HdGrip& right) {
     if (out.hd) return out.hd->Send(left, right);
     Uint8 p[10] = {0x10};   // SwitchCommonOutputPacket_t: SDL numbers the packet
@@ -130,14 +134,18 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
     float moving = in.terrainValid ? 0.35f + 0.65f * std::min(1.0f, in.speed / 8.0f) : 1.0f;
 
     // Big-motor feel: engine, brake grind, ground and landings. Used by controllers without trigger motors
-    // (generic pads, Switch, Xbox 360), and on Xbox One/Series for whatever is not on a trigger (gas or brake
+    // (Switch without HD Rumble, DualShock 3), and on Xbox One/Series for whatever is not on a trigger (gas or brake
     // mapped to a button). Each part has its own switch; [Vibration] Rumble is the game's own rumble only.
     bool bigGas = !in.triggerMotors || in.gasTrigger < 0, bigBrake = !in.triggerMotors || in.brakeTrigger < 0;
     // Xbox One / Series with impulse triggers: the grips get the DualShock's riding feel too (user 2026-12-21: "the
     // impulse triggers are only the ones working and not the grip rumble, can we make them shake too just like how
     // the dualshock did"); before, its grips carried only the game's own rumble.
     const bool xboxGrip = kind == PadKind::Xbox && in.triggerMotors;
-    bool bigKind = kind != PadKind::DualShock4 && kind != PadKind::DualSense && !xboxGrip;
+    // Xbox 360 and generic pads: both motors, each for what it does best (user, 2026-12-29: "no rumble variance whatsoever ... no
+    // rumble when idle, then only go and rumble when pressing gas ... small and big motor works together"). Before, the big
+    // motor alone carried it all at 0.5 to 16 %. The DualShock 3's small motor is only on or off: it stays with the big one.
+    const bool twoMotor = !in.triggerMotors && !out.hd && (kind == PadKind::Xbox || kind == PadKind::Other);
+    bool bigKind = kind != PadKind::DualShock4 && kind != PadKind::DualSense && !xboxGrip && !twoMotor;
     if (riding && bigKind && (bigGas || bigBrake)) {   // engine/grind need a pedal; ground/landing need 'driven'
         float engine = 0, grind = 0;
         if (bigGas && g_cfg.engineRumble)
@@ -186,6 +194,29 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
         }
         out.lastPhase = out.phase;
 
+        if (twoMotor) {
+            // Gas: the big motor growls at low revs and surges while the engine pulls; as the revs climb it hands over to the
+            // small one's buzz. Nothing at idle (IdleBuzz is not for these), nor from brake or ground while standing.
+            const float roll = in.terrainValid ? std::min(1.0f, in.speed / 5.0f) : 1.0f;
+            float small = 0, big = 0;
+            if (g_cfg.engineRumble) {
+                const float k = std::min(g_cfg.engineRumbleScale / 0.4f, 2.0f) * cutK;   // 0.4 = default
+                const float depth = 0.60f - 0.45f * in.revs;   // low revs: distinct thumps; high revs: nearly even
+                const float pulse = out.phase < 0.40f ? out.beatAmp : out.beatAmp * (1.0f - depth);
+                small = t * (0.02f + 0.38f * in.revs) * (0.7f + 0.3f * pulse) * k;
+                big = t * ((0.33f - 0.26f * in.revs) * pulse + 0.25f * out.accEnv) * k + 0.35f * out.shiftEnv * t * std::min(g_cfg.engineRumbleScale / 0.4f, 2.0f);
+            }
+            if (g_cfg.brakeGrind && b > 0) {
+                big += (0.05f + 0.20f * b) * roll * (0.8f + 0.2f * std::min(out.grind, 1.6f));
+                small += 0.16f * b * roll * out.grind;
+            }
+            if (g_cfg.groundRumble) {
+                small += 0.35f * std::min(1.0f, terrGas) * roll;
+                big += (0.30f * std::min(1.0f, std::max(out.bumpEnv[0], out.bumpEnv[1])) + 0.20f * b * terrBrk) * roll + 0.6f * out.landEnv;
+            }
+            light = std::max(light, Drive(small, 0.16f));
+            heavy = std::max(heavy, Drive(big, 0.10f));
+        }
         float buzz = 0, load = 0;
         if (g_cfg.engineRumble) {
             float k = g_cfg.engineRumbleScale;
@@ -207,8 +238,7 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
         const float kindK = xboxGrip ? 0.85f : 1.0f;   // the triggers carry the engine and brakes as well
         feelLight = std::min(buzz + tex, 1.0f) * kindK;
         feelHeavy = std::min(load + drag + thump, 1.0f) * kindK;
-        light = std::max(light, feelLight);
-        heavy = std::max(heavy, feelHeavy);
+        if (!twoMotor) { light = std::max(light, feelLight); heavy = std::max(heavy, feelHeavy); }
     } else if (!bigKind) {
         out.accEnv = out.shiftEnv = 0;
         out.revsSlow = in.revs;
@@ -284,9 +314,26 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
         }
     }
     Uint16 low = U16(heavy), high = U16(light);
+    if (twoMotor) {
+        low &= 0xFF00; high &= 0xFF00;   // all these pads get is 8 bits
+        // every 10 s of riding: what the motors did, to check the feel against the log
+        static float most[2][2], game; static double sum[2]; static int n; static Uint64 last;
+        if (riding) {
+            for (int m = 0; m < 2; ++m) { const float v = m ? light : heavy; most[t > 0][m] = std::max(most[t > 0][m], v); if (t > 0) sum[m] += v; }
+            game = std::max({game, gameHeavy, gameLight});
+            n += t > 0;
+        }
+        if (now - last > 10000) {
+            if (last && (n || most[0][0] + most[0][1] > 0))
+                Log("two motors: on the gas big %.0f%% (up to %.0f%%), small %.0f%% (up to %.0f%%); off the gas up to %.0f%% / %.0f%%; the game's own up to %.0f%%",
+                    n ? 100 * sum[0] / n : 0.0, 100 * most[1][0], n ? 100 * sum[1] / n : 0.0, 100 * most[1][1], 100 * most[0][0], 100 * most[0][1], 100 * game);
+            std::memset(most, 0, sizeof most); sum[0] = sum[1] = 0; game = 0; n = 0; last = now;
+        }
+    }
+    const Uint64 pace = twoMotor ? 20 : 12;   // a 2.4 GHz receiver can't take much more than 50 changes a second
     bool changed = low != out.low || high != out.high;
     bool stopping = !low && !high && (out.low || out.high);
-    if ((changed && (stopping || now - out.lastRumble >= 12)) || ((low || high) && now - out.lastRumble > 150)) {
+    if ((changed && (stopping || now - out.lastRumble >= pace)) || ((low || high) && now - out.lastRumble > 150)) {
         SendRumble(pad, out, low, high);
         out.low = low; out.high = high;
         out.lastRumble = now;
