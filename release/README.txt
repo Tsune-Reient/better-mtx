@@ -340,8 +340,9 @@ Steam Controllers (new, not tried on a real one yet)
   * 2015 model: it has no motors; the trackpads buzz instead.
 
 Generic controllers, Xbox 360 (no trigger motors)
-  * Gas: both motors work together. The big one growls at low revs and surges while the engine pulls; as the
-    revs climb it hands over to the small one's buzz. More gas, more of both. Nothing at idle.
+  * Gas: both motors work together. The big one thumps and leans in while the engine pulls, the small one's
+    buzz climbs with the revs, and you feel each gear change, the wheel spinning and the engine running free in
+    the air. More gas, more of both. Nothing at idle.
   * Brake: a drag in the big motor with some grit in the small one, only while you roll.
   * Ground, bumps and landings, plus the game's own rumble.
 

@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -81,9 +82,70 @@ struct Pad {
     bool PlainOff() const { return !plain.empty() && !plain.back().low && !plain.back().high; }
 };
 
-int main() {
+// What a hand gets: the drive through the motor's own inertia (weights take 45 / 70 ms to follow). Every 10 ms.
+struct Hand {
+    std::vector<float> big, small;
+    void Make(const std::vector<Plain>& sent, Uint64 from, Uint64 to) {
+        float b = 0, s = 0, db = 0, ds = 0;
+        size_t i = 0;
+        for (Uint64 t = from; t < to; ++t) {
+            for (; i < sent.size() && sent[i].at <= t; ++i) { db = sent[i].low / 65535.0f; ds = sent[i].high / 65535.0f; }
+            b += (db - b) / 70; s += (ds - s) / 45;
+            if ((t - from) % 10 == 0) { big.push_back(b); small.push_back(s); }
+        }
+    }
+    // how much it swings within a second, against its mean (median over the seconds): 0 = a flat hum
+    static float Swing(const std::vector<float>& v) {
+        std::vector<float> r;
+        for (size_t a = 50; a + 100 <= v.size(); a += 50) {
+            const auto [lo, hi] = std::minmax_element(v.begin() + a, v.begin() + a + 100);
+            float m = 0; for (size_t i = a; i < a + 100; ++i) m += v[i] / 100;
+            if (m > 0.02f) r.push_back((*hi - *lo) / m);
+        }
+        if (r.empty()) return 0;
+        std::nth_element(r.begin(), r.begin() + r.size() / 2, r.end());
+        return r[r.size() / 2];
+    }
+    static float Mean(const std::vector<float>& v) { float m = 0; for (float x : v) m += x / v.size(); return m; }
+};
+
+// haptics_test replay <BetterMTX-feel.csv> <from s> <to s>: a recorded ride (test option feel) on an Xbox 360 pad
+int Replay(const char* file, int from, int to) {
+    FILE* f = std::fopen(file, "r");
+    if (!f) return 1;
+    struct Row { int ms; HapticInputs in; };
+    std::vector<Row> rows;
+    char line[256];
+    std::fgets(line, sizeof line, f);
+    while (std::fgets(line, sizeof line, f)) {
+        Row r{}; int riding = 0, air = 0; float revs = 0;
+        HapticInputs& n = r.in;
+        if (std::sscanf(line, "%d,%f,%f,%d,%f,%f,%d,%f,%f,%f,%f,%f,%f,%f", &r.ms, &n.throttle, &n.brake, &riding, &revs, &n.speed, &air, &n.rough[0], &n.rough[1], &n.bump[0], &n.bump[1], &n.slide[0], &n.slide[1], &n.landing) != 14) continue;
+        n.onBike = n.terrainValid = riding; n.inAir = air; n.revs = 0.8f;   // the pitch the players' logs show all ride long
+        if (r.ms >= from * 1000 && r.ms < to * 1000) rows.push_back(r);
+    }
+    std::fclose(f);
+    Pad p;
+    if (rows.empty() || !p.Open(false)) return 1;
+    const Uint64 t0 = SDL_GetTicks();
+    for (const Row& r : rows) {
+        while (SDL_GetTicks() - t0 < (Uint64)(r.ms - rows[0].ms)) SDL_Delay(1);
+        HapticsUpdate(p.g, PadKind::Xbox, r.in, p.out);
+        SDL_UpdateGamepads();
+    }
+    Hand h;
+    h.Make(p.plain, t0, SDL_GetTicks());
+    std::printf("replay %d to %d s: big mean %.0f%%, swings %.0f%% of it | small mean %.0f%%, swings %.0f%% | %zu sent\n  each second (big/small):", from, to, 100 * h.Mean(h.big), 100 * h.Swing(h.big), 100 * h.Mean(h.small), 100 * h.Swing(h.small), p.plain.size());
+    for (size_t i = 0; i < h.big.size(); i += 25) std::printf(" %.0f/%.0f", 100 * h.big[i], 100 * h.small[i]);
+    std::printf("\n");
+    SDL_CloseGamepad(p.g);
+    return 0;
+}
+
+int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_GAMEPAD)) { std::printf("SDL_Init: %s\n", SDL_GetError()); return 1; }
+    if (argc == 5 && !std::strcmp(argv[1], "replay")) return Replay(argv[2], std::atoi(argv[3]), std::atoi(argv[4]));
     g_cfg.engineIdle = 0;
     HapticInputs idle, still, gas, gasHigh, brake, land, crash;
     still.onBike = still.terrainValid = true; still.speed = 15;
@@ -160,35 +222,46 @@ int main() {
         Pad p;
         if (!p.Open(false)) return 1;
         std::printf("%s\n", k == PadKind::Xbox ? "Xbox 360" : "generic");
-        auto run = [&](const char* what, const HapticInputs& in) {
-            p.Run(k, in, 250);   // settle, then measure
-            p.Run(k, in, 700);
-            std::printf("      %-22s big %4.1f%% (max %d)  small %4.1f%% (max %d)  %zu sent\n", what, p.Avg(false), p.Max(false), p.Avg(true), p.Max(true), p.plain.size());
-            return std::pair<float, float>(p.Avg(false), p.Avg(true));
+        // a ride of ms milliseconds, speed by time; returns the means a hand gets, and the swings
+        struct Got { float big, small, swingBig, swingSmall; };
+        auto ride = [&](const char* what, HapticInputs in, int ms, auto speed) {
+            p.plain.clear();
+            const Uint64 t0 = SDL_GetTicks();
+            for (Uint64 t; (t = SDL_GetTicks() - t0) < (Uint64)ms;) { in.speed = speed(t / 1000.0f); HapticsUpdate(p.g, k, in, p.out); SDL_UpdateGamepads(); SDL_Delay(4); }
+            Hand h;
+            h.Make(p.plain, t0, t0 + ms);
+            const Got g{h.Mean(h.big), h.Mean(h.small), h.Swing(h.big), h.Swing(h.small)};
+            std::printf("      %-24s big %2.0f%% (swings %3.0f%% of it)  small %2.0f%% (swings %3.0f%%)\n", what, 100 * g.big, 100 * g.swingBig, 100 * g.small, 100 * g.swingSmall);
+            return g;
         };
-        HapticInputs stand = still, half = gas, stop = brake, coast = still;
-        stand.speed = 0; half.throttle = 0.35f; stop.speed = 0;
+        auto at = [](float v) { return [v](float) { return v; }; };
+        HapticInputs stand = still, third = gas, stop = brake, air = gas, clutch = gas;
+        stand.speed = 0; third.throttle = 0.35f; stop.speed = 0; air.inAir = true; clutch.clutch = 1;
         p.Run(k, stand, 300);
         Check(p.plain.empty() && !p.out.low && !p.out.high, "two motors: nothing at idle, IdleBuzz or not");
-        const auto lo = run("full gas, low revs", gas), hi = run("full gas, high revs", gasHigh);
-        const auto part = run("a third gas, low revs", half);
-        HapticInputs partHigh = half; partHigh.revs = 1;
-        const auto ph = run("a third gas, high revs", partHigh);
-        Check(lo.first > 0 && lo.second > 0 && hi.first > 0 && hi.second > 0, "two motors: both work on the gas");
-        Check(lo.first > 1.1f * lo.second && hi.second > 1.5f * hi.first, "two motors: big one leads at low revs, small one at high");
-        Check(hi.second > 1.5f * lo.second, "two motors: the buzz grows clearly with the revs");
-        Check(lo.first > 1.2f * part.first && hi.second > 1.4f * ph.second, "two motors: more gas, more of both");
+        const Got steady = ride("full gas, 41 km/h", gas, 3000, at(11.5f));
+        Check(steady.swingBig > 0.5f && steady.swingSmall > 0.35f, "two motors: gas held at one speed is no flat hum");
+        const Got slow = ride("full gas, 11 km/h", gas, 2000, at(3.0f));
+        Check(steady.small > 1.3f * slow.small, "two motors: the small one's buzz grows with the revs");
+        const Got part = ride("a third gas, 41 km/h", third, 2000, at(11.5f));
+        Check(steady.small > 1.3f * part.small && steady.big > 1.2f * part.big, "two motors: more gas, more of both");
+        Check(part.swingBig > 0.5f && part.swingSmall > 0.35f, "two motors: a light pull is no flat hum either");
+        p.Run(k, stand, 600);
+        p.out.feel = {};
+        const Got pull = ride("0 to 115 km/h in 5 s", gas, 5000, [](float t) { return 6.4f * t; });
+        Check(p.out.feel.shifts == 4 && p.out.feel.gear == 4, "two motors: through all five gears");
+        Check(pull.big > 1.3f * steady.big, "two motors: the big one leans in while the engine pulls");
+        const Got fly = ride("in the air, full gas", air, 1500, at(15.0f));
+        Check(fly.small > 2 * fly.big, "two motors: in the air the freed wheel buzzes, no load");
+        p.Run(k, clutch, 200);
+        Check(!p.out.low && !p.out.high, "two motors: clutch pulled: nothing");
+        p.Run(k, gas, 300);
         p.Run(k, still, 300);
         Check(p.PlainOff() && !p.out.low && !p.out.high, "two motors: silent once the gas is let go");
         p.Run(k, stop, 300);
         Check(p.plain.empty() && !p.out.low && !p.out.high, "two motors: brake held while standing: nothing");
-        run("brake, 54 km/h", brake);
+        ride("brake, 54 km/h", brake, 700, at(15.0f));
         Check(p.PlainOn(), "two motors: braking is felt");
-        HapticInputs rev = gas;
-        p.Run(k, rev, 400); const float steady = p.Avg(false);
-        rev.revs = 0.7f; p.Run(k, rev, 250);
-        std::printf("      revs jump: big %.1f%% -> %.1f%%\n", steady, p.Avg(false));
-        Check(p.Avg(false) > steady, "two motors: the big one surges while the engine pulls");
         p.Run(k, crash, 200);
         Check(p.Max(false) > 80 && p.Max(true) > 80, "two motors: the game's own rumble at full strength");
         p.Run(k, idle, 200);

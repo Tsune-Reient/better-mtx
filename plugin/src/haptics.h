@@ -64,7 +64,16 @@ struct HapticOutput {
     bool cut = false, clutchWas = false;
     float cutRevs = 0;
     Uint64 cutAt = 0;
-    bool r2Buzz = false;       // DualSense R2 past its resistance step: buzzing
+    // Two plain motors (Xbox 360, generic): an engine of their own (haptics.cpp, FeelEngine)
+    struct Feel {
+        Uint64 at = 0, shiftAt = 0;
+        float rpm = 0, speed = 0, pull = 0;     // 0..1, m/s, m/s2 (smoothed)
+        int gear = 0, shifts = 0;
+        float phase = 0, beat[2] = {1, 1};      // the uneven beat, and how strong this one is for each motor
+        float drift[2] = {}, driftTo[2] = {};   // slow wandering of each motor, -1..1
+        Uint64 driftNext[2] = {};
+    } feel;
+    bool r2Buzz = false;      // DualSense R2 past its resistance step: buzzing
 };
 
 void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, HapticOutput& out);

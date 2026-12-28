@@ -31,6 +31,8 @@ struct TestMode {
     float rutSink = -1;   // rutsink=F: the wheels F inches down everywhere, whatever is dug
     bool grounds = false; // grounds: every texture one can stand on in this level, as pictures and a list in the test photos (ruts.cpp)
     int rutCap = 0;       // rutcap=N: room for only N points of grooves (what doesn't fit?)
+    bool feel = false;    // feel: what the vibration works from, every 4 ms, into BetterMTX-feel.csv (for haptics_test)
+    bool noLaid = false;  // nolaid: painted shadows write their depth over the ruts, as before
     bool rutLog = false;  // rutlog: the player's wheels and ruts twice a second
     float holdRt = 0;     // right trigger held by the virtual controller (0..1; gas), set by tests
     DWORD startUntil = 0; // GetTickCount: Start held until then (a tap), set by tests

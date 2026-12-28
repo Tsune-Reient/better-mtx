@@ -75,6 +75,59 @@ void SendRumble(SDL_Gamepad* pad, HapticOutput& out, Uint16 low, Uint16 high) {
 // fixed low speed there. So: nothing at all, or from the point where it starts upwards.
 float Drive(float level, float start) { return level < 0.02f ? 0.0f : start + (1.0f - start) * std::min(level, 1.0f); }
 
+// The engine as two plain motors can tell it. The game's own engine loop keeps one pitch all ride long (x0.84, at a standstill as at
+// 45 m/s: recorded 2026-12-29), so its "revs" say nothing, and a beat at a real engine's rate is a flat hum to motors that need 50 ms to
+// follow (user: "unrealistic and static, there should be fluctuations with strengths while pressing gas"). So the revs are worked out
+// from the bike: its speed through five gears, a slipping clutch from a standstill, wheelspin, the freed wheel in the air. On top an
+// uneven beat of 2 to 5 a second that the two motors take in turns, and a slow drift, never the same twice.
+void FeelEngine(const HapticInputs& in, HapticOutput& out, float gas, Uint64 now, float& small, float& big) {
+    constexpr float kTop[5] = {8, 13, 19, 26, 40};   // m/s at full revs in each gear
+    HapticOutput::Feel& e = out.feel;
+    if (!e.at || now - e.at > 500) {   // a new ride, or back from a pause: the gear that fits
+        e.gear = 0;
+        while (e.gear < 4 && in.speed > kTop[e.gear] * 0.9f) ++e.gear;
+        e.speed = in.speed;
+        e.pull = 0;
+        e.at = now;
+    }
+    const float dt = std::min((now - e.at) / 1000.0f, 0.05f);
+    e.at = now;
+    auto rnd = [&] { out.rng = out.rng * 1664525u + 1013904223u; return ((out.rng >> 8) & 0xFFFF) / 65535.0f; };
+    auto follow = [&](float& v, float to, float tau) { v += (to - v) * (1 - std::exp(-dt / tau)); };
+    if (dt > 0) {
+        const float was = e.speed;
+        follow(e.speed, in.speed, 0.06f);
+        follow(e.pull, in.inAir ? 0.0f : std::clamp((e.speed - was) / dt, -20.0f, 20.0f), 0.12f);
+    }
+    if (!in.inAir && now - e.shiftAt > 450) {
+        if (e.gear < 4 && gas > 0.05f && e.speed > kTop[e.gear] * 0.97f) { ++e.gear; e.shiftAt = now; ++e.shifts; }
+        else if (e.gear > 0 && e.speed < kTop[e.gear - 1] * 0.70f) { --e.gear; e.shiftAt = now - 230; ++e.shifts; }   // down: no gap, the revs just jump up
+    }
+    float to = in.inAir ? 0.25f + 0.75f * gas
+                        : std::max(e.speed / kTop[e.gear], 0.15f + gas * (e.gear ? 0.15f : 0.35f)) + 0.30f * gas * std::min(1.0f, in.slide[0] / 6.0f);
+    if (!in.terrainValid) to = 0.2f + 0.8f * in.revs;   // no bike data: the sound's
+    to = std::min(to, 1.0f);
+    follow(e.rpm, to, to > e.rpm ? 0.10f : 0.16f);
+
+    e.phase += dt * (2.2f + 3.0f * e.rpm);   // faster than about 5 a second, the weights smear it into a hum
+    if (e.phase >= 1) {
+        e.phase -= std::floor(e.phase);
+        for (float& b : e.beat) b = 0.50f + 0.90f * rnd();
+    }
+    for (int m = 0; m < 2; ++m) {
+        if (now >= e.driftNext[m]) { e.driftTo[m] = 2 * rnd() - 1; e.driftNext[m] = now + 180 + (Uint64)(320 * rnd()); }
+        follow(e.drift[m], e.driftTo[m], 0.09f);
+    }
+    if (gas <= 0) return;
+    const float wave = 0.5f - 0.5f * std::cos(6.2832f * e.phase);   // the big motor's stroke; the small one fills the gaps
+    const float depth = 1.00f - 0.30f * e.rpm;                      // low revs: thumps; high: a rough buzz
+    const float load = in.inAir ? 0.0f : std::clamp(0.45f + e.pull / 9.0f, 0.20f, 1.0f);   // how hard the engine works
+    small = gas * (0.05f + 0.60f * e.rpm * std::sqrt(e.rpm)) * std::max(0.0f, 1 - 0.85f * depth * wave * e.beat[0]) * (1 + 0.45f * e.drift[0]);
+    big = gas * (0.05f + 0.42f * load * (1.15f - 0.55f * e.rpm)) * (1 - depth + depth * 1.9f * wave * e.beat[1]) * (1 + 0.45f * e.drift[1]);
+    if (now - e.shiftAt < 110) small = big = 0;           // the clutch is in...
+    else if (now - e.shiftAt < 230) big += 0.40f * gas;   // ...and the next gear bites
+}
+
 bool SendHd(SDL_Gamepad* pad, HapticOutput& out, const HdGrip& left, const HdGrip& right) {
     if (out.hd) return out.hd->Send(left, right);
     Uint8 p[10] = {0x10};   // SwitchCommonOutputPacket_t: SDL numbers the packet
@@ -195,16 +248,15 @@ void HapticsUpdate(SDL_Gamepad* pad, PadKind kind, const HapticInputs& in, Hapti
         out.lastPhase = out.phase;
 
         if (twoMotor) {
-            // Gas: the big motor growls at low revs and surges while the engine pulls; as the revs climb it hands over to the
-            // small one's buzz. Nothing at idle (IdleBuzz is not for these), nor from brake or ground while standing.
+            // Gas: the big motor thumps at low revs and leans in while the engine pulls; as the revs climb the small one's buzz
+            // takes over, until the next gear. Nothing at idle (IdleBuzz is not for these), nor from brake or ground while standing.
             const float roll = in.terrainValid ? std::min(1.0f, in.speed / 5.0f) : 1.0f;
             float small = 0, big = 0;
             if (g_cfg.engineRumble) {
-                const float k = std::min(g_cfg.engineRumbleScale / 0.4f, 2.0f) * cutK;   // 0.4 = default
-                const float depth = 0.60f - 0.45f * in.revs;   // low revs: distinct thumps; high revs: nearly even
-                const float pulse = out.phase < 0.40f ? out.beatAmp : out.beatAmp * (1.0f - depth);
-                small = t * (0.02f + 0.38f * in.revs) * (0.7f + 0.3f * pulse) * k;
-                big = t * ((0.33f - 0.26f * in.revs) * pulse + 0.25f * out.accEnv) * k + 0.35f * out.shiftEnv * t * std::min(g_cfg.engineRumbleScale / 0.4f, 2.0f);
+                FeelEngine(in, out, t, now, small, big);
+                const float k = clutch ? 0.0f : std::min(g_cfg.engineRumbleScale / 0.4f, 2.0f);   // 0.4 = default
+                small *= k;
+                big *= k;
             }
             if (g_cfg.brakeGrind && b > 0) {
                 big += (0.05f + 0.20f * b) * roll * (0.8f + 0.2f * std::min(out.grind, 1.6f));

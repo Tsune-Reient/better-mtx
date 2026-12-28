@@ -2,6 +2,7 @@
 // the game renders into a window off the screen that never becomes the active window.
 #include "test.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -79,6 +80,8 @@ void TestRead() {
         else if (!std::strncmp(p, "ruts=", 5)) g_test.ruts = std::atoi(p + 5);
         else if (!std::strncmp(p, "rutsink=", 8)) g_test.rutSink = (float)std::atof(p + 8);
         else if (!std::strncmp(p, "rutcap=", 7)) g_test.rutCap = std::atoi(p + 7);
+        else if (!std::strcmp(p, "feel")) g_test.feel = true;
+        else if (!std::strcmp(p, "nolaid")) g_test.noLaid = true;
         else if (!std::strcmp(p, "rutlog")) g_test.rutLog = true;
         else if (!std::strcmp(p, "grounds")) g_test.grounds = true;
         else if (!std::strncmp(p, "gas=", 4)) g_test.gasScale = (float)std::atof(p + 4);
@@ -188,7 +191,21 @@ static DWORD WINAPI SpeakerThread(void*) {
     static float out[320];
     for (;;) { Sleep(10); AudioMixSpeaker(out, 320, SpeakerRouting{g_cfg.speakerVoice, g_cfg.speakerUI, g_cfg.speakerEngine}); }
 }
+static DWORD WINAPI FeelThread(void*) {   // stands in for the controller thread, which tests don't start
+    FILE* f = std::fopen((g_cfg.gameDir + "\\BetterMTX-feel.csv").c_str(), "w");
+    if (!f) { Log("feel: no file"); return 0; }
+    std::fprintf(f, "ms,gas,brake,riding,revs,speed,air,rough0,rough1,bump0,bump1,slide0,slide1,landing\n");
+    for (;; Sleep(4)) {
+        const EngineTelemetry e = GetEngineTelemetry();
+        const TerrainSample t = TakeTerrainSample();
+        std::fprintf(f, "%lu,%.2f,%.2f,%d,%.4f,%.3f,%d,%.2f,%.2f,%.5f,%.5f,%.3f,%.3f,%.2f\n", GetTickCount() - g_test.t0, g_test.holdRt, g_test.holdLt, t.valid, e.revs, std::fabs(t.speed), t.inAir,
+                     t.touching[0] ? TerrainRoughness(t.terrain[0]) : 0.0f, t.touching[1] ? TerrainRoughness(t.terrain[1]) : 0.0f, t.bump[0], t.bump[1], t.slide[0], t.slide[1], t.landing);
+        std::fflush(f);
+    }
+}
+
 void TestStart() {
+    if (g_test.feel) CreateThread(nullptr, 0, FeelThread, nullptr, 0, nullptr);
     if (!g_test.on) return;
     g_t0 = g_test.t0 = GetTickCount();
     Log("test: background test mode (quit after %d s, Start taps for %d s): window off-screen, no controller, "
