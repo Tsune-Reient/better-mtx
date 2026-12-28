@@ -70,6 +70,8 @@ Installing requires MTX Mototrax for PC, already installed, and takes a couple o
 
 At the end, setup asks whether to add the **console extras** (see below). Answering **n** skips them, and setup offers them again whenever it runs.
 
+<img src="docs/images/setup.png" alt="Better MTX 1.6.0 setup: every step done, then the question about the console extras">
+
 
 > [!TIP]
 > - Using third-party controller drivers/interpreters such as **DS4Windows** or **Steam Input** can interfere with crucial features from the mod (eg: controller speaker and lightbar support for DualShock 4, HD Rumble and adaptive triggers for DualSense, Impulse triggers for XBOX X|S) and they may refuse to work at all when they're running in the background.
