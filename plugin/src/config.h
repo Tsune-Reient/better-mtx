@@ -15,7 +15,8 @@ enum Action {
 // The defaults: the author's own settings since 1.6 (user 2026-12-28: "make my current settings the new default (except for the brightness, step it down
 // slightly)"). Lines missing from an existing settings file get these too, but Units and RenderSize, which then stay as 1.5 was (config.cpp, LoadV2).
 struct Config {
-    std::string gameDir;
+    std::string gameDir;           // where the settings and logs are (SettingsDir): not the game's folder when that is under Program Files
+    std::string installDir;        // the game's own folder: for its files and the imported songs
     bool splitPlayers = false;     // false: every controller drives player 1 (last used wins)
     bool mapperWarning = true;    // [Controls] MapperWarning: say so when DS4Windows, DSX, Steam Input... are at work (mapper.cpp)
     bool disconnectPopup = true;   // [Controls] DisconnectPopup: pause with the game's warning box when the controller goes
@@ -100,6 +101,7 @@ struct Config {
     bool groundFog = true;                  // [Display] GroundFog (fog.cpp)
     bool sunRays = true;                    // [Display] SunRays (sun.cpp)
     bool extraDirt = true;                  // [Display] ExtraDirt (dirt.cpp)
+    bool ruts = true;                       // [Display] Ruts (ruts.cpp), with ExtraDirt
     int vignette = 3;                       // [Display] Vignette: 0 off, 1 sides, 2 top, 3 both, while riding (vignette.cpp)
 
     // Discord Rich Presence

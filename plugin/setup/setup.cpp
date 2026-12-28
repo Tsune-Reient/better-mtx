@@ -925,7 +925,7 @@ void RestoreRegistry(const std::string& game) {
 // Settings, their backups and the logs (BetterMTX.* or, from before the rename, MTXEnhanced.*).
 const char* const kUserFileTails[] = {".ini", ".ini.v1-backup", ".ini.v2-backup", ".ini.v3-backup", ".ini.v4-backup",
                                       ".ini.v5-backup", ".ini.v6-backup", ".ini.v7-backup", ".ini.v8-backup", ".ini.tmp", ".log",
-                                      ".prev.log", "-hang.dmp", "-maps.cache", "-textures.cache", "-pipes.cache"};
+                                      ".prev.log", "-previous.log", "-hang.dmp", "-maps.cache", "-textures.cache", "-pipes.cache"};
 
 void RemoveUserData(const std::string& game) {
     for (auto& d : DataDirs(game)) {

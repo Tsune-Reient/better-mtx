@@ -274,10 +274,10 @@ template <class T> void Slot(uintptr_t slot, T hook, T& orig) {
 }  // namespace
 
 void InstallPspMusic() {
-    g_songDir = g_cfg.gameDir + "\\data\\bettermtx-psp\\music\\";
+    g_songDir = g_cfg.installDir + "\\data\\bettermtx-psp\\music\\";
     WIN32_FIND_DATAA fd;
     HANDLE f = FindFirstFileA((g_songDir + "*.bmtxsong").c_str(), &fd);
-    if (f == INVALID_HANDLE_VALUE) return;   // no songs imported
+    if (f == INVALID_HANDLE_VALUE) { Log("console music: no imported songs in %s", g_songDir.c_str()); return; }
     int count = 0;
     do ++count; while (FindNextFileA(f, &fd));
     FindClose(f);

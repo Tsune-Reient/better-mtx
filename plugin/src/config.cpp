@@ -232,10 +232,11 @@ static void LoadV2() {
     g_cfg.sunRays = ReadB("Display", "SunRays", true);
     g_cfg.groundFog = ReadB("Display", "GroundFog", true);
     g_cfg.extraDirt = ReadB("Display", "ExtraDirt", true);
+    g_cfg.ruts = ReadB("Display", "Ruts", true);
     g_cfg.vignette = std::clamp(ReadI("Display", "Vignette", d.vignette), 0, 3);
     g_cfg.tracePad = ReadI("Debug", "TracePad", 0);                             // not written to the ini
     if (!g_cfg.tracePad) {   // or a BetterMTX-trace.txt next to the game (seconds inside, default 20): no settings save drops it
-        if (FILE* t = nullptr; fopen_s(&t, (g_cfg.gameDir + "\\" BMTX_FILE "-trace.txt").c_str(), "r") == 0 && t) {
+        if (FILE* t = nullptr; fopen_s(&t, (g_cfg.installDir + "\\" BMTX_FILE "-trace.txt").c_str(), "r") == 0 && t) {
             int s = 0;
             g_cfg.tracePad = fscanf_s(t, "%d", &s) == 1 && s > 0 ? s : 20;
             fclose(t);
@@ -334,7 +335,7 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; your screen; borderless = a borderless window covering the whole screen\n"
         "WindowMode=" + c.windowMode + "\n"
         "; Window size (windowed): fit = as large as fits your screen, 720p / 900p / 1080p / 1440p / 2160p, or a size\n"
-        "; such as 1600x900. Drag the window edges to resize it; maximize fills the screen (black bars if needed)\n"
+        "; such as 1600x900. Drag the window edges to resize it; maximize fills the screen\n"
         "WindowSize=" + c.windowSize + "\n"
         "; In a window smaller than the game's resolution: window = drawn at the window's size, much faster; full = drawn\n"
         "; at the full resolution and shrunk, a little smoother, and photo mode saves larger pictures. Used at the next start\n"
@@ -361,7 +362,7 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; 1 = better lighting: highlights and reflections on bikes, helmets and pads, light and shade on the ground, water,\n"
         ";     and light and air made for each place. 0 = classic: the light the game came with\n"
         "RealisticLighting=" + B(c.realisticLighting) + "\n"
-        "; 1 = bumps, shine and metal on the world's and the riders' surfaces, worked out from their textures (needs RealisticLighting=1)\n"
+        "; 1 = bumps, shine and metal on the world and the bikes (riders: shine only), worked out from their textures (needs RealisticLighting=1)\n"
         "SurfaceDetail=" + B(c.surfaceDetail) + "\n"
         "; 1 = sun rays and lens flares around the sun (needs RealisticLighting=1)\n"
         "SunRays=" + B(c.sunRays) + "\n"
@@ -369,6 +370,8 @@ static bool WriteIni(const Config& c = g_cfg) {
         "GroundFog=" + B(c.groundFog) + "\n"
         "; 1 = more dirt and dust from the rear wheel and from landings\n"
         "ExtraDirt=" + B(c.extraDirt) + "\n"
+        "; 1 = the wheels dig ruts that stay and get deeper with every pass, and the bikes sink into them (needs ExtraDirt=1)\n"
+        "Ruts=" + B(c.ruts) + "\n"
         "; Darker edges while riding, for a focused look: 0 off, 1 sides, 2 top (as in GTA VI), 3 both\n"
         "Vignette=" + std::to_string(c.vignette) + "\n\n"
         "[Camera]\n"
@@ -397,7 +400,9 @@ static bool WriteIni(const Config& c = g_cfg) {
         "DisconnectPopup=" + B(c.disconnectPopup) + "\n"
         "; 1 = a warning in the menus when a controller mapper is at work (DS4Windows, DSX, Steam Input, reWASD, ...)\n"
         "MapperWarning=" + B(c.mapperWarning) + "\n"
+        "; Middle of the sticks that does nothing (0.12 = 12 %)\n"
         "StickDeadzone=" + F(c.stickDeadzone) + "\n"
+        "; Trigger Point: how far a trigger must be pulled to count as a button press (half of this value)\n"
         "TriggerThreshold=" + F(c.triggerThreshold) + "\n"
         "; Part throttle and braking: how far you pull the gas / brake trigger sets how much (light = gentle, full\n"
         ";     near the end of the travel; also lowers top speed). 0 = any pull past TriggerThreshold is full, like a button\n"
@@ -420,13 +425,13 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; Grip motors: crashes, landings and other game rumble\n"
         "Rumble=" + B(c.rumble) + "\n"
         "RumbleStrength=" + F(c.rumbleScale) + "\n"
-        "; Engine buzz while you are on the gas. Xbox One/Series: in the gas trigger instead (see [Xbox]);\n"
+        "; Engine buzz while you are on the gas. Xbox One/Series: in the grips (the gas trigger has its own switch,\n"
         "; controllers without trigger motors: the big motor; DualShock 4 / DualSense: a light buzz\n"
         "EngineBuzz=" + B(c.engineRumble) + "\n"
         "EngineBuzzStrength=" + F(c.engineRumbleScale) + "\n"
         "; Buzz at idle too (0 = none, saves battery; 1 = strong)\n"
         "IdleBuzz=" + F(c.engineIdle) + "\n"
-        "; Controllers without trigger motors (generic, Switch, Xbox 360): bumps, ground and landings on the big motor\n"
+        "; Bumps, ground and landings in the grips, on every controller (the Xbox triggers have their own switches in [Xbox])\n"
         "GroundRumble=" + B(c.groundRumble) + "\n"
         "; Nintendo Switch Pro Controller and paired Joy-Cons: HD Rumble, the engine in the right grip and the front wheel and\n"
         "; brake in the left; 0 = plain rumble\n"
@@ -434,12 +439,12 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; Steam Controllers: 1 = the engine in the right grip, front wheel and brake in the left (the 2015 one: in its trackpads);\n"
         "; 2 = on the 2026 one also an engine tone on the right trackpad (experimental); 0 = plain rumble (2015: none)\n"
         "SteamHaptics=" + std::to_string(c.steamHaptics) + "\n"
-        "; Brakes grind: Xbox One/Series in the brake trigger, controllers without trigger motors on the big motor\n"
+        "; Brakes grind: in the grips on every controller, on Xbox One/Series in the brake trigger too\n"
         "BrakeGrind=" + B(c.brakeGrind) + "\n\n"
         "; ---------------- Xbox One / Series controllers ----------------\n"
         "[Xbox]\n"
-        "; Impulse triggers (the small motors inside LT and RT). The grip motors then only carry the game's\n"
-        "; own rumble (crashes, hard landings); 0 = use the big motor like other controllers\n"
+        "; Impulse triggers (the small motors inside LT and RT), next to the grip motors.\n"
+        "; 0 = use the big motor like other controllers\n"
         "ImpulseTriggers=" + B(c.triggerRumble) + "\n"
         "TriggerStrength=" + F(c.triggerRumbleScale) + "\n"
         "; Gas trigger buzzes with the engine while pressed (follows how far you press and the revs)\n"
@@ -454,12 +459,13 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; Default colour as RRGGBB; BikeColor=1 switches to your bike maker's colour when known\n"
         "LightbarColor=" + Hex(c.lightbarColor) + "\n"
         "BikeColor=" + B(c.lightbarBikeColor) + "\n"
-        "; Controller speaker (Bluetooth only; this switch, the volume and the levels also apply to the DualSense):\n"
+        "; Controller speaker (Bluetooth or USB cable; this switch, the volume and the levels also apply to the DualSense):\n"
         "; menu sounds first, then your engine (quieter while a menu sound\n"
         "; plays). Announcer = the race announcer (rider and mission voice lines are never on the speaker)\n"
         "Speaker=" + B(c.speakerEnable) + "\n"
         "; Speaker volume 0-79\n"
         "SpeakerVolume=" + std::to_string(c.speakerVolume) + "\n"
+        "; Loudness of everything sent to the speaker, on top of the volume (1.00 = as it is)\n"
         "SpeakerGain=" + F(c.speakerGain) + "\n"
         "; Level of each kind of sound on the speaker, 0 = not on the speaker\n"
         "Announcer=" + F(c.speakerVoice) + "\n"
@@ -472,8 +478,8 @@ static bool WriteIni(const Config& c = g_cfg) {
         "Lightbar=" + B(c.ds5Lightbar) + "\n"
         "LightbarColor=" + Hex(c.ds5LightbarColor) + "\n"
         "BikeColor=" + B(c.ds5LightbarBikeColor) + "\n"
-        "; Bluetooth: engine, ground and impacts played as a waveform on the grip actuators (HD haptics).\n"
-        "; false = classic rumble. HapticStrength 0.0..2.0\n"
+        "; Engine, ground and impacts played as a waveform on the grip actuators (HD haptics), over Bluetooth or a USB cable.\n"
+        "; 0 = classic rumble. HapticStrength 0.0..2.0\n"
         "HDHaptics=" + B(c.ds5HdHaptics) + "\n"
         "HapticStrength=" + F(c.ds5HapticStrength) + "\n\n"
         "; ---------------- Discord ----------------\n"
@@ -512,6 +518,7 @@ bool SaveConfig(const Config& c) { return WriteIni(c); }
 
 SettingsResult LoadConfig(const std::string& gameDir) {
     g_cfg.gameDir = gameDir;
+    if (g_cfg.installDir.empty()) g_cfg.installDir = gameDir;   // main.cpp sets it; setup and the test programs don't need it
     SettingsResult result = SettingsResult::Existing;
     bool exists = GetFileAttributesA(Ini().c_str()) != INVALID_FILE_ATTRIBUTES;
     if (!exists) {
@@ -546,7 +553,7 @@ SettingsResult LoadConfig(const std::string& gameDir) {
     else if (result == SettingsResult::Existing &&
              (ReadStr("Display", "SkipIntro", "?") == "?" || ReadStr("Controls", "Steering", "?") == "?" ||
               ReadStr("Controls", "GyroSensitivity", "?") == "?" || ReadStr("Camera", "FieldOfView", "?") == "?" ||
-              ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?") &&
+              ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?" || ReadStr("Display", "Ruts", "?") == "?") &&
              WriteIni())
         Log("config: added the new options to " BMTX_FILE ".ini, values kept");
     ApplyLayout();

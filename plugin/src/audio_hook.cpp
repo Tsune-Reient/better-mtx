@@ -337,7 +337,7 @@ bool IsAmbience(uint32_t crc) {
 bool NotAnnouncer(uint32_t crc) { return IsDialogue(crc) || IsAmbience(crc); }
 
 void LoadStreamTable() {
-    std::string p = g_cfg.gameDir + "\\data\\streams\\pcm\\pcm.dat";
+    std::string p = g_cfg.installDir + "\\data\\streams\\pcm\\pcm.dat";
     HANDLE h = CreateFileA(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) { Log("audio: %s not found, voice lines told apart by length only", p.c_str()); return; }
     DWORD sz = GetFileSize(h, nullptr), got = 0;
@@ -353,7 +353,7 @@ void LoadStreamTable() {
     CloseHandle(h);
     // The game loads a stream into memory and opens it with BINKFROMMEMORY: keep each entry's first bytes
     // (Bink header: size, frame count, frame offsets) to recognise it.
-    std::string w = g_cfg.gameDir + "\\data\\streams\\pcm\\pcm.wad";
+    std::string w = g_cfg.installDir + "\\data\\streams\\pcm\\pcm.wad";
     h = CreateFileA(w.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h != INVALID_HANDLE_VALUE) {
         for (StreamEntry& s : g_streams) {

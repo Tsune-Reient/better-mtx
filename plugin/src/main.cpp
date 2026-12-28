@@ -176,6 +176,7 @@ static void Init(HMODULE self) {
     LogInit(data + "\\" BMTX_FILE + (g_test.on ? "-test.log" : ".log"));
     Log(BMTX_NAME " %s (built " __DATE__ " " __TIME__ ") loaded from %s", MTXE_VERSION, path);
     if (data != dir) Log("settings and log folder: %s", data.c_str());
+    g_cfg.installDir = dir;
     LoadConfig(data);
     MapCacheFolder(data);
     RiderPipesFolder(data);
