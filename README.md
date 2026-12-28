@@ -17,6 +17,8 @@
 
 > [!TIP]
 > **There's a wiki now!** The [Better MTX Wiki](https://github.com/steb-git/better-mtx/wiki) explains every setting, effect and controller, helps when something doesn't work, and shows developers how it all fits together. In a hurry? Start with the [FAQ](https://github.com/steb-git/better-mtx/wiki/FAQ) or [Troubleshooting](https://github.com/steb-git/better-mtx/wiki/Troubleshooting).
+>
+> **Want to talk to me?** I'm easiest to reach on the [MTX Modding Discord](https://discord.gg/FN9ebHNBvf), especially for support, controller tests and other concerns. You can also open an [issue on GitHub](https://github.com/steb-git/better-mtx/issues).
 
 > [!NOTE]
 > **Is it safe?** Yes! The code is all open for you to read, and every release is scanned on VirusTotal before it goes up. You can check that your download is the exact same file:
@@ -136,6 +138,8 @@ Installs of MTX Enhanced (this mod's former name) update the same way. Setup rem
 ### Reporting a problem
 
 <sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Reporting-a-Problem">Reporting a Problem</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Troubleshooting">Troubleshooting</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Known-Issues">Known Issues</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Reading-the-Log">Reading the Log</a></sub>
+
+The best place to reach me is the [MTX Modding Discord](https://discord.gg/FN9ebHNBvf), especially for support, controller tests and other concerns. An [issue on GitHub](https://github.com/steb-git/better-mtx/issues) works too.
 
 Reports with `BetterMTX.log` attached are much easier to track down. The log is saved next to `BetterMTX.ini`. The `README.txt` in the zip has more details.
 
@@ -283,7 +287,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Supported-Controllers">Supported Controllers</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Button-Layouts">Button Layouts</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Analog-Triggers">Analog Triggers</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Gyro-Steering">Gyro Steering</a></sub>
 
 <ul>
-<li>Xbox, DualShock 4, DualSense, Google Stadia (rumble included), Switch Pro and most other controllers work without extra tools</li>
+<li>Xbox, DualShock 4, DualSense, Google Stadia (rumble works on a cable, and wirelessly with a driver), Switch Pro and most other controllers work without extra tools</li>
 <li>Steam Controllers, the 2015 one and the 2026 one, work without Steam: vibration on each side and gyro steering <i>(new, not tried on a real one yet)</i></li>
 <li>RT accelerates and LT brakes by default, with the original Xbox and PS2 layouts available as alternatives</li>
 <li>The triggers are fully analog: a light pull gives gentle throttle or light braking, and the full effect comes as you squeeze them all the way</li>
