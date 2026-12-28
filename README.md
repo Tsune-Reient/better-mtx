@@ -22,7 +22,7 @@
 > - **SHA-256:** `C221CB9422FB514FD14DB653F74CD488487BE759E5585B8487591D2070FD3601`
 
 > [!CAUTION]
-> **If your ZIP doesn't match the hash, don't use it!** It isn't the file I released: the download may be broken, or someone may have changed it. Don't open it or run anything from it. Delete it and download it again from here or from ModDB.
+> **If your ZIP doesn't match the hash, don't use it!**
 >
 > To check yours, open PowerShell (press Start and type "PowerShell"), then paste this. If you saved the ZIP somewhere other than Downloads, change the folder in the first line:
 >
