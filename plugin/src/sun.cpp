@@ -54,7 +54,7 @@ float Dt() {
     was = n;
     return std::clamp(dt, 0.0f, 0.1f);
 }
-// the glow and the flares: nearly free, so the 60 fps guard leaves them (user 2026-12-27: "make the sun persistent")
+// the glow and the flares: nearly free, always there (user 2026-12-27: "make the sun persistent")
 bool Glow() { return !TestOff(kOffRays) && (g_test.on && g_test.sun >= 0 ? g_test.sun > 0 : g_cfg.sunRays); }
 bool On() {
     if (TestOff(kOffRays)) return false;

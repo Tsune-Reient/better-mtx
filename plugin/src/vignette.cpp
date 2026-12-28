@@ -4,8 +4,8 @@
 //    GTA VI's footage. Both can be on. Off by default (Advanced Display).
 //  * From the first riding in a level until it ends (riding, the pause menu, the game's cutscenes): it fades in over a
 //    third of a second, and out for loading and the front end. Photo mode draws it itself (Vignette / Top Shade, preset).
-//  * Cost: one pass multiplied onto the game's picture (no copy), the pixels it leaves alone skipped; the top-only
-//    shade draws only the upper half. About 0.1 ms on a Radeon 610M at 1080p.
+//  * Cost: part of the picture's last pass (Vig in photo.hlsl), so next to nothing. Where there is none (Better Lighting, Speed Blur and Smooth
+//    Edges all off, or the game's own anti-aliasing on), one pass multiplied onto the picture.
 #include "vignette.h"
 #include <windows.h>
 #include <d3d9.h>
@@ -29,7 +29,8 @@ bool g_inLevel = false;    // ridden since the level began (no loading screen or
 
 int VignetteChosen() { return TestOff(kOffVig) ? 0 : std::clamp(g_test.on && g_test.vignette >= 0 ? g_test.vignette : g_cfg.vignette, 0, 3); }
 
-void VignetteBeforeUi(IDirect3DDevice9* dev) {
+static void Step(float& sides, float& top) {
+    sides = top = 0;
     int kind = VignetteChosen();
     const ULONGLONG now = GetTickCount64();
     const float dt = g_last ? std::min((now - g_last) / 1000.0f, 0.1f) : 0.0f;
@@ -46,6 +47,13 @@ void VignetteBeforeUi(IDirect3DDevice9* dev) {
     if (kind > 0) g_kind = kind;
     if (g_fade <= 0 || PhotoActive() || !g_kind) return;
     const float e = g_fade * g_fade * (3 - 2 * g_fade);
-    const float sides = (g_kind & 1) ? 0.45f * e : 0.0f, top = (g_kind & 2) ? 0.55f * e : 0.0f;
-    PhotoFxVignette(dev, sides, top);
+    sides = (g_kind & 1) ? 0.45f * e : 0.0f;
+    top = (g_kind & 2) ? 0.55f * e : 0.0f;
 }
+static float g_sides = 0, g_top = 0;
+void VignetteFrame(bool photo) {
+    g_sides = g_top = 0;
+    if (!photo) Step(g_sides, g_top);
+    PhotoFxVignetteWant(g_sides, g_top);
+}
+void VignetteBeforeUi(IDirect3DDevice9* dev) { if (!PhotoFxVignetteDone()) PhotoFxVignette(dev, g_sides, g_top); }

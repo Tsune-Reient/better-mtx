@@ -622,7 +622,7 @@ void DustUntint(IDirect3DDevice9* d) {
 // trees and leaves ... do not give it the pixellated treatment"). Drawn once more, only what the cut left away, see-through as the texture has it and
 // without depth: a soft rim round every leaf, over whatever stands behind it already.
 void SoftLeaves(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIdx, UINT nv, UINT start, UINT prims) {
-    if (TestOff(kOffLeaves) || !g_cfg.smoothEdges || (RideBlurGuardGrainOff() && !PhotoActive())) return;
+    if (TestOff(kOffLeaves) || !g_cfg.smoothEdges) return;
     DWORD ref = 0, dst = 0, on = 0, zw = 0, zf = 0;
     d->GetRenderState(D3DRS_ALPHAREF, &ref);
     if (ref < 24) return;

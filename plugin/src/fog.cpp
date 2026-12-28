@@ -156,7 +156,7 @@ bool g_dirty = false;
 bool FogOn() {
     if (TestOff(kOffFog)) return false;
     if (g_test.on && g_test.fog >= 0) return g_test.fog > 0;
-    return g_cfg.groundFog && (PhotoActive() || !RideBlurGuardLightingOff())   /* cheap: it stays as long as the lighting does */;
+    return g_cfg.groundFog;
 }
 
 void FogReset() { for (Cell& c : g_c) c = {}; g_mid[0] = INT_MIN / 2; g_some = false; g_known = 0; g_lowKnown = g_rgbKnown = false; }

@@ -232,11 +232,12 @@ float4 cRideRider : register(c13); // xy rider centre on screen (uv), z its radi
 // takes up to cRideTaps.x taps along the streak, at most 2.5 pixels apart; pass 2 runs over pass 1's result along the
 // same streak, across one gap between its taps, with up to cRideTaps.y taps. Together up to x*y samples (48) for
 // fewer texture reads than 10 at half size, and the copies a long streak used to show become a smooth smear.
-float4 cRideTaps : register(c24);   // x the most taps along a streak; zw one full-size pixel (uv), for PS_RideMip0
+float4 cRideTaps : register(c24);   // x the most taps along a streak, y 1 = riders kept sharp by their ellipsoids (no stencil marks), zw one full-size pixel (uv)
 // this pixel's streak (uv), its length in pixels of this target, and how much it covers the sharp picture; k: rider
 bool RideStreak(float2 uv, out float2 m, out float px, out float a, out float k, out float soft) {
     float3 p = PanViewPos(uv);
-    k = PanRider(p);
+    k = 0;
+    [branch] if (cRideTaps.y > 0.5) k = PanRider(p);
     m = 0; px = 0; a = 0; soft = 0;
     if (k > 0.995) return false;
     float3 q = float3(dot(cRideM0.xyz, p) + cRideM0.w, dot(cRideM1.xyz, p) + cRideM1.w, dot(cRideM2.xyz, p) + cRideM2.w);
@@ -300,23 +301,27 @@ float4 PS_VelSoft(float2 uv : TEXCOORD0) : COLOR {   // the average of 5 x 5 of 
 }
 // the soft copy's first level (half size): the 4 pixels it covers, riders' pixels left out (premultiplied by the mask).
 // sSrc the picture, s1 the mask (alpha 0 on riders), only made inside cRideRect (uv x0 y0 x1 y1: around the riders);
-// cRideTaps.zw one full-size pixel (uv). The mask point sampled.
+// cRideTaps.zw one full-size pixel (uv). Both sampled linearly.
 sampler2D sRideMask : register(s1);
 float4 cRideRect : register(c25);
 float4 PS_RideMip0(float2 uv : TEXCOORD0) : COLOR {
-    float2 h = cRideTaps.zw * 0.5;
-    const float2 o[4] = {float2(-h.x, -h.y), float2(h.x, -h.y), float2(-h.x, h.y), float2(h.x, h.y)};
-    float4 s = 0;
     [branch] if (all(uv > cRideRect.xy) && all(uv < cRideRect.zw)) {
-        [unroll] for (int i = 0; i < 4; ++i) {
-            float w = tex2Dlod(sRideMask, float4(uv + o[i], 0, 0)).a;
-            s += float4(tex2Dlod(sSrc, float4(uv + o[i], 0, 0)).rgb * w, w);
+        float k = tex2Dlod(sRideMask, float4(uv, 0, 0)).a;   // at the corner of the four: how many of them are not a rider's
+        [branch] if (k < 0.002) return 0;
+        [branch] if (k < 0.998) {
+            float2 h = cRideTaps.zw * 0.5;
+            const float2 o[4] = {float2(-h.x, -h.y), float2(h.x, -h.y), float2(-h.x, h.y), float2(h.x, h.y)};
+            float4 s = 0;
+            [unroll] for (int i = 0; i < 4; ++i) {
+                float w = tex2Dlod(sRideMask, float4(uv + o[i], 0, 0)).a;
+                s += float4(tex2Dlod(sSrc, float4(uv + o[i], 0, 0)).rgb * w, w);
+            }
+            return s * 0.25;
         }
-    } else {
-        return float4(tex2Dlod(sSrc, float4(uv, 0, 0)).rgb, 1.0);   // their common corner: the average of the four
     }
-    return s * 0.25;
-}// ---- Speed Blur: the world is drawn into a texture of ours (sSrc) and PS_RideComposite writes it to the game's target
+    return float4(tex2Dlod(sSrc, float4(uv, 0, 0)).rgb, 1.0);   // their common corner: the average of the four
+}
+// ---- Speed Blur: the world is drawn into a texture of ours (sSrc) and PS_RideComposite writes it to the game's target
 // with the streaks, in one full-size pass.
 // Smooth Edges (Advanced Display; user 2026-12-21: "smoothen the edges for a bit for 3d models ... sharp edges that
 // lights up each pixel"): FXAA (the classic PC version: 4 diagonal half-pixel taps, a 2-4 tap blend along the edge,
@@ -336,13 +341,14 @@ float2 Relief(float2 uv) {
 }
 // The light layer is a third of the picture's size: read as it is, it stood in stairs along everything with something else behind it (user 2026-12-27:
 // "the farther side looks too lowres ... you can see the pixels"). Where its neighbours differ, only those count that are as far away as this pixel.
+float4 cRes : register(c41);         // xy the picture's size, zw one pixel of the light layer (uv)
 float4 cSoft : register(c28);        // x the depth's far end, y how soon it starts, z the most (0 off), w the light layer's rows (cRideBright.w its columns, 0: read as it is)
 sampler2D sSoftDepth : register(s6);
 float NearTo(float2 at) { return cSoft.x - tex2Dlod(sSoftDepth, float4(at, 0, 0)).r; }   // goes by 1 / distance
 float4 LightAt(float2 uv) {
     float4 t = tex2Dlod(sLight, float4(uv, 0, 0));
     [branch] if (cRideBright.w > 0.5) {
-        float2 n = float2(cRideBright.w, cSoft.w), g = uv * n - 0.5, f = frac(g), one = 1.0 / n, at = (floor(g) + 0.5) * one;
+        float2 n = float2(cRideBright.w, cSoft.w), g = uv * n - 0.5, f = frac(g), one = cRes.zw, at = (floor(g) + 0.5) * one;
         float4 a = tex2Dlod(sLight, float4(at, 0, 0)), b = tex2Dlod(sLight, float4(at + one, 0, 0));
         [branch] if (dot(abs(a - b) + abs(t * 2.0 - a - b), 1.0) > 0.12) {
             float2 px = float2(one.x, 0), py = float2(0, one.y);
@@ -360,42 +366,56 @@ float3 RelitAt(float3 c, float2 uv) { [branch] if (cRideBright.z > 0.5) c = Reli
 // Dirt, dust and smoke, drawn into their own layer (premultiplied; rider_mask.cpp) and laid over the streaked world here: they
 // never streak with the ground behind them, and don't smear into it (1.5.1).
 sampler2D sDust : register(s3);
-// A place's own light (looks.cpp; user 2026-12-27: "match the lighting and vibe with the location"): the dark parts up or down (cMood.w), a tint
-// over everything that is strongest in the shade (cMood.rgb), colour (cMood2.x), the leaves' green (y), contrast (z). cMood2.w 0: as it is.
-float4 cMood : register(c27);
-float4 cMood2 : register(c29);
+// A place's own light (looks.cpp; user 2026-12-27: "match the lighting and vibe with the location"): the dark parts up or down, a tint over everything that
+// is strongest in the shade, colour, the leaves' green, contrast. What is the same for every pixel is worked out once (MoodConstants, photo_fx.cpp).
+float4 cMood2 : register(c29);   // w 0: as it is
+float4 cMoodA : register(c37);   // rgb the tint in full light, with the contrast; w the dark parts
+float4 cMoodB : register(c38);   // rgb how much more of it in the shade
+float4 cMoodG : register(c39);   // rgb the leaves' green; w how much more or less colour they have
+float4 cMoodO : register(c42);   // x the colour, y what the contrast adds
+// Expose() with the parts that only go by the brightness worked out once: x the brightness, y from where it eases (never: 1e9), z 1 / (e - 0.5), w s - 1
+float4 cExpo : register(c40);
+float3 ExposeC(float3 c) {
+    float m = max(c.r, max(c.g, c.b)), x = m * cExpo.x, y = x - 0.5;
+    return c * (x > cExpo.y ? (0.5 + y / (1.0 + cExpo.w * saturate(y * cExpo.z))) / m : cExpo.x);
+}
+// The race vignette (vignette.cpp) within the last pass; 0 where it isn't wanted. The curves are PS_Vignette's.
+float4 cVigA : register(c43);    // x sides, y top, zw from the middle out (uv -> 1 in a corner)
+float3 Vig(float3 c, float2 uv) {
+    [branch] if (cVigA.x + cVigA.y > 0.0) {
+        float s = saturate(length((uv - 0.5) * cVigA.zw) * (1.0 / 0.75) - 0.25 / 0.75), t = saturate(1.0 - 2.0 * uv.y);
+        c *= (1.0 - cVigA.x * s * s) * (1.0 - cVigA.y * t * t);
+    }
+    return c;
+}
 float3 Mood(float3 c) {
     [branch] if (cMood2.w > 0.5) {
         const float3 w = float3(0.3, 0.59, 0.11);
         float d = saturate(1.0 - dot(c, w));
-        c *= 1.0 + cMood.w * d * d;
+        c *= 1.0 + cMoodA.w * d * d;
         float leaf = saturate((c.g - max(c.r * 0.97, c.b)) * 9.0);
-        // y under 0: quieter leaves and grass, from the game's emerald towards olive, as they are outdoors (user 2026-12-28, Compound and Everglades: "more
-        // natural and not too vibrant while making it look refined and lifelike")
-        float3 green = cMood2.y < 0.0 ? float3(0.84, 1.04, 1.16) : float3(0.90, 1.05, 0.92);
-        c = lerp(dot(c, w).xxx, c, cMood2.x + (cMood2.y < 0.0 ? 0.30 : 0.16) * leaf * cMood2.y) * lerp(1.0, cMood.rgb, 0.45 + 0.55 * d) * lerp(1.0, green, leaf * cMood2.y);
-        c = (c - 0.42) * cMood2.z + 0.42;
+        c = lerp(dot(c, w).xxx, c, cMoodO.x + cMoodG.w * leaf) * (cMoodA.rgb + cMoodB.rgb * d) * (1.0 + cMoodG.rgb * leaf) + cMoodO.y;
     }
     return c;
 }
 // The last rounding, to the screen's 256 steps, falls a little differently on each pixel: soft fog and sky without bands (user 2026-12-27: "the weird
 // banding/artifacting around the fog"). Less than one step, so nothing to see of it.
-float3 Fine(float3 c, float2 uv) {
-    float n = frac(52.9829189 * frac(dot(floor(uv / cFxaa.xy), float2(0.06711056, 0.00583715))));
+float3 Fine(float3 c, float2 vpos) {
+    float n = frac(52.9829189 * frac(dot(vpos, float2(0.06711056, 0.00583715))));
     return saturate(c + (n - 0.5) / 255.0);
 }
-float3 RideOut(float3 c, float2 uv) {
+float3 RideOut(float3 c, float2 uv, float2 vpos) {
     [branch] if (cRideBright.y > 0.5) {
         float4 d = tex2Dlod(sDust, float4(uv, 0, 0));
         c = c * (1.0 - d.a) + d.rgb;
     }
-    return Fine(saturate(Expose(Mood(c), cRideBright.x)), uv);
+    return Fine(Vig(saturate(ExposeC(Mood(c))), uv), vpos);
 }
 // The same with the dirt lightly smeared along the streak m (uv; px its length in pixels): a third of what the ground gets,
 // at most kDustPx pixels (user 2026-12-22, on the unsmeared layer: "the dirt looks too sharp ... can we lightly smear them").
 // Three taps find out whether there is any dirt here; only then the other four.
 static const float kDustPart = 0.35, kDustPx = 26.0;
-float3 RideOutSmear(float3 c, float2 uv, float2 m, float px) {
+float3 RideOutSmear(float3 c, float2 uv, float2 m, float px, float2 vpos) {
     [branch] if (cRideBright.y > 0.5) {
         float want = px * kDustPart;
         [branch] if (want < 1.5) {   // hardly any smear: one look instead of three
@@ -413,7 +433,7 @@ float3 RideOutSmear(float3 c, float2 uv, float2 m, float px) {
         }
         }
     }
-    return Fine(saturate(Expose(Mood(c), cRideBright.x)), uv);
+    return Fine(Vig(saturate(ExposeC(Mood(c))), uv), vpos);
 }
 float FxLuma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 // Far off, a leaf or a twig is smaller than a pixel and the game cuts them out hard: grains, stairs and lone dots (user 2026-12-27: "visible
@@ -424,10 +444,9 @@ float FarOff(float2 uv) {
     [branch] if (cSoft.z > 0.0) k = saturate(1.0 - (cSoft.x - tex2Dlod(sSoftDepth, float4(uv, 0, 0)).r) * cSoft.y) * cSoft.z;
     return k;
 }
-float3 Fxaa(float2 uv, float2 full) {   // full: the pixel itself, for its distance
+float3 Fxaa(float3 rgbM, float2 uv, float2 full) {   // rgbM: what is at uv; full: the pixel itself, for its distance
     float soft = 0.0;
     float2 px = cFxaa.xy;
-    float3 rgbM = tex2Dlod(sSrc, float4(uv, 0, 0)).rgb;
     float3 cnw = tex2Dlod(sSrc, float4(uv + float2(-0.5, -0.5) * px, 0, 0)).rgb, cne = tex2Dlod(sSrc, float4(uv + float2(0.5, -0.5) * px, 0, 0)).rgb;
     float3 csw = tex2Dlod(sSrc, float4(uv + float2(-0.5, 0.5) * px, 0, 0)).rgb, cse = tex2Dlod(sSrc, float4(uv + float2(0.5, 0.5) * px, 0, 0)).rgb;
     float nw = FxLuma(cnw), ne = FxLuma(cne), sw = FxLuma(csw), se = FxLuma(cse);
@@ -453,13 +472,14 @@ float3 Fxaa(float2 uv, float2 full) {   // full: the pixel itself, for its dista
     float lb = FxLuma(b);
     return lerp(lb < lo || lb > hi ? a : b, wide, soft);
 }
-float4 PS_Fxaa(float2 uv : TEXCOORD0) : COLOR {
-    return float4(RideOut(RelitAt(Fxaa(Relief(uv), uv), uv), uv), tex2Dlod(sSrc, float4(uv, 0, 0)).a);
+float4 PS_Fxaa(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
+    float2 at = Relief(uv);
+    return float4(RideOut(RelitAt(Fxaa(tex2Dlod(sSrc, float4(at, 0, 0)).rgb, at, uv), uv), uv, vpos), 1.0);
 }
 // the redirected picture unchanged but for the brightness (riders' pixels, a frame without streaks)
-float4 PS_RideKeep(float2 uv : TEXCOORD0) : COLOR {
+float4 PS_RideKeep(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float4 c = tex2Dlod(sSrc, float4(Relief(uv), 0, 0));
-    return float4(RideOut(RelitAt(c.rgb, uv), uv), c.a);
+    return float4(RideOut(RelitAt(c.rgb, uv), uv, vpos), c.a);
 }
 
 sampler2D sRideVel : register(s1);   // PS_RideVel's streaks (uv), filtered
@@ -467,22 +487,25 @@ sampler2D sRideMip : register(s2);   // the soft copy, premultiplied by the ride
 // The light layer streaked with the ground, at its own small size, in two passes of 8 taps (64 together; cLitStreak.x 1, then 1 / 8 of the streak).
 // Read at three places of a long streak by the full-size pass, as before, sun spots on leaves stood there as rows of dots at speed (user 2026-12-27:
 // "i can still see some pixellation and artifacting when I speed up along the trees").
-float4 cLitStreak : register(c0);
+float4 cLitStreak : register(c0);   // y: under this (texels of that layer, squared) all taps would be one; zw its size
 float4 PS_LitStreak(float2 uv : TEXCOORD0) : COLOR {
-    float2 m = tex2Dlod(sRideVel, float4(uv, 0, 0)).xy * cLitStreak.x;
+    float2 m = tex2Dlod(sRideVel, float4(uv, 0, 0)).xy * cLitStreak.x, n = m * cLitStreak.zw;
+    [branch] if (dot(n, n) < cLitStreak.y) return tex2Dlod(sSrc, float4(uv, 0, 0));
     float4 t = 0;
     [unroll] for (int i = 0; i < 8; ++i) t += tex2Dlod(sSrc, float4(uv + m * ((i + 0.5) / 8.0 - 0.5), 0, 0));
     return t / 8.0;
 }
-float4 PS_RideComposite(float2 uv : TEXCOORD0) : COLOR {
-    float2 at = Relief(uv);
-    float4 c = tex2Dlod(sSrc, float4(at, 0, 0));
+float4 PS_RideComposite(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float2 m = tex2Dlod(sRideVel, float4(uv, 0, 0)).xy;
-    float px = length(m / cFxaa.xy);           // streak length in pixels
+    float px = length(m * cRes.xy);            // streak length in pixels
     float a = saturate((px - 0.5) / 1.5);      // how much the streak replaces the sharp pixel
-    // Smooth Edges only where the streaks don't cover the picture anyway (most of the frame at speed): saves its taps
-    [branch] if (cFxaa.z > 0.5 && a < 0.9) c.rgb = Fxaa(at, uv);
     if (cFxaa.w > 0.5) return float4(a, a, a, 1.0);   // background test: the streaks' cover
+    float3 c = 0;
+    [branch] if (a < 1.0) {   // the sharp pixel only where the streaks don't cover it (most of the frame at speed), and Smooth Edges the same way
+        float2 at = Relief(uv);
+        c = tex2Dlod(sSrc, float4(at, 0, 0)).rgb;
+        [branch] if (cFxaa.z > 0.5 && a < 0.9) c = Fxaa(c, at, uv);
+    }
     [branch] if (a > 0.0) {
         float cnt = clamp(ceil(px * 0.5), 2.0, cRideTaps.x);
         float gap = px / cnt;
@@ -500,17 +523,19 @@ float4 PS_RideComposite(float2 uv : TEXCOORD0) : COLOR {
                 w += t.a;
             }
         }
-        if (w > 0.02) c.rgb = lerp(c.rgb, sum / w, a);
+        [branch] if (w > 0.02) c = lerp(c, sum / w, a);
+        else { [branch] if (a >= 1.0) c = tex2Dlod(sSrc, float4(Relief(uv), 0, 0)).rgb; }
     }
     [branch] if (cRideBright.z > 0.5) {
         // on a long streak the light layer has been drawn out the same way (PS_LitStreak): no edges to look for in it
         float4 t;
         [branch] if (cRideTaps.x < 5.0 && px * cSoft.w * cFxaa.y > 2.5) t = tex2Dlod(sLight, float4(uv, 0, 0));
         else t = LightAt(uv);
-        c.rgb = Relit(c.rgb, t);
+        c = Relit(c, t);
     }
-    return float4(RideOutSmear(c.rgb, uv, m, px), c.a);
-}// ---- radial speed blur: streaks pointing away from the focus point, none inside its sharp area -----------
+    return float4(RideOutSmear(c, uv, m, px, vpos), 1.0);
+}
+// ---- radial speed blur: streaks pointing away from the focus point, none inside its sharp area -----------
 float4 cRadial : register(c0);    // xy focus point (uv), z strength 0..1, w aspect (w/h)
 float4 cRadial2 : register(c1);   // x sharp radius (picture heights)
 float4 PS_Radial(float2 uv : TEXCOORD0) : COLOR {
@@ -992,6 +1017,8 @@ float4 PS_Track(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD
     float k = s.w * saturate(2.0 - abs(dot(off, cReUp.xyz)) * 0.14 / (1.0 + vp.z * 0.0005)) * saturate(1.0 - abs(a.x)) * saturate(3.0 - length(off) / (60.0 + vp.z * 0.08));
     k = saturate(k * 6.0) * s.w * saturate((6200.0 - vp.z) * 0.0005);
     clip(k - 0.01);
+    float4 o = float4(0.5, 0.5, 0.5, 1.0);
+    [branch] if (k >= 0.01) {   // the tread is the dear part
     float x = a.x + rough.x * 0.16, near = saturate(1.6 - vp.z * 0.0014) * saturate(1.5 - px.y * 0.9);   // the knobs only where they can be seen
     float e = max(0.07, px.x * 0.8), deep = a.z * (0.85 + rough.y * 0.9);
     float dx = (TrHeight(x + e, a.y, near) - TrHeight(x - e, a.y, near)) / (2.0 * e * a.w);
@@ -1008,7 +1035,9 @@ float4 PS_Track(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD
     // color instead of using black"). Drawn at full size onto the picture: twice this times what is there.
     lit = lit < 0.0 ? -0.36 * (1.0 - exp(lit / 0.36)) : lit * 0.8;
     float m = 1.0 + lit * k;
-    return float4(0.5 * pow(m, float3(0.86, 1.0, 1.12)), 1.0);
+    o.rgb = 0.5 * pow(m, float3(0.86, 1.0, 1.12));
+    }
+    return o;
 }
 
 // The white water behind a wheel (tracks.cpp WakeBuild), on the water: foam in the middle that breaks up, and the two edges of the wave.
@@ -1402,8 +1431,16 @@ float4 PS_SurfB2(float4 v : COLOR0, float2 a : TEXCOORD0, float2 b : TEXCOORD1, 
 
 // With Surface Detail the pass over the picture has only the ambient occlusion left to do: the bumps and the shine are in the draws.
 // Bright ground and walls throw light back into their own corners: less of it there.
+// The occlusion's second blur (PS_AoBlur, downwards) is done here as well: a pass less.
 float4 PS_RelightAo(float2 uv : TEXCOORD0) : COLOR {
-    float ao = tex2Dlod(sAo, float4(uv, 0, 0)).r * cReUp.w;
+    float2 m = tex2Dlod(sAo, float4(uv, 0, 0)).rg;
+    float room = 1.0 / (4.0 + m.y * 0.03 + m.y * m.y * 0.00008), sum = m.x * 4.0, w = 4.0;
+    [unroll] for (int i = 0; i < 11; ++i) if (i != 5) {
+        float2 q = tex2Dlod(sAo, float4(uv + cReHalf.zw * (i - 5.0), 0, 0)).rg;
+        float k = saturate(1.5 - abs(q.y - m.y) * room) * min(6.0 - abs(i - 5.0), 4.0);
+        sum += q.x * k; w += k;
+    }
+    float ao = sum / w * cReUp.w;
     return float4(0, 0, 0, kMid * (1.0 - ao * (1.0 - 0.45 * ReLum(uv))));
 }
 
@@ -1420,10 +1457,9 @@ float4 PS_Dapple(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     float3 v = float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0);
     float2 cell = floor(fmod(vpos, 4.0));
     float far = min(z, cDapAir.y), step1 = far / 10.0, t = step1 * frac((cell.x + cell.y * 4.0) * 0.4375 + 0.06), air = 0;
-    [unroll] for (int i = 0; i < 10; ++i) {      // (soft, or the places read, turned in each of 4 x 4, show as a crosshatch)
-        float3 q = v * (t + step1 * i);
-        air += tex2Dlod(sGaps, float4(dot(q, cDapA.xyz) + cDapA.w, dot(q, cDapB.xyz) + cDapB.w, 0, cDapAir.z > 0.5 ? 3.2 : 4.6)).r;
-    }
+    float2 way = float2(dot(v, cDapA.xyz), dot(v, cDapB.xyz)), start = float2(cDapA.w, cDapB.w);
+    float lod = cDapAir.z > 0.5 ? 3.2 : 4.6;     // (soft, or the places read, turned in each of 4 x 4, show as a crosshatch)
+    [unroll] for (int i = 0; i < 10; ++i) air += tex2Dlod(sGaps, float4(start + way * (t + step1 * i), 0, lod)).r;
     float to = saturate(dot(normalize(v), cReSun.xyz));
     air *= (far / cDapAir.y) / 10.0 * cDapAir.x * (0.30 + 0.70 * to * to);
     return float4(cDapCol.rgb * air, kMid);
@@ -1467,14 +1503,14 @@ float2 SunSeen(sampler2D map, float3 q, float r) {
     return float2(s * 0.25, 0.0);
 }
 // x how much shade, y how much of a pocket of light there is
-float2 SunFacts(float2 uv, float soft) {
+float2 SunFacts(float2 uv, float soft, float lum) {   // lum: how bright the picture is there: what is dark has no sun to lose, what is bright none to win (0.5: all of it)
     float z = ReZ(uv);
     float3 v = float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0);
     float4 p = float4(v * z, 1.0);
     float2 o = 0.0;
     float leafy = 0.0;
     [branch] if (z < cRe0.w * 0.98) {
-        [branch] if (cShade.w > 0.0 && z < cShadeK.z) {
+        [branch] if (cShade.w > 0.0 && z < cShadeK.z && (lum > 0.05 || cLeaf.y * cDapCol.w > 0.0)) {
             float2 lit = float2(1.0, 0.0);
             float3 q = float3(dot(p, cShNear[0]), dot(p, cShNear[1]), dot(p, cShNear[2]));
             float2 e = abs(q.xy - 0.5);
@@ -1501,7 +1537,7 @@ float2 SunFacts(float2 uv, float soft) {
             }
             o.x *= saturate((cShadeK.z - z) * 0.0004);
         }
-        [branch] if (cDapCol.w > 0.0) {
+        [branch] if (cDapCol.w > 0.0 && lum < 0.806) {
             float2 at = float2(dot(p.xyz, cDapA.xyz) + cDapA.w, dot(p.xyz, cDapB.xyz) + cDapB.w);
             o.y = tex2Dlod(sGaps, float4(at, 0, max(log2(z * 0.0010), soft) * step(cDapAir.z, 0.5) + cDapAir.z)).r * saturate((cDapAir.w - z) * 0.0004) * (1.0 - leafy);
         }
@@ -1510,7 +1546,7 @@ float2 SunFacts(float2 uv, float soft) {
 }
 // The same in the light layer's size, first: most of the picture is plain sun or plain shade, and is taken from there. Only where it changes, at the edges
 // of shadows and pockets, every pixel is worked out. For the others a single look: each one more, at full size, is 0.14 ms on a Radeon 610M.
-float4 PS_SunFirst(float2 uv : TEXCOORD0) : COLOR { return float4(SunFacts(uv, 0.0), 0.0, dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11))); }
+float4 PS_SunFirst(float2 uv : TEXCOORD0) : COLOR { return float4(SunFacts(uv, 0.0, 0.5), 0.0, dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11))); }
 // ... where those are (z), and one pixel round them
 float4 PS_SunEdge(float2 uv : TEXCOORD0) : COLOR {
     float4 m = tex2Dlod(sSunFirst, float4(uv, 0, 0));
@@ -1521,27 +1557,42 @@ float4 PS_SunEdge(float2 uv : TEXCOORD0) : COLOR {
     }
     return float4(m.xy, max(hi.x - lo.x, hi.y - lo.y) > 0.05 ? 1.0 : 0.0, m.w);
 }
-float4 SunOut(float4 k) {
-    clip(k.x + k.y - 0.012);   // as it is: nothing to write
-    // what the game has painted dark is in the shade already, what is bright already stays as it is
-    float3 gain = lerp(1.0, cShade.rgb, k.x * cShade.w * smoothstep(0.05, 0.32, k.w));
-    gain *= 1.0 + k.y * (1.0 - saturate(k.w * 1.8 - 0.45)) * cDapCol.w * (cDapCol.rgb + 0.5) * lerp(float3(0.88, 1.05, 0.70), 1.0, min(k.y * 1.7 + cDapAir.z, 1.0));   // (at their edges it comes through the leaves, green)
-    return float4(saturate(gain * 0.5), 1.0);
+// What the game has painted dark is in the shade already, what is bright already stays as it is. (Behind a branch: with clip() alone every sunny pixel
+// was worked out to the end and thrown away.)
+float4 cSunA : register(c22);   // rgb (what is left in the shade - 1) * how much of it * 0.5
+float4 cSunB : register(c23);   // rgb (the sunlight + 0.5) * how much brighter
+float4 SunGain(float2 k, float lum) {
+    float3 g = 0.5 + cSunA.rgb * (k.x * smoothstep(0.05, 0.32, lum));
+    g *= 1.0 + cSunB.rgb * (k.y * (1.0 - saturate(lum * 1.8 - 0.45))) * lerp(float3(0.88, 1.05, 0.70), 1.0, min(k.y * 1.7 + cDapAir.z, 1.0));   // (at their edges it comes through the leaves, green)
+    return float4(saturate(g), 1.0);
 }
 float4 PS_Sunlit(float2 uv : TEXCOORD0) : COLOR {
-    float4 k = tex2Dlod(sSunFirst, float4(uv, 0, 0));
-    clip(k.x + k.y + k.z - 0.012);
-    [branch] if (k.z > 0.0) k.xy = SunFacts(uv, 0.0);
-    return SunOut(k);
+    float4 k = tex2Dlod(sSunFirst, float4(uv, 0, 0)), o = 0.5;
+    float much = k.x + k.y + k.z - 0.012;
+    [branch] if (much >= 0.0) {
+        [branch] if (k.z > 0.0) k.xy = SunFacts(uv, 0.0, k.w);
+        much = k.x + k.y - 0.012;
+        o = SunGain(k.xy, k.w);
+    }
+    clip(much);   // as it is: nothing to write
+    return o;
 }
 // woods, full of pockets of light: edges nearly everywhere, so all of it at once is quicker
-float4 PS_SunlitAll(float2 uv : TEXCOORD0) : COLOR { return SunOut(float4(SunFacts(uv, 0.0), 0.0, dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11)))); }
+float4 PS_SunlitAll(float2 uv : TEXCOORD0) : COLOR {
+    float lum = dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11));
+    float2 k = SunFacts(uv, 0.0, lum);
+    float much = k.x + k.y - 0.012;
+    float4 o = 0.5;
+    [branch] if (much >= 0.0) o = SunGain(k, lum);
+    clip(much);
+    return o;
+}
 // The same light on the riders and their bikes, place by place (user 2026-12-28: "make the rider model react to the shadow by makinga part of its body/bike
 // illuminated while the other dimmed when crossing an area where there is shadow"). Only their pixels (stencil). What is turned away from the sun
 // has none of it to lose or to win: which way a pixel faces is told by the depth round it, always the nearer neighbour on each side.
 float3 RiderAt(float2 uv) { return float3((uv.x * 2.0 - 1.0) * cRe0.x, (1.0 - uv.y * 2.0) * cRe0.y, 1.0) * ReZ(uv); }
 float4 PS_SunRider(float2 uv : TEXCOORD0) : COLOR {
-    float2 k = SunFacts(uv, cLeaf.z);
+    float2 k = SunFacts(uv, cLeaf.z, 0.5);
     // in the woods what no pocket of light falls on is under the leaves
     k.y = smoothstep(0.08, 0.62, k.y);   // clear edges: on something this small a soft one is only a dull tone
     float3 p = RiderAt(uv);
@@ -1552,7 +1603,9 @@ float4 PS_SunRider(float2 uv : TEXCOORD0) : COLOR {
                                     tex2Dlod(sSunFar, float4(f.xy + float2(0, 5.0) / 2048.0, f.z, 0)).r + tex2Dlod(sSunFar, float4(f.xy + float2(5.0, 5.0) / 2048.0, f.z, 0)).r);
         k.x = max(k.x, cLeaf.w * lerp(0.30, 1.0, saturate(under * 2.2)) * (1.0 - k.y) * saturate((cDapAir.w - p.z) * 0.0004));
     }
-    clip(k.x + k.y - 0.012);
+    float much = k.x + k.y - 0.012;
+    float4 o = 0.5;
+    [branch] if (much >= 0.0) {
     float3 l = RiderAt(uv - float2(cRider.z, 0)), r = RiderAt(uv + float2(cRider.z, 0)), t = RiderAt(uv - float2(0, cRider.w)), d = RiderAt(uv + float2(0, cRider.w));
     float3 across = abs(l.z - p.z) < abs(r.z - p.z) ? p - l : r - p, down = abs(t.z - p.z) < abs(d.z - p.z) ? p - t : d - p;
     float3 n = normalize(cross(down, across) + float3(0, 0, -1e-6));
@@ -1562,7 +1615,10 @@ float4 PS_SunRider(float2 uv : TEXCOORD0) : COLOR {
     float lum = dot(tex2Dlod(sSunSmall, float4(uv, 0, 0)).rgb, float3(0.3, 0.59, 0.11));
     float3 gain = lerp(1.0, cShade.rgb, k.x * min(cShade.w * 1.45, 0.95) * cRider.x * face);
     gain *= 1.0 + k.y * cRider.y * face * (1.0 - saturate(lum * 1.3 - 0.45)) * (cDapCol.rgb + 0.4);
-    return float4(saturate(gain * 0.5), 1.0);
+    o = float4(saturate(gain * 0.5), 1.0);
+    }
+    clip(much);
+    return o;
 }
 // The maps themselves
 float4 cSmClip[4] : register(c0);

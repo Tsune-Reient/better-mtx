@@ -254,7 +254,7 @@ bool LightingOn() {
     if (TestOff(kOffLight)) return false;
     if (g_test.on && g_test.lightAB) return (GetTickCount() / 2000) % 2 != 0;   // background test: on / off every 2 s
     if (g_test.on && g_test.lighting >= 0) return g_test.lighting > 0;
-    return g_cfg.realisticLighting && (PhotoActive() || !RideBlurGuardLightingOff());   // photo mode: still, no 60 fps guard
+    return g_cfg.realisticLighting;
 }
 
 void LightingWorldBegin(IDirect3DDevice9* d) {
@@ -611,7 +611,7 @@ void LightingWorldPass(IDirect3DDevice9* d) {
         p.floor = g_floor;
         p.riderShade = 0.35f + 0.60f * Smooth(0.40f, 0.95f, g_place.fOwn);   // (what is painted dark is dark already)
         p.plain = SurfaceOn();
-        p.relief = p.plain || (g_test.on && g_test.flatGround) || TestOff(kOffRelief) || RideBlurGuardRough() ? 0.0f : 1.0f;
+        p.relief = p.plain || (g_test.on && g_test.flatGround) || TestOff(kOffRelief) ? 0.0f : 1.0f;
         // not while a race gets going: eight bikes in view leave no room for it. (Going by the guard's first step it came and went while riding.) It comes and goes over a second.
         static float ao = 0;
         static DWORD aoAt = 0;

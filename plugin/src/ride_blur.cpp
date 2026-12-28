@@ -13,7 +13,7 @@
 //    screen, in the front end (the main menu's demo ride: its rider isn't player 1, it smeared), when nobody rides, or
 //    with no rider. Background test runs log its GPU time (timestamp queries). Radeon 610M at 1080p, round 1 (a third
 //    size, 6 taps): ~2 ms (shrink ~1, streaks 0.2, blend 0.8).
-//  * 60 fps: the blur steps aside by itself when the game misses 60 fps because of it (GuardFrame).
+//  * 60 fps: the guard (GuardFrame) only gives the blur fewer taps (g_quality) from its first step on; it never switches it off.
 #include "ride_blur.h"
 
 #include <windows.h>
@@ -72,7 +72,7 @@ double Now() {
     return (double)c.QuadPart / f.QuadPart;
 }
 
-// the level chosen (ini, menu or test); Level(): what runs, 0 while the 60 fps guard has the blur off
+// the level chosen (ini, menu or test); Level(): what runs
 int Chosen() {
     if (TestOff(kOffBlur)) return 0;
     if (g_test.on && g_test.speedBlur >= 0) {
@@ -82,10 +82,10 @@ int Chosen() {
     return std::clamp(g_cfg.speedBlur, 0, 10);
 }
 int g_step = 0;   // the 60 fps guard (below), see StepName
-constexpr int kLastStep = 6;
+constexpr int kLastStep = 3;
 // No streaks where the rider or the bike is shown close (user 2026-12-27: "the character select also has that motion blur, same goes to trick
 // book and bike select, can we turn them off for that scenarios only?")
-int Level() { return g_step >= kLastStep || GameCloseUpMenu() || GameTalking() ? 0 : Chosen(); }
+int Level() { return GameCloseUpMenu() || GameTalking() ? 0 : Chosen(); }
 
 // The camera's velocity over about the last 0.1 s, from where it was drawn each frame. A jump (a cut, a respawn)
 // starts again.
@@ -137,45 +137,28 @@ struct FrameStat { double sum = 0; int n = 0, over18 = 0; } g_ft[2];
 double g_lastCall = 0;
 bool g_lastBlur = false, g_still = false;   // the frame before: with streaks; standing, without any
 
-// ---- 60 fps guard: one fixed look for every machine, with cheaper steps only as a safety net ----
-// User 2026-12-21: "can we optimize it on a way that it removes stutter and achieves constant 60 whenever possible for
-// this machine? this will be the baseline for the performance that we want and it remains consistent for the mod so
-// lower spec machines like this wont take a hit". Their log (Radeon 610M, 1080p): full (half size, 6 x 4 taps) and
-// light (half size, 4 x 3) both missed 60 fps (12-20 % of frames late) and every step back up stuttered; the lightest
-// (streaks at a quarter size, 6 x 4) held 60 with no stutters, and its look was "fine". So that is the only quality:
-// streaks at about 270 rows (a quarter of 1080p; half size at 720p and below), 6 x 4 taps. The picture never changes
-// size. If a machine still misses 60 fps (over 10 % late in two 120-frame windows in a row), the taps drop to 4 x 3 at
-// the same size (hardly visible); back to 6 x 4 after 30 s at 60 fps, the wait doubling (to 8 minutes) when that fails
-// within a minute. Late = a missed refresh (over 25 ms): frame times jitter 14-19 ms at a steady 60.
-// User 2026-12-21: "can we prioritize reaching it to 60fps all the time?" Two more steps on the same rule, for
-// scenes where the game itself is near the limit (Everglades: 49-55 fps with the GPU busy 13-16 ms a frame): Smooth
-// Edges off, then Speed Blur off; each comes back the same way, one step at a time. Lone stalls (a 50 ms frame every
-// few seconds) stay under the 10 % and don't move it; back up after up to 4 late frames in 120 (those stalls).
-// User 2026-12-26: "sometimes the effects disappear when i play too much". Their log: 57 fps with lone long waits for the screen (35-56 ms) while
-// the graphics card had time to spare; every few minutes that passed the 10 %, the lighting and dirt went, nothing got better, and they
-// never came back. So now: (1) nothing is switched off while the graphics card's own time for a frame is under kGpuRoom; (2) a step that
-// didn't bring clearly fewer late frames is taken back, and not tried again for 10 minutes (then 20, 40); (3) the lighting and the dirt
-// go late, after what is hardly seen. Smooth Edges go last of all (user 2026-12-27: "some areas look pixellated still": it was off just then).
-// User 2026-12-27: "i am having dips". Their log: 35 fps at the quarry's pond while the timers in the frame said 4.6 ms: the card's time slows
-// down with it, and what the desktop and other programs take isn't in there. So (4) the first step, which is hardly seen, goes by the late
-// frames alone. (A rule 5, "under 53 fps the card counts as full", was wrong: that was the wait for the screen, see display.cpp.)
+// ---- 60 fps guard ----
+// What makes the place's look is not the guard's any more (user 2026-12-28: "the guard mode strips out visual features that are important for the lighting
+// (eg: rock quarry shaders) so can we make similar shaders persistent while the more minor ones get turned off and on again shortly", "please dont pixellate
+// anything ever again"): the lighting, the sun and its shadows, fog, water, the ground's surface, dirt, Speed Blur and Smooth Edges stay whatever the frame
+// rate, and nothing is drawn coarser to save time. It only has the few things of StepName, and tries them again soon.
+// How it decides:
+// - Late = a frame over 25 ms, or an average over 17.7 (in a window a slow picture is 20 ms, and none is "late"). Two windows of 120 frames in a row.
+// - Nothing goes while the graphics card has room (kGpuRoom), or the game's own work is what takes too long (PerfGameSlow): it would bring nothing. The
+//   first step, which is hardly seen, goes by the late frames alone: the card's timers miss what the desktop takes (user's log 2026-12-27: 35 fps, "4.6 ms").
+// - Back up one step after 15 s at 60 fps; a try that fails is made again after 30, 60, then every 90 s.
 constexpr float kGpuRoom = 12.0f, kGpuFull = 15.5f;   // ms of the 16.7
 double g_gSum = 0;
-double g_gWorse = 0, g_gHold = 0, g_gHoldFor = 600;   // % late when the first step down was taken; no steps until then
-int g_gFrom = 0;                                      // ... and the step it was taken from
 int g_quality = 0;   // what the blur draws with: 0 all taps, 1 fewer (g_step >= 1)
 int g_gN = 0, g_gMiss = 0, g_gBadRun = 0;
 // how long the game has to run clean before the step up from step s is tried: for each step by itself, and forgotten on another track
-double g_gUpWait[kLastStep + 1] = {15, 15, 15, 15, 15, 15, 15};
+double g_gUpWait[kLastStep + 1] = {15, 15, 15, 15};
 int g_gHeld = 0;   // windows of 120 ridden frames since the step up (not time: a pause proves nothing)
 double g_gCleanSince = 0;
 bool g_gUpTrying = false;   // a step up in its first minute
 
 const char* StepName(int s) {
-    // (User 2026-12-28: "those nice looking textures seem to disappear after quite some time, can we make a way to optimize the game into keeping them
-    // persistent". They went at step 2, five seconds into a ride. Now what is hardly missed goes first, and the ground's bumps and shine nearly last.)
-    static const char* n[] = {"everything on", "everything on, drawn more cheaply", "ambient occlusion off, the light rougher", "ambient occlusion and the ground's finest grain off, the light rougher",
-                              "ambient occlusion and the ground's Surface Detail off, the light rougher", "Better Lighting and Extra Dirt off", "all effects off"};
+    static const char* n[] = {"everything on", "everything on, drawn more cheaply", "ambient occlusion off", "ambient occlusion and the ground's finest grain off"};
     return n[std::clamp(s, 0, kLastStep)];
 }
 double g_rideAt = -1e9;   // when this ride began
@@ -220,27 +203,16 @@ void GuardFrame(double ms) {
     const bool slow = PerfGameSlow();
     const bool spare = gpu > 0 && gpu < (slow ? kGpuFull : kGpuRoom) && !full;   // something else was slow: no failed try
     if (g_gUpTrying && g_gBadRun >= 1 && !spare) {   // the step up didn't hold: wait longer next time
-        // User's log 2026-12-28: a steady 60 for minutes, but for the two or three seconds after each try (15, 60, 120, 240 s; and 5 minutes
-        // later from 15 s again). A try that fails costs more than it can bring: few of them.
         g_gUpTrying = false;
         g_step = std::min(g_step + 1, kLastStep);
-        g_gUpWait[g_step] = std::clamp(g_gUpWait[g_step] * 2, 240.0, 1800.0);
+        g_gUpWait[g_step] = std::min(g_gUpWait[g_step] * 2, 90.0);
         g_gBadRun = 0;
         Log("60 fps guard: down to %s again, next try in %.0f s", StepName(g_step), g_gUpWait[g_step]);
     } else if (g_step >= 1 && g_gBadRun >= 2 && spare) {
         static double told = -1e9;
         g_gBadRun = 0;
         if (now - told > 60) { told = now; Log("60 fps guard: %.0f %% of frames late, but the graphics card needs only %.1f ms a frame%s: not the effects, they stay", pct, gpu, slow ? " and the game's own work more than a frame has" : ""); }
-    } else if (g_step >= 5 && g_step > g_gFrom && g_gBadRun >= 2 && pct > g_gWorse * 0.6 && (g_step == kLastStep || !(gpu > kGpuFull))) {
-        g_step = g_gFrom;
-        g_gBadRun = 0;
-        g_gHold = now + g_gHoldFor;
-        Log("60 fps guard: still %.0f %% late (%.0f %% before): switching effects off didn't help, back to %s for %.0f minutes", pct, g_gWorse, StepName(g_step), g_gHoldFor / 60);
-        g_gHoldFor = std::min(g_gHoldFor * 2, 2400.0);
-    } else if (g_step < kLastStep && g_gBadRun >= 2 && now >= g_gHold) {
-        static double lastDown = -1e9;
-        if (now - lastDown > 30) { g_gFrom = g_step; g_gWorse = pct; }
-        lastDown = now;
+    } else if (g_step < kLastStep && g_gBadRun >= 2) {
         ++g_step;
         g_gBadRun = 0;
         g_gCleanSince = 0;
@@ -341,11 +313,7 @@ void Report() {
 
 int RideBlurChosen() { return Chosen(); }
 
-bool RideBlurGuardEdgesOff() { return g_step >= 6; }
-bool RideBlurGuardLightingOff() { return g_step >= 5; }
-bool RideBlurGuardGroundOff() { return g_step >= 4; }
 bool RideBlurGuardGrainOff() { return g_step >= 3; }
-bool RideBlurGuardRough() { return g_step >= 2; }
 bool RideBlurGuardCrowd() {
     if (g_step >= 2) return true;
     if (g_step < 1 || Now() - g_rideAt > 45) return false;

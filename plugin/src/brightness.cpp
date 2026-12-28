@@ -904,6 +904,7 @@ void __cdecl DrawAllHook() {
     if (dev && !*(volatile uint8_t*)0x7656E4) { PerfScope ps(kPerfBlur); LightingWorldPass(dev); }   // Realistic Lighting
     LightingTimerMark(3);
     ProfMark(dev, "(rest of the light)");
+    VignetteFrame(photo || !dev || *(volatile uint8_t*)0x7656E4);
     if (photo) PhotoBeforeUi(dev);   // filters: the 3D picture only
     else if (dev && !*(volatile uint8_t*)0x7656E4) { PerfScope ps(kPerfBlur); RideBlurBeforeUi(dev); }   // Speed Blur
     if (dev) PhotoFxSceneEnd(dev);   // Speed Blur's redirect over without a blur: the picture to the game's target

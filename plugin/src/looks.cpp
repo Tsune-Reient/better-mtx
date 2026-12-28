@@ -99,9 +99,9 @@ const struct Sun { const char* level; float at, up, shade; bool overcast; } kSun
 
 static const PlaceLook* Look() {
     // (also behind the start menu, where the game shows a race on one of its tracks: user 2026-12-27, "so it remains consistent")
-    static int last = -1;
-    if (last < 0) {
-        last = 0;
+    static bool filled = false;
+    if (!filled) {
+        filled = true;
         for (PlaceLook& l : kLooks) {
             l.dust = 0.75f; l.mistMost = 0.5f;   // the arenas: only what the bikes stir up
             for (int i = 0; i < 3; ++i) l.mistRgb[i] = l.haze[i];
@@ -112,9 +112,15 @@ static const PlaceLook* Look() {
                 if (!std::strcmp(a.level, l.level)) { l.mist = a.mist * kDenser; l.mistHigh = a.high; l.wind = a.wind; l.dust = a.dust; l.mistMost = std::min(a.most + 0.10f, 0.74f); std::memcpy(l.mistRgb, a.rgb, sizeof a.rgb); l.tall = a.tall * kDenser; l.tallHigh = a.tallHigh; }
         }
     }
-    if (LevelIs(kLooks[last].level)) return &kLooks[last];
-    for (int i = 0; i < (int)std::size(kLooks); ++i) if (LevelIs(kLooks[i].level)) { last = i; return &kLooks[i]; }
-    return nullptr;
+    const uint8_t* sk = *(const uint8_t* const*)0x6D2C28;
+    const uint32_t level = sk ? *(const uint32_t*)(sk + 0x408) : 0;
+    static uint32_t at = 0;   // the level looked up last: every rider draw asks
+    static const PlaceLook* is = nullptr;
+    if (level == at) return is;
+    at = level;
+    is = nullptr;
+    for (const PlaceLook& l : kLooks) if (LevelIs(l.level)) { is = &l; break; }
+    return is;
 }
 const PlaceLook* LookHere() {
     static const PlaceLook* was = nullptr;

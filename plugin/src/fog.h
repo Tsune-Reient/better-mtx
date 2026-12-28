@@ -7,7 +7,7 @@ struct CamView;
 // look fitting if it has one naturally, or on the ground when they are crossed by the bike"): mist over swamps and under trees, blown dust in the
 // desert, and the dust a bike leaves hanging over its way. It lies on the ground wherever that is: the ground's height round the camera is learned
 // from the picture's depth, a few hundred places at a time, into a map that goes with the camera. Bikes part the mist and stir up the dust.
-bool FogOn();                           // the setting, and neither the 60 fps guard nor Classic has it off
+bool FogOn();                           // the setting, and Classic doesn't have it off
 void FogFrame();                        // each frame: what the bikes stir, and the map
 void FogLook(IDirect3DDevice9* d);      // after PhotoFxRelight: looks at the depth of some places
 // For PS_Fog: constants c9..c15 and the two textures. False: nothing to draw here (the plain haze then).

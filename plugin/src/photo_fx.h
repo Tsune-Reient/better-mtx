@@ -114,7 +114,7 @@ bool PhotoFxRelight(IDirect3DDevice9* dev, const RelightParams& p);
 float PhotoFxArena(const float at[3]);   // how much of a floodlight's pool lies there 0..1 (0: no arena)
 bool PhotoFxRiderLit();   // the riders had the sun, its shadows and the pockets place by place in the last picture (PS_SunRider)
 float PhotoFxPocket(const float at[3], const float toSun[3]);   // the light through the leaves there 0..1 (the place's look)
-// lite: drawn at a third of the size instead of half, and the water's reflections looked for in fewer steps (the 60 fps guard's first step).
+// lite: the water's reflections and the beams looked for in fewer steps (the 60 fps guard's first step); never smaller.
 // The place's own light and air from now on (looks.h), null = none.
 struct PlaceLook;
 void PhotoFxLook(const PlaceLook* look);
@@ -133,7 +133,10 @@ int PhotoFxSunProbe(IDirect3DDevice9* dev, const float (*uv)[2], int w, int h, u
 // redirect above: in the Speed Blur's one composite pass, or in place of the plain copy when the frame isn't blurred.
 bool PhotoFxSmoothEdges();
 // Race vignette (vignette.cpp): darkens the 3D picture's sides (photo mode's vignette) and / or its top, strengths 0..1,
-// on the game's target before the HUD. Call after PhotoFxSceneEnd.
+// on the game's target before the HUD. Want: this frame's, before the last pass, which draws it if there is one (Done); else call
+// PhotoFxVignette after PhotoFxSceneEnd.
+void PhotoFxVignetteWant(float sides, float top);
+bool PhotoFxVignetteDone();
 void PhotoFxVignette(IDirect3DDevice9* d, float sides, float top);
 // First person's glass (lens.cpp): fringe at the corners (uv), n specks of xy uv, z radius, w cover.
 void PhotoFxLens(IDirect3DDevice9* d, float fringe, const float* specks, int n);

@@ -25,7 +25,7 @@ Line g_line[kLines];
 unsigned g_use = 0;
 std::vector<TrackVertex> g_v;
 
-const Mark& Nth(const Line& l, size_t back) { return l.m[(l.next + l.m.size() - 1 - back) % l.m.size()]; }   // 0 = the newest
+const Mark& Nth(const Line& l, size_t back) { const size_t n = l.m.size(), k = l.next + n - 1 - back; return l.m[k >= n ? k - n : k]; }   // 0 = the newest
 void Push(Line& l, const Mark& m) {
     if (l.m.size() < l.cap) { l.m.push_back(m); l.next = l.m.size() % l.cap; }
     else { l.m[l.next] = m; l.next = (l.next + 1) % l.cap; }
@@ -89,24 +89,25 @@ int TracksBuild(const CamView& cv, const TrackVertex*& out) {
     for (const Line& l : g_line) {
         const size_t n = l.m.size();
         for (size_t i = l.on && n ? (size_t)-1 : 0; (i == (size_t)-1 || i + 1 < n) && g_v.size() < 30000; ++i) {
-            Mark tip = l.tip;
             const bool last = i == (size_t)-1;
+            Mark tip{};
+            if (last) tip = l.tip;
+            const Mark& b = last ? tip : Nth(l, i);
+            if (!last && !b.joined) continue;
+            const float q[3] = {b.p[0] - cv.pos[0], b.p[1] - cv.pos[1], b.p[2] - cv.pos[2]};
+            const float z = q[0] * cv.fwd[0] + q[1] * cv.fwd[1] + q[2] * cv.fwd[2], x = q[0] * cv.right[0] + q[1] * cv.right[1] + q[2] * cv.right[2];
+            if (z < -40 || z > kFar || std::fabs(x) * k > (z + 60) * cv.tanX * k + 60) continue;   // out of view, as most are after a while
             size_t skip = 1;
             if (!last) {   // far off, several stretches as one
-                const Mark& m = Nth(l, i);
-                const float z = (m.p[0] - cv.pos[0]) * cv.fwd[0] + (m.p[1] - cv.pos[1]) * cv.fwd[1] + (m.p[2] - cv.pos[2]) * cv.fwd[2];
                 const size_t most = z > 3600 ? 5 : z > 1800 ? 3 : 1;
                 while (skip < most && i + skip + 1 < n && Nth(l, i + skip).joined) ++skip;
             }
-            const Mark &b = last ? tip : Nth(l, i), &a = last ? Nth(l, 0) : Nth(l, i + skip);
+            const Mark& a = last ? Nth(l, 0) : Nth(l, i + skip);
             if (last) {   // from the last mark to the wheel
                 const float t[3] = {tip.p[0] - a.p[0], tip.p[1] - a.p[1], tip.p[2] - a.p[2]}, len = std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
                 if (len < 0.5f || len > 90) continue;
                 tip.along = a.along + len;
-            } else if (!b.joined) continue;
-            const float q[3] = {b.p[0] - cv.pos[0], b.p[1] - cv.pos[1], b.p[2] - cv.pos[2]};
-            const float z = q[0] * cv.fwd[0] + q[1] * cv.fwd[1] + q[2] * cv.fwd[2], x = q[0] * cv.right[0] + q[1] * cv.right[1] + q[2] * cv.right[2];
-            if (z < -40 || z > kFar || std::fabs(x) * k > (z + 60) * cv.tanX * k + 60) continue;
+            }
             auto put = [&](const Mark& m, size_t back, float s) {
                 TrackVertex v;
                 // wider than the track: PS_Track finds each pixel's place on it from the ground really seen there, which can be beside

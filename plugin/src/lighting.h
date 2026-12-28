@@ -9,7 +9,7 @@
 //    sky and ground, per pixel; the texture gives the roughness (lighting.cpp, PS_Gloss);
 //  * the world gets one pass over the finished picture: bumps from its own texture, lit by the same sun, with a
 //    highlight and a sheen at flat angles (PhotoFxRelight, PS_Relight).
-bool LightingOn();                                  // the setting, and the 60 fps guard hasn't switched it off
+bool LightingOn();                                  // the setting
 // World begins (after the depth is bound): finds which index buffers belong to which part of the riders and bikes.
 void LightingWorldBegin(IDirect3DDevice9* d);
 // The first draw of player 1's rider or bike this frame: its matrices and the level's light.

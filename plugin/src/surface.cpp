@@ -580,7 +580,6 @@ bool Put(IDirect3DDevice9* d, bool rider, bool close, bool bike = false) {
     ++g_draws;
     return true;
 }
-bool g_worldToo = true;
 float g_fine = 1;       // the closest range's grain and displacement: until the guard's third step, fading over a second
 float g_reach = 1;      // how far the bumps are seen
 float g_level[2][3];   // the level's own light, for the world after a rider
@@ -774,7 +773,7 @@ void SurfaceWorldBegin(IDirect3DDevice9* d) {
     }
     g_askMs = 0;
     const bool want = g_test.on && g_test.surfAB && !g_test.bigAB ? (GetTickCount() / 2000) % 2 != 0 : g_test.on && g_test.surface >= 0 ? g_test.surface > 0 : g_cfg.surfaceDetail;
-    g_on = d && want && !g_failed && LightingOn() && !TestOff(kOffSurface) && (PhotoActive() || !RideBlurGuardLightingOff());
+    g_on = d && want && !g_failed && LightingOn() && !TestOff(kOffSurface);
     if (d) Sweep();   // (also while it is off: the last track's textures must go)
     const DWORD gap = g_gap;
     if (d && !g_cfg.surfaceDetail) Drain();
@@ -804,7 +803,6 @@ void SurfaceWorldBegin(IDirect3DDevice9* d) {
         }
     }
     if (!g_on) return;
-    g_worldToo = PhotoActive() || !RideBlurGuardGroundOff();   // riders and bikes keep theirs: few pixels, and the first thing one looks at
     if (g_dev != d) {
         SurfaceRelease();
         static const DWORD* const kCode[kShaders] = {kPsSurf1, kPsSurf2, kPsSurf3, kPsSurf4, kPsSurf1C, kPsSurf2C, kPsSurf3C, kPsSurf4C, kPsSurfR1, kPsSurfR2, kPsSurfB1, kPsSurfB2, kPsSurf1L, kPsSurf2L, kPsSurf3L, kPsSurf4L};
@@ -831,20 +829,7 @@ int g_why[6];   // background test: what became of the world's draws (none, far,
 // How far the world's bumps and shine go: less far when the card is busy, where they are hardly seen, moving there within a second
 float SeenTo() { return 900 + 600 * g_reach; }
 bool SurfaceWorld(IDirect3DDevice9* d, const unsigned char* mesh) {
-    if (g_test.on && (GetTickCount() - g_test.t0) / 1000 > 24) {   // how the game reads its textures
-        static std::map<std::string, int> seen;
-        for (DWORD i = 0; i < 2; ++i) if (IDirect3DTexture9* t = GameTex(i); t && t->GetType() == D3DRTYPE_TEXTURE) {
-            DWORD v[5] = {};
-            static const D3DSAMPLERSTATETYPE k[5] = {D3DSAMP_MINFILTER, D3DSAMP_MIPFILTER, D3DSAMP_MIPMAPLODBIAS, D3DSAMP_MAXANISOTROPY, D3DSAMP_MAXMIPLEVEL};
-            for (int j = 0; j < 5; ++j) d->GetSamplerState(i, k[j], &v[j]);
-            D3DSURFACE_DESC sd{};
-            t->GetLevelDesc(0, &sd);
-            char b[160];
-            sprintf_s(b, "stage %lu min %lu mip %lu bias %.2f aniso %lu top %lu, %ux%u with %lu levels", i, v[0], v[1], *(float*)&v[2], v[3], v[4], sd.Width, sd.Height, t->GetLevelCount());
-            if (!seen[b]++ && seen.size() < 60) Log("filter test: %s", b);
-        }
-    }
-    if (!g_on || !g_worldToo || !mesh) { ++g_why[0]; return false; }
+    if (!g_on || !mesh) { ++g_why[0]; return false; }
     static int told = 0;
     if (g_test.on && told < 12 && (GetTickCount() - g_test.t0) / 1000 > 22) { const float* s = (const float*)(mesh + 4); ++told; Log("surface test: mesh %.0f %.0f %.0f r %.0f, camera %.0f %.0f %.0f, ready %d, flags %X", s[0], s[1], s[2], s[3], g_cam[0], g_cam[1], g_cam[2], g_ready, *(const unsigned*)mesh); }
     bool close = false;

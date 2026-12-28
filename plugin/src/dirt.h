@@ -4,7 +4,7 @@
 // Extra Dirt ([Display] ExtraDirt, 1.6; user 2026-12-26: "more particles"): clods and dust thrown up by player 1's rear wheel
 // and by landings, on top of the game's own dust. Drawn into the particle layer (photo_fx.h), so the Speed Blur treats
 // them as it does the game's.
-bool DirtOn();                          // the setting, and the 60 fps guard hasn't switched it off
+bool DirtOn();                          // the setting
 void DirtFrame(IDirect3DDevice9* d);    // the world is drawn and its depth still bound: move and draw them
 int DirtTakeoffs(unsigned long* at);   // tests: how many so far, and when the last one was (GetTickCount)
 void DirtLook(IDirect3DDevice9* d);     // after PhotoFxRelight: the ground's colour under the bike, for the dirt it throws
