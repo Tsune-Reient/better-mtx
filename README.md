@@ -24,7 +24,7 @@
 > Open PowerShell where you downloaded it and run `Get-FileHash .\BetterMTX-1.6.0.zip`. If the hash it prints matches the one above, it's the same file, whether you got it from here or from ModDB.
 
 > [!NOTE]
-> **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal, with no detections at all. If yours flags it anyway, it's a **false positive**. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
+> **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal. Scanned on its own, the setup (`BetterMTX-Setup.exe`) is still flagged by one engine, SecureAge, and I'm reporting that to them as a **false positive**. If yours complains too, it's most likely for the same reasons. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
 >
 > - Earlier releases did get flagged by a few vendors. For 1.5.0, Microsoft reviewed both the setup and the plugin (`BetterMTX.asi`) and found them **clean**, and so did Bitdefender for the plugin.
 > - If a file gets blocked or goes missing, update your antivirus, check the hash above, then restore the file from quarantine. **If the hash doesn't match, don't run it** and download it again from here.
