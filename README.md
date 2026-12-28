@@ -189,11 +189,12 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li><b>Lighting:</b> every track, arena and free ride map has been relit from the ground up. Sunlight falls through the leaves in the Redwoods, stone dust hangs in the quarry, and floodlights glow over the arenas. Pick <b>Better</b> for all of it or <b>Classic</b> for the game's own light from 2004. It switches right away, so you can see the difference for yourself</li>
 <li><b>Shadows that belong to the world:</b> trees and buildings now cast real shadows by the sun, and your rider and bike darken and light up part by part as they tear through them</li>
 <li><b>Water:</b> lakes and ponds come alive, mirroring the sky, the shore and the riders in them, while your wheels cut rings and a white wake</li>
-<li><b>Surface Detail:</b> the textures of 2004, reborn. They're sharper, with bumps, roughness and metal of their own, all worked out on your PC from the game's own pictures (mods included). Bikes gleam, and gather mud until you ride through water</li>
+<li><b>Surface Detail:</b> the textures of 2004, reborn. They're sharper, with bumps, roughness and metal of their own, all worked out on your PC from the game's own pictures (mods included). Bikes gleam, and gather mud in the colour of the ground you ride on, until you ride through water</li>
 <li><b>Sun Rays:</b> light streams past whatever stands in front of the sun, and flares across the lens when you look right at it</li>
 <li><b>Ground Fog:</b> mist settles in the hollows of damp places, and dust hangs in the air behind every bike on dry ground</li>
 <li><b>Extra Dirt:</b> dirt flies off the rear wheel, the jumps and the landings, water splashes, and soft exhaust smoke trails from each bike's own silencer</li>
 <li><b>Wheel tracks:</b> every lap leaves its mark in dirt, mud, sand, snow and grass</li>
+<li><b>Ruts:</b> the ground gives way now. Wheels dig real grooves that your bike sinks into, and corners, slides, landings, donuts and burnouts dig them deeper. Everyone in the race cuts up the same track, so the popular line gets deeper lap after lap: 8 inches and more in soft, damp dirt, less in dry soil, and none on metal, planks, cement or bare rock. They come with Extra Dirt (not in split screen), and <code>Ruts=0</code> in <code>BetterMTX.ini</code> turns off just the ruts</li>
 <li><b>Speed Blur:</b> from Off to 10, the world streaks past with your speed while your rider and bike stay sharp, the way modern racing games do it. The ground beside you blurs the most and the distance hardly at all, and it looks the same at any frame rate</li>
 <li><b>Soft Shadows:</b> the rider's shadow gets a soft edge instead of the original blocky, stepped one</li>
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
@@ -462,7 +463,7 @@ plugin/            CMake project (Visual Studio 18 2026, Win32)
     lighting.*       Realistic Lighting and the shine on bikes and riders; looks.* the light and air of each place
     sun.*            Sun Rays and lens flares; sun_map.* the world's shadows; canopy.h light through leaves; lamps.* arena lights
     surface.*        Surface Detail; surface_maps.h its bumps and metal; upscale.h sharper textures; map_cache.* keeps both on disk
-    water.*          reflections, rings and wake; tracks.* wheel tracks; dirt.* Extra Dirt and exhaust; fog.* Ground Fog
+    water.*          reflections, rings and wake; tracks.* wheel tracks; ruts.* the grooves bikes sink into; dirt.* Extra Dirt and exhaust; fog.* Ground Fog
     vignette.*       the race vignette (Sides / Top / Both)
     shaders/         photo.hlsl and the compiled photo_shaders.h (tools/build_shaders.ps1)
     test.*           background test mode (hidden window, no sound; plugin/test/bgtest.ps1)

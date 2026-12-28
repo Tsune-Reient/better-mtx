@@ -91,6 +91,10 @@ What it does
   wheels in the air, and burst out where you land, in the colour of the ground under you; the other riders throw it too.
   In water it splashes instead. Soft exhaust smoke comes out of each bike's own silencer. Wheels leave their tracks in dirt, mud, sand, snow and grass
   (Effects > Extra Dirt: On / Off, on by default).
+* Ruts: the wheels dig real grooves into dirt, sand, snow and grass, and the bikes and riders go down into them. They come from riding, and deeper ones from corners,
+  slides, landings, donuts and spinning the wheel on the spot. Every rider digs the same ground, so the line everybody takes gets deeper lap after lap (8 inches and more in
+  soft, damp dirt). How deep goes by your speed, how often the line was ridden and the soil: pale, dry ground gets shallower and lighter ruts than dark, damp ground, and
+  metal, planks, rails, cement and bare rock (the quarry) get none. You see them far down the track, and they stay until you leave it or the race starts again. Part of Extra Dirt; off with Ruts=0 under [Display] in BetterMTX.ini. Not in split screen.
 * Soft Shadows: the rider's shadow gets a soft edge instead of the original blocky, stepped one
   (Effects > Soft Shadows: On / Off, on by default).
 * Smooth Edges: anti-aliasing for the 3D world, so the edges of riders, bikes and the track blend instead
@@ -178,7 +182,7 @@ Options > Better MTX > Camera:
 * More Cameras: Select (the change-view button) cycles through five more chase views after the game's
   three: Close, Far, Very Far, High and Low. Off = the game's three views only.
 * Camera Motion: the camera moves a little with the bike: it leans, sinks on landings, falls back on the gas and
-  looks into turns, always smoothly (Off or 1 to 10, 10 by default; 5 is half as much). The first-person view shows your rider's
+  looks into turns, always smoothly (Off or 1 to 10, 6 by default; 10 is the most). The first-person view shows your rider's
   arms and hands on the handlebar now, with a slight colour fringe at the edges of the picture as a real lens has (with Better
   Lighting) and now and then a small speck of mud at the side that the wind takes away in a few seconds (with Extra Dirt).
 
@@ -201,7 +205,7 @@ Install
    fullscreen unless you chose a window or borderless.
 
 Updating from an earlier version: do the same steps. Setup keeps your original backups and
-updates your settings file with the new options, keeping all your choices (new defaults are for new installs; the old file is kept as
+updates your settings file with the new options, keeping your choices (a file from before 1.3 is also kept as
 BetterMTX.ini.v1-backup to .v8-backup).
 
 Better MTX was called "MTX Enhanced" up to 1.2.0. Updating from MTX Enhanced works the same way:
@@ -237,7 +241,7 @@ The 5 console-only songs: God Forbid - Better Days (Instrumental), Misfits - 20 
 Know, The Stooges - Funhouse, Thrice - Artist in the Ambulance.
 
 * At the end of setup, answer y to "Add them now?" and pick the .iso file(s) (Ctrl+click to pick more
-  than one). It takes about half a minute to a minute.
+  than one). It takes about a minute.
 * Did it later, or got another disc since? Just run BetterMTX-Setup.exe again. It asks while there is
   something to add (the songs, better-sounding songs from a PS2 disc, or the PSP race tracks), and keeps
   what you already have: songs are only replaced by better-sounding ones.
@@ -265,7 +269,8 @@ Or change it in the game: Options > Better MTX > Display > Advanced > Window Mod
 Window size: Options > Better MTX > Display > Advanced > Window Size: Fit Screen (as large as fits), 720p, 900p,
 1080p, 1440p, 2160p, or Custom (the size you last dragged the window to). 1080p by default, smaller if your screen is. It changes at once.
 You can also drag the window's edges (the picture keeps its shape) or use the maximize button (the picture
-fills the window, slightly stretched if its shape is different; with FlipPresent=0 it keeps its shape, with black bars).
+fills the window, slightly stretched if its shape is different; with FlipPresent=0, or after a start in fullscreen, it
+keeps its shape, with black bars).
 In BetterMTX.ini: [Display] WindowSize,
 for example WindowSize=1600x900.
 
@@ -375,9 +380,9 @@ Open it with Notepad. 1 = on, 0 = off. Every option is explained inside the file
 Changes take effect the next time you start the game. Delete the file to go back to the defaults.
 
 The file is sorted like this:
-  [Display]      WindowMode, WindowSize, RenderSize (window / full), GameBrightness, UIBrightness, Units (imperial / metric), SmoothEdges (1 = on), RealisticLighting (1 = Better, 0 = Classic), SurfaceDetail (1 = on), SunRays (1 = on), GroundFog (1 = on), ExtraDirt (1 = on), ButtonPrompts (auto / playstation / xbox / keyboard),
+  [Display]      WindowMode, WindowSize, RenderSize (window / full), GameBrightness, UIBrightness, Units (imperial / metric), SmoothEdges (1 = on), RealisticLighting (1 = Better, 0 = Classic), SurfaceDetail (1 = on), SunRays (1 = on), GroundFog (1 = on), ExtraDirt (1 = on), Ruts (1 = on, needs ExtraDirt), ButtonPrompts (auto / playstation / xbox / keyboard),
                  UI4x3 (1 = UI keeps its 4:3 shape on wide screens, 0 = stretched like the original),
-                 SkipIntro (1 = no logo / intro movies at startup)
+                 SkipIntro (1 = no logo / intro movies at startup), FlipPresent (see above), Vignette (0 off, 1 sides, 2 top, 3 both)
   [Camera]       FieldOfView (-10 to +30 degrees added to the riding camera), ExtraCameras (1 = more views), CameraMotion (0 off, 5 normal, 10 twice),
                  SpeedBlurAmount (0 off to 10 full), SoftShadows (0 off, 1 soft, 2 softer)
   [Controls]     every controller: Layout (triggers / xbox / ps2), SplitPlayers (1 = one controller per player, for two
@@ -389,11 +394,11 @@ The file is sorted like this:
                  IdleBuzz (0 = off, default 0.20), GroundRumble (ground, bumps and landings), BrakeGrind
                  (brake feel: Xbox trigger grind, DualShock heavy-motor drag), SwitchHDRumble, SteamHaptics (0-2)
   [Xbox]         ImpulseTriggers on/off, TriggerStrength, EngineOnTriggers, TerrainOnTriggers, LandingKicks
-  [DualShock4]   Lightbar, LightbarColor (RRGGBB), BikeColor, Speaker, SpeakerVolume (0-79),
+  [DualShock4]   Lightbar, LightbarColor (RRGGBB), BikeColor, Speaker, SpeakerVolume (0-79), SpeakerGain,
                  Announcer / MenuSounds / EngineSound levels (0 = not on the speaker)
   [DualSense]    AdaptiveTriggers, Lightbar, LightbarColor, BikeColor, HDHaptics, HapticStrength (0.0-2.0)
                  (the DualSense speaker uses the [DualShock4] Speaker settings)
-  [Discord]      Enable, ApplicationID, ShowTrack (the track name in your status)
+  [Discord]      Enable, ApplicationID, ShowTrack (the track name in your status), SmallIcons
   [PS2Layout]    which of your buttons stands in for each PS2 button when Layout=ps2
 
 Examples:
@@ -427,6 +432,7 @@ Controller notes
   controller. They only run while the game window is in front (a Windows limit).
 * DualShock 3: Windows has no driver of its own. Install DsHidMini (set it to SDL mode) or Sony's
   official driver; in DsHidMini's XInput or DS4Windows modes it works as an Xbox 360 / DualShock 4 pad.
+* Google Stadia: rumble works on a cable, and wirelessly with a driver such as StadiaLink.
 * Xbox 360: fully supported (USB or wireless receiver); it has no trigger motors, so the big motor
   carries the engine, brakes and ground.
 * GameSir, GuliKit, 8BitDo and other wireless controllers: vibration works in the controller's Xbox (XInput)
@@ -453,7 +459,7 @@ Double-click "Uninstall Better MTX.bat" in the game folder.
 This restores MTX.exe, qb.pre and your old controller settings, and removes the plugin,
 settings, the console extras and the "Better MTX Mototrax" shortcuts. winmm.dll and the widescreen fix are left in place because they
 work without Better MTX; delete winmm.dll and the MTXMototraxWidescreenFix files if you don't want them.
-BetterMTX-Setup.exe, BetterMTX-at3.dll, BetterMTX-previous.log, "Uninstall Better MTX.bat", README.txt and LICENSES.txt
+BetterMTX-Setup.exe, BetterMTX-at3.dll, "Uninstall Better MTX.bat", README.txt and LICENSES.txt
 stay too; you can delete them.
 
 
@@ -466,6 +472,9 @@ Problems?
 * Console extras: setup says what it didn't like about the .iso (it must be MTX Mototrax for PS2, Xbox or
   PSP). Music still the PC's? BetterMTX.log has a "console music:" line saying what it found.
 * Look at BetterMTX.log (same folder as BetterMTX.ini) and include it when reporting a problem.
+* More help: the wiki, https://github.com/steb-git/better-mtx/wiki
+* Talk to the developer: the MTX Modding Discord is the best place, for support, controller tests and anything else,
+  https://discord.gg/FN9ebHNBvf . Issues work too: https://github.com/steb-git/better-mtx/issues
 
 Tested with the 2004 retail data, the v0.1 community data and MTX Mototrax PRO 1.0. On modded versions Setup
 finds the menu scripts by their content (it says "a modded version"); anything the plugin
