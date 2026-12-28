@@ -23,8 +23,8 @@
 > [!NOTE]
 > **Is it safe?** Yes! The code is all open for you to read, and every release is scanned on VirusTotal before it goes up. You can check that your download is the exact same file:
 >
-> - **BetterMTX-1.6.0.zip:** [VirusTotal scan](https://www.virustotal.com/gui/file/a7aef1c96a1b1014b462bda88a78cc290c30833accfcd2e0c7666a24ed3ee98a)
-> - **SHA-256:** `A7AEF1C96A1B1014B462BDA88A78CC290C30833ACCFCD2E0C7666A24ED3EE98A`
+> - **BetterMTX-1.6.0.zip:** [VirusTotal scan](https://www.virustotal.com/gui/file/8121d0cee374853764cfb76b7fee653a51b0303647f389ca2a418380bacf5d22)
+> - **SHA-256:** `8121D0CEE374853764CFB76B7FEE653A51B0303647F389CA2A418380BACF5D22`
 
 > [!CAUTION]
 > **If your ZIP doesn't match the hash, don't use it!**
@@ -33,13 +33,13 @@
 >
 > ```powershell
 > cd "$HOME\Downloads"
-> (Get-FileHash .\BetterMTX-1.6.0.zip).Hash -eq "A7AEF1C96A1B1014B462BDA88A78CC290C30833ACCFCD2E0C7666A24ED3EE98A"
+> (Get-FileHash .\BetterMTX-1.6.0.zip).Hash -eq "8121D0CEE374853764CFB76B7FEE653A51B0303647F389CA2A418380BACF5D22"
 > ```
 >
 > **True** means it's the exact same file. **False** means it isn't, so don't use it. If you get a red error instead, PowerShell couldn't find the ZIP: check the folder and the file name. To see the hash itself, run `Get-FileHash .\BetterMTX-1.6.0.zip`.
 
 > [!NOTE]
-> **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal. Scanned on their own, the setup (`BetterMTX-Setup.exe`) is still flagged by APEX (SecureAge's engine), and Skyhigh flagged the plugin (`BetterMTX.asi`) in its first scan. Microsoft flagged both at first, but not anymore. I'm reporting those to them as **false positives**. If yours complains too, it's most likely for the same reasons. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
+> **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal. Scanned on their own, the setup ([`BetterMTX-Setup.exe`](https://www.virustotal.com/gui/file/a71c2096c8cf73aafba06977b58481ca8b08d1573501effed74167f220014747)) is still flagged by APEX (SecureAge's engine), and the plugin ([`BetterMTX.asi`](https://www.virustotal.com/gui/file/9ad191b05eac2ccc2de93da6567655612e0c9444cd0c217bbeb4d7db0e85a81e)) by Skyhigh. Microsoft flagged both at first, but not anymore. I'm reporting those to them as **false positives**. If yours complains too, it's most likely for the same reasons. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
 >
 > - Earlier releases did get flagged by a few vendors. For 1.5.0, Microsoft reviewed both the setup and the plugin (`BetterMTX.asi`) and found them **clean**, and so did Bitdefender for the plugin.
 > - If a file gets blocked or goes missing, update your antivirus, check your ZIP's hash as shown above, then restore the file from quarantine only if it matches.
