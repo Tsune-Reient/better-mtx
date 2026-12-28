@@ -166,6 +166,19 @@ void TestDoStep() {
         CameraSetOverride(&c);
         Log("ruts test: deepest %.2f in at %.0f %.0f %.0f", deep, at[0], at[1], at[2]);
     }
+    if (k == 'W') {   // W N:YAW:DISTANCE:HEIGHT: a rut across the N-th nearest picture on the ground (a painted shadow), seen from there
+        CamPose c;
+        int n = 0;
+        float at[3], yaw = 0, away = 120, up = 70;
+        orbiting = false;
+        std::sscanf(arg, "%d:%f:%f:%f", &n, &yaw, &away, &up);
+        yaw /= 57.29578f;
+        if (RutsAcross(n, at)) {
+            c.pos[0] = at[0] + std::sin(yaw) * away; c.pos[1] = at[1] + up; c.pos[2] = at[2] - std::cos(yaw) * away;
+            c.yaw = yaw; c.pitch = -std::atan2(up, away); c.hfov = 72;
+            CameraSetOverride(&c);
+        }
+    }
     if (k == 'c') CameraSetRideIndex(std::atoi(arg));
     if (k == 'q') g_test.guardStep = std::atoi(arg);   // qN: the 60 fps guard held at that step
     if (k == 'm') g_test.mud = (float)std::atof(arg);

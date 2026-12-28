@@ -13,6 +13,8 @@ void InstallRuts();                                  // the two places in the ga
 // After the game's own look at the ground under a bike's wheels (terrain.cpp, every bike, every physics step): digs, and lets the wheels down.
 // back: what was taken off each wheel's change of compression (m), for the vibration, which shouldn't feel a rut's rounding.
 void RutsBike(uintptr_t bp, float (&back)[2]);
+bool RutsLaid(const unsigned char* mesh);             // a see-through picture lying on the soil: must not write depth
+bool RutsAcross(int n, float (&at)[3]);                // tests: a rut across the n-th nearest of them
 bool RutsDeepest(float (&at)[3], float& deep);         // tests: the deepest place
 bool RutsGround(const float at[3], float (&rgb)[3]);   // the ground's own colour there, unlit, 0..255; false: not known
 float RutsDepth(const float at[3]);                  // inches under the ground there

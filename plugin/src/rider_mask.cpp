@@ -39,6 +39,7 @@
 #include "photo_fx.h"
 #include "photo_mode.h"
 #include "ride_blur.h"
+#include "ruts.h"
 #include "sun.h"
 #include "surface.h"
 #include "test.h"
@@ -718,6 +719,8 @@ HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base,
         DWORD dst = 0, zw = 0, ref = 255;
         bool glow = mesh && !wet && SUCCEEDED(d->GetRenderState(D3DRS_DESTBLEND, &dst)) && (dst == D3DBLEND_ONE || (dst == D3DBLEND_INVSRCALPHA && g_night)) && SUCCEEDED(d->GetRenderState(D3DRS_ZWRITEENABLE, &zw)) && zw;
         if (glow && dst == D3DBLEND_INVSRCALPHA) { d->GetRenderState(D3DRS_ALPHAREF, &ref); glow = ref <= 8; }
+        // painted shadows a little above the soil: their depth closed the ruts under them
+        if (!glow && mesh && !wet && RutsLaid(WaterMeshDrawn()) && SUCCEEDED(d->GetRenderState(D3DRS_ZWRITEENABLE, &zw)) && zw) glow = true;
         if (glow) d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
         const HRESULT hr = g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
         if (glow) d->SetRenderState(D3DRS_ZWRITEENABLE, zw);

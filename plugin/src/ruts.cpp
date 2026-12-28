@@ -88,6 +88,7 @@ std::vector<Mesh> g_meshes;
 bool g_known = false;                  // it is this level's
 const void* g_world[6] = {};
 int g_worldN[6] = {};
+std::unordered_set<const uint8_t*> g_laid;   // see-through pictures lying on the soil: painted shadows, paths over grass (Laid)
 
 struct Wheel { uintptr_t bp = 0; int w = 0; float at[3] = {}, down = 0; bool on = false, touched = false, air = false; DWORD t = 0; };
 Wheel g_wheels[24];
@@ -110,6 +111,7 @@ uint64_t Sum(const WorldScene* s, const int* n) {
 }
 
 void Sort();
+void Laid(const WorldScene (&s)[6], const int (&n)[6]);
 // The solid meshes of the level. Another level: nothing is worn yet.
 void Meshes() {
     bool same = g_known;
@@ -142,6 +144,7 @@ void Meshes() {
         }
     }
     Sort();
+    Laid(s, n);
     Log("ruts: %d meshes of ground and walls, %d triangles (%d without a copy)", (int)g_meshes.size(), tris, without);
 }
 
@@ -182,6 +185,83 @@ void Sort() {
     }
     std::sort(g_refs.begin(), g_refs.end(), [](const Ref& a, const Ref& b) { return a.key < b.key; });
     Judge(area);
+}
+// the level's ground nearest below (or just above) a point
+const Mesh* GroundAt(float x, float y, float z, float below, float above, float& at) {
+    const Mesh* on = nullptr;
+    float best = below;
+    const auto look = [&](const Ref& r) {
+        const float* v[3];
+        const Mesh& q = g_meshes[r.mesh];
+        if (!Corners(q, r.tri, v)) return;
+        const float *a = v[0], *b = v[1], *c = v[2], d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+        if (std::fabs(d) < 1e-4f) return;
+        const float u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d, w = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d;
+        if (u < -1e-3f || w < -1e-3f || u + w > 1.001f) return;
+        const float h = u * a[1] + w * b[1] + (1 - u - w) * c[1];
+        if (y - h < best && h - y < above) { best = y - h; at = h; on = &q; }
+    };
+    const uint64_t key = Key((int)std::floor(x / kBin), (int)std::floor(z / kBin));
+    for (auto r = std::lower_bound(g_refs.begin(), g_refs.end(), key, [](const Ref& a, uint64_t k) { return a.key < k; }); r != g_refs.end() && r->key == key; ++r) look(*r);
+    for (const Ref& r : g_wide) look(r);
+    return on;
+}
+// The game paints shadows as see-through pictures a little above the ground, and they write their depth. A groove under one was closed again by it, with
+// straight edges (user 2026-12-29, Daytona: "the shadow messes up with the rut"). Such meshes are found here once for a level; rider_mask.cpp draws them
+// without writing depth.
+void Laid(const WorldScene (&s)[6], const int (&n)[6]) {
+    LARGE_INTEGER f, t0, t1;
+    QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+    g_laid.clear();
+    int seen = 0;
+    // a shadow: nowhere solid, or dark. (Sponsors' boards and mulch lie on the ground too: no groove shows through those.)
+    std::unordered_map<IDirect3DBaseTexture9*, bool> dark;
+    const auto shadow = [&](const unsigned* mat) {
+        bool adds = false;
+        IDirect3DBaseTexture9* tx = WorldTexture(mat, adds);
+        if (!tx || tx->GetType() != D3DRTYPE_TEXTURE) return false;
+        const auto known = dark.find(tx);
+        if (known != dark.end()) return known->second;
+        SurfacePicture p;
+        double a = 0, lum = 0, solid = 0;
+        if (SurfaceRead((IDirect3DTexture9*)tx, 64, p) && !p.px.empty()) {
+            for (const uint32_t c : p.px) { const double w = (c >> 24) / 255.0; a += w; solid += w > 0.9; lum += w * ((c >> 16 & 255) * 0.30 + (c >> 8 & 255) * 0.59 + (c & 255) * 0.11) / 255; }
+            lum /= std::max(a, 1e-6); a /= p.px.size(); solid /= p.px.size();
+        }
+        const bool is = !adds && a > 0 && (solid < 0.05 || (lum < 0.22 && solid < 0.5));
+        if (g_test.on && g_test.rutLog) Log("ruts: see-through picture of %08X: %dx%d, alpha %.2f, solid %.2f, lum %.2f -> %s", mat[2], p.w, p.h, a, solid, lum, is ? "shadow" : "no");
+        return dark[tx] = is;
+    };
+    for (int i = 0; i < 6; ++i) for (int k = std::max(s[i].solid, 0); k < n[i]; ++k) {
+        const uint8_t* m = s[i].mesh[k];
+        if (!m || !WorldMeshShown(m)) continue;
+        const unsigned* mat = *(const unsigned* const*)(m + 0x14);
+        const int tris = *(const int*)(m + 0xA4);
+        if (!mat || WaterMaterial(mat[2]) || tris <= 0 || !*(const void* const*)(m + 0xA0) || !*(const void* const*)(m + 0xA8)) continue;
+        ++seen;
+        const Mesh q{m};
+        const int step = std::max(1, tris / 60);
+        int all = 0, on = 0;
+        float high = 0;
+        for (int j = 0; j < tris; j += step) {
+            const float* v[3];
+            if (!Corners(q, j, v)) continue;
+            const float ux = v[1][0] - v[0][0], uy = v[1][1] - v[0][1], uz = v[1][2] - v[0][2], wx = v[2][0] - v[0][0], wy = v[2][1] - v[0][1], wz = v[2][2] - v[0][2];
+            const float nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, len = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (!(len > 1e-3f)) continue;
+            ++all;
+            if (std::fabs(ny) < 0.4f * len) continue;
+            const float x = (v[0][0] + v[1][0] + v[2][0]) / 3, y = (v[0][1] + v[1][1] + v[2][1]) / 3, z = (v[0][2] + v[1][2] + v[2][2]) / 3;
+            float at = 0;
+            if (const Mesh* g = GroundAt(x, y, z, 9, 3, at); g && (g->soil || g->named || g->loose)) { ++on; high = std::max(high, y - at); }
+        }
+        // (a long shadow goes on over grass and walls: half of it is enough; plants and fences stand upright)
+        if (!all || on * 2 < all || !shadow(mat)) continue;
+        g_laid.insert(m);
+        if (g_test.on && g_test.rutLog) { const float* b = (const float*)(m + 4); Log("ruts: laid on the ground: material %08X, %d of %d, up to %.1f in above, at %.0f %.0f %.0f r %.0f", mat[2], on, all, high, b[0], b[1], b[2], b[3]); }
+    }
+    QueryPerformanceCounter(&t1);
+    Log("ruts: %d of %d see-through meshes lie on the soil, %.0f ms", (int)g_laid.size(), seen, 1000.0 * (t1.QuadPart - t0.QuadPart) / f.QuadPart);
 }
 // Which textures are soil, once for the level (user 2026-12-28: "rutting happens on non-soil surfaces (eg: ramps, metal, traintracks)"). The game names
 // little of its ground, so the picture says it: a level's soil is a few pictures over much ground, in the colours of earth, sand and grass. Planks, sheets
@@ -964,6 +1044,42 @@ bool RutsDeepest(float (&at)[3], float& deep) {
     return deep > 0;
 }
 
+bool RutsLaid(const unsigned char* mesh) { return !g_laid.empty() && mesh && !g_test.noLaid && RutsOn() && g_laid.count(mesh); }
+
+// tests: a rut worn right across the n-th nearest picture that lies on the ground
+bool RutsAcross(int n, float (&at)[3]) {
+    CamView cv;
+    if (!CameraView(cv)) return false;
+    Meshes();
+    std::vector<std::pair<float, const uint8_t*>> l;
+    for (const uint8_t* m : g_laid) { const float* b = (const float*)(m + 4); l.push_back({std::hypot(b[0] - cv.pos[0], b[2] - cv.pos[2]), m}); }
+    std::sort(l.begin(), l.end());
+    if (n < 0 || n >= (int)l.size()) return false;
+    const Mesh q{l[n].second};
+    float most = 0, dx = 1, dz = 0;
+    for (int i = 0, k = *(const int*)(q.m + 0xA4); i < k; ++i) {   // through the middle of its largest triangle, across that one's longest side
+        const float* v[3];
+        if (!Corners(q, i, v)) continue;
+        const float area = std::fabs((v[1][0] - v[0][0]) * (v[2][2] - v[0][2]) - (v[1][2] - v[0][2]) * (v[2][0] - v[0][0]));
+        if (area <= most) continue;
+        most = area;
+        float side = 0;
+        for (int a = 0; a < 3; ++a) { const float *p = v[a], *r = v[(a + 1) % 3], sx = r[0] - p[0], sz = r[2] - p[2], len = std::hypot(sx, sz); if (len > side) { side = len; dx = -sz / len; dz = sx / len; } }
+        for (int a = 0; a < 3; ++a) at[a] = (v[0][a] + v[1][a] + v[2][a]) / 3;
+    }
+    float last[3] = {}, y = at[1];
+    bool have = false;
+    for (int i = -40; i <= 40; ++i) {
+        float p[3] = {at[0] + dx * i * 6, 0, at[2] + dz * i * 6};
+        if (!GroundAt(p[0], have ? y : at[1], p[2], 60, 60, y)) { have = false; continue; }
+        p[1] = y;
+        if (have) Wear(last, p, 8, 8, 0);
+        std::copy(p, p + 3, last); have = true;
+    }
+    Log("ruts test: across %08X at %.0f %.0f %.0f, along %.2f %.2f", (*(const unsigned* const*)(q.m + 0x14))[2], at[0], at[1], at[2], dx, dz);
+    return true;
+}
+
 // the ground's own colour there, without light or shadow, 0..255 (dirt.cpp: the mud)
 bool RutsGround(const float at[3], float (&rgb)[3]) {
     const int i = (int)std::floor(at[0] / kCell), j = (int)std::floor(at[2] / kCell), n = g_tiles.empty() ? -1 : Find(Cell(i), Cell(j), at[1], false);
@@ -979,6 +1095,7 @@ float RutsDepth(const float at[3]) { return g_tiles.empty() ? 0 : At(at); }
 
 void RutsClear() {
     g_meshes.clear();   // they may be gone
+    g_laid.clear();
     g_known = false;
     if (g_tiles.empty()) return;
     g_tiles.clear();
