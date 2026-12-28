@@ -78,6 +78,7 @@ void TestRead() {
         else if (!std::strncmp(p, "skipintro", 9)) g_test.skipIntro = true;
         else if (!std::strncmp(p, "ruts=", 5)) g_test.ruts = std::atoi(p + 5);
         else if (!std::strncmp(p, "rutsink=", 8)) g_test.rutSink = (float)std::atof(p + 8);
+        else if (!std::strncmp(p, "rutcap=", 7)) g_test.rutCap = std::atoi(p + 7);
         else if (!std::strcmp(p, "rutlog")) g_test.rutLog = true;
         else if (!std::strcmp(p, "grounds")) g_test.grounds = true;
         else if (!std::strncmp(p, "gas=", 4)) g_test.gasScale = (float)std::atof(p + 4);

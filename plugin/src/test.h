@@ -30,6 +30,7 @@ struct TestMode {
     int ruts = -1;        // ruts=0/1 instead of the ini's (ruts.cpp)
     float rutSink = -1;   // rutsink=F: the wheels F inches down everywhere, whatever is dug
     bool grounds = false; // grounds: every texture one can stand on in this level, as pictures and a list in the test photos (ruts.cpp)
+    int rutCap = 0;       // rutcap=N: room for only N points of grooves (what doesn't fit?)
     bool rutLog = false;  // rutlog: the player's wheels and ruts twice a second
     float holdRt = 0;     // right trigger held by the virtual controller (0..1; gas), set by tests
     DWORD startUntil = 0; // GetTickCount: Start held until then (a tap), set by tests

@@ -414,6 +414,7 @@ void TestMapperStep() {
 
 // ---- the pointer --------------------------------------------------------------------------------------------
 bool g_visible = false, g_inMenu = false;
+DWORD g_polledAt = 0;
 float g_u = 0, g_v = 0;                 // the pointer in the picture, 0..1
 uint32_t g_target = 0, g_selected = 0;  // item to select (for the script); item the mouse selected last
 uint32_t g_targetRow = 0;               // ...and the row it is in, on the on-screen keyboard
@@ -617,7 +618,8 @@ HCURSOR MousePointer() {
     return cur;
 }
 
-bool MouseInMenu() { return g_inMenu && g_visible; }
+// (g_polledAt: a loading screen stops the game's frames with the menu still "open")
+bool MouseInMenu() { return g_inMenu && g_visible && GetTickCount() - g_polledAt < 250; }
 uint32_t MouseMenuPad() { return g_now; }
 
 bool __cdecl MTXE_MouseTarget(void* /*params*/, void* script) {
@@ -633,6 +635,7 @@ bool __cdecl MTXE_MouseTarget(void* /*params*/, void* script) {
 bool __cdecl MTXE_MouseFocused(void* /*params*/, void* /*script*/) { g_focused = true; return true; }
 
 void MousePoll() {
+    g_polledAt = GetTickCount();
     if (*g_test.script) TestDoStep();
     if (g_test.menuAt > 0) TestMenuStep();
     if (g_test.mouseAt > 0) g_test.typing ? TestTypingStep() : g_test.mapper ? TestMapperStep() : g_test.cheats ? TestCheatsStep() : g_test.riders ? TestRidersStep() : TestMouseStep();

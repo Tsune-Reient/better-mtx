@@ -94,7 +94,7 @@ What it does
 * Ruts: the wheels dig real grooves into dirt, sand, snow and grass, and the bikes and riders go down into them. They come from riding, and deeper ones from corners,
   slides, landings, donuts and spinning the wheel on the spot. Every rider digs the same ground, so the line everybody takes gets deeper lap after lap (8 inches and more in
   soft, damp dirt). How deep goes by your speed, how often the line was ridden and the soil: pale, dry ground gets shallower and lighter ruts than dark, damp ground, and
-  metal, planks, rails, cement and bare rock (the quarry) get none. You see them far down the track, and they stay until you leave it or the race starts again. Part of Extra Dirt; off with Ruts=0 under [Display] in BetterMTX.ini. Not in split screen.
+  metal, planks, rails, cement and bare rock (the quarry) get none. The soil they throw out piles up beside them, most of it on the outside of a turn, and you feel it when you cross it. You see them far down the track, and they stay until you leave it or the race starts again. Part of Extra Dirt; off with Ruts=0 under [Display] in BetterMTX.ini. Not in split screen.
 * Soft Shadows: the rider's shadow gets a soft edge instead of the original blocky, stepped one
   (Effects > Soft Shadows: On / Off, on by default).
 * Smooth Edges: anti-aliasing for the 3D world, so the edges of riders, bikes and the track blend instead

@@ -1042,19 +1042,19 @@ float4 PS_Track(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD
 
 // Ruts (ruts.cpp): the worn ground's own shape, in the world. First only its depth, then its light, multiplied onto the ground's colours.
 float4 cRutVp[4] : register(c0);   // world -> picture
-float4 cRutHow : register(c4);     // x 0 the ground as it was, 1 as it is; y inches from the camera to which it is worn, z 1 / over how many it gets flatter, w part of the way moved to the camera
+float4 cRutHow : register(c4);     // x 0 the ground as it was, 1 with its grooves, 2 with the soil piled up beside them too; y inches from the camera to which it is worn, z 1 / over how many it gets flatter, w part of the way moved to the camera
 float4 cRutCam : register(c5);
 struct RutOut { float4 pos : POSITION; float4 a : TEXCOORD0; float4 w : TEXCOORD1; float2 d : TEXCOORD2; };
 RutOut VS_Rut(float4 p : POSITION, float4 s : TEXCOORD0, float4 c : COLOR0) {   // s: how far it is up or down, its slopes along x and z, its wall's shadow; c.r: damp
     RutOut o;
     float far = distance(p.xyz, cRutCam.xyz), k = saturate((cRutHow.y - far) * cRutHow.z), seen = saturate((cRutCam.w - far) * 0.0011);
-    float4 w = float4(p.x, p.y + min(s.x + 0.05, 0.0) * k * cRutHow.x, p.z, 1.0);
+    float4 w = float4(p.x, p.y + (min(s.x + 0.05, 0.0) * min(cRutHow.x, 1.0) + max(s.x - 0.05, 0.0) * saturate(cRutHow.x - 1.0)) * k, p.z, 1.0);
     w.xyz += (cRutCam.xyz - w.xyz) * cRutHow.w;
     o.pos = float4(dot(cRutVp[0], w), dot(cRutVp[1], w), dot(cRutVp[2], w), dot(cRutVp[3], w));
-    // its light stays where the hole itself has gone flat (user 2026-12-28: "i cant see them from afar"). Dry ground's ruts are paler.
-    float damp = (0.62 + 0.38 * c.r) * (1.0 + 0.45 * saturate(far * 0.0004 - 0.3));   // (a little stronger far off, where they are thin)
-    o.a = float4(saturate(abs(s.x) * 1.6 - 0.08) * seen, s.yz, (0.55 * (1.0 - exp(min(s.x, 0.0) * 0.26)) - saturate(s.x) * 0.10) * damp);   // worked out here: in the pixels its zeros stand in teeth
-    o.w = float4(w.xyz, saturate(abs(s.x) * 0.6) * saturate(1.6 - far * 0.0008));   // (clods only as far as they are larger than a pixel)
+    // its light stays where the hole itself has gone flat (user 2026-12-28: "i cant see them from afar"). Dry ground's ruts are shallower, not paler: that took their depth away (user 2026-12-28).
+    float damp = (0.94 + 0.06 * c.r) * (1.0 + 0.45 * saturate(far * 0.0004 - 0.3));   // (a little stronger far off, where they are thin)
+    o.a = float4(saturate(abs(s.x) * 1.6 - 0.08) * seen, s.yz, (0.62 * (1.0 - exp(min(s.x, 0.0) * 0.34)) - saturate(s.x) * 0.12) * damp);   // worked out here: in the pixels its zeros stand in teeth
+    o.w = float4(w.xyz, saturate(abs(s.x) * 0.6) * (s.x > 0.0 ? 1.0 : 0.5) * saturate(1.6 - far * 0.0008));   // (clods only as far as they are larger than a pixel)
     o.d = float2(s.w * damp, saturate(-s.x * 0.22) * c.r);
     return o;
 }float4 PS_RutNone(float4 a : TEXCOORD0) : COLOR { return 0.0; }
@@ -1069,14 +1069,15 @@ float4 PS_Rut(float4 a : TEXCOORD0, float4 w : TEXCOORD1, float2 d : TEXCOORD2) 
     // clods and crumbs, where it is worn
     float2 at = fmod(w.xz, 4096.0);
     float big = RutNoise(at * 0.42), small_ = RutNoise(at * 1.15 + 7.0), c = big * 0.6 + small_ * 0.6;
-    float2 g = a.yz + float2(big + small_, big - small_) * 0.42 * w.w;
+    float2 g = a.yz + float2(big + small_, big - small_) * 0.40 * w.w;
     float3 N = normalize(float3(-g.x, 1.0, -g.y));
-    float lit = (dot(N, cRutSun.xyz) - cRutSun.y) * 1.25 + c * 0.34 * w.w;
+    // the light says the shape, the clods only roughen it (user 2026-12-28: "i like how the first rut attempt was shaded ... so we can see depth")
+    float lit = (dot(N, cRutSun.xyz) - cRutSun.y) * 1.45 + c * 0.18 * w.w;
     lit -= a.w;                                                  // less sky the deeper it is
-    lit -= saturate(d.x + c * 0.5 * d.x) * 0.55 * cRutSun.w;     // the wall between it and the sun
+    lit -= saturate(d.x + c * 0.2 * d.x) * 0.60 * cRutSun.w;     // the wall between it and the sun
     lit = lit < 0.0 ? -0.80 * (1.0 - exp(lit / 0.80)) : min(lit, 0.60);
     float3 damp = lerp(1.0, float3(0.86, 0.80, 0.76), d.y);      // fresh soil from below is dark and damp
-    return float4(0.5 * lerp(1.0, max(1.0 + lit, 0.05) * damp, a.x), 1.0);
+    return float4(0.5 * lerp(1.0, pow(max(1.0 + lit, 0.05), float3(0.90, 1.0, 1.10)) * damp, a.x), 1.0);
 }
 // The white water behind a wheel (tracks.cpp WakeBuild), on the water: foam in the middle that breaks up, and the two edges of the wave.
 float4 PS_Wake(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD2, float2 vpos : VPOS) : COLOR {

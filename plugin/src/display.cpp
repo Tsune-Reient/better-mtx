@@ -203,7 +203,8 @@ void PaintBars(const RECT& c, const RECT& d) {
 }
 
 // The game hides the cursor once (ShowCursor(FALSE) at 0x5B8E8F, its only call) and never reads the mouse. Windowed:
-// the pointer is always shown (title bar, frame, other programs; user 2026-12-19). Borderless and fullscreen: hidden.
+// the pointer is shown on the title bar and the frame, and over the picture only in the menus while the mouse is used, as in borderless and fullscreen
+// (user 2026-12-28: "hide the mouse in game and loading"), or while another program is in front.
 // Focus: the game's WM_ACTIVATE handler (0x460E41) stops the game on WA_INACTIVE ([0x6D2A92] = 0) and only starts it
 // again on a later WA_ACTIVE. A mode or size change can take the focus away for a moment without giving it back
 // through WM_ACTIVATE: the picture froze until alt-tab (user 2026-12-19). 250 ms after losing the focus, a window
@@ -271,8 +272,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_SETCURSOR && (HWND)wp == hwnd && inWindow) {
-        const bool pointer = windowed || MouseInMenu();   // borderless: in the menus, while the mouse is used (1.6)
-        ShowPointer(pointer);
+        const bool pointer = MouseInMenu() || (windowed && !KeysFront());
+        ShowPointer(windowed || pointer);
         if (LOWORD(lp) != HTCLIENT) return DefWindowProcA(hwnd, msg, wp, lp);   // arrow / resize cursors on the frame
         SetCursor(pointer ? MousePointer() : nullptr);         // the game's class has no cursor
         return TRUE;
@@ -642,6 +643,14 @@ HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HW
     if (g_mode == Mode::Borderless && !g_test.on) {   // the pointer comes and goes without the mouse moving (controller used)
         static bool was = false;
         if (const bool now = MouseInMenu(); now != was) { was = now; ShowPointer(now); if (now) SetCursor(MousePointer()); }
+    } else if (g_mode == Mode::Windowed && g_hwnd) {
+        static bool was = true;
+        if (const bool now = MouseInMenu(); now != was && (KeysFront() || g_test.on)) {
+            was = now;
+            if (g_test.on) Log("mouse test: pointer %s", now ? "shown" : "hidden");
+            POINT p; RECT c;
+            if (!g_test.on && GetCursorPos(&p) && WindowFromPoint(p) == g_hwnd && ScreenToClient(g_hwnd, &p) && GetClientRect(g_hwnd, &c) && PtInRect(&c, p)) SetCursor(now ? MousePointer() : nullptr);
+        }
     }
 
     if (g_secondReset > 0 && !IsIconic(g_hwnd) && --g_secondReset == 0 && (g_mode != Mode::Fullscreen || g_entering)) {   // see g_secondReset, g_entering (minimized: when it is back)
