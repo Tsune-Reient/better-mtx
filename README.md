@@ -18,15 +18,15 @@
 > [!NOTE]
 > **Is it safe?** Yes! The code is all open for you to read, and every release is scanned on VirusTotal before it goes up. You can check that your download is the exact same file:
 >
-> - **BetterMTX-1.5.0.zip:** [VirusTotal scan](https://www.virustotal.com/gui/file/0a15fee244e1d0e2445eac59b68da1cc405ee60daaa8468ffc86f26294015f8f)
-> - **SHA-256:** `0A15FEE244E1D0E2445EAC59B68DA1CC405EE60DAAA8468FFC86F26294015F8F`
+> - **BetterMTX-1.6.0.zip:** [VirusTotal scan](https://www.virustotal.com/gui/file/c221cb9422fb514fd14db653f74cd488487be759e5585b8487591d2070fd3601)
+> - **SHA-256:** `C221CB9422FB514FD14DB653F74CD488487BE759E5585B8487591D2070FD3601`
 >
-> Open PowerShell where you downloaded it and run `Get-FileHash .\BetterMTX-1.5.0.zip`. If the hash it prints matches the one above, it's the same file, whether you got it from here or from ModDB.
+> Open PowerShell where you downloaded it and run `Get-FileHash .\BetterMTX-1.6.0.zip`. If the hash it prints matches the one above, it's the same file, whether you got it from here or from ModDB.
 
-> [!WARNING]
-> **Your antivirus might flag this release.** A few vendors on VirusTotal still do, and it's a **false positive**. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
+> [!NOTE]
+> **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal, with no detections at all. If yours flags it anyway, it's a **false positive**. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
 >
-> - Microsoft has reviewed both the setup and the plugin (`BetterMTX.asi`) and found them **clean**, and so did Bitdefender for the plugin. I report the remaining detections to their vendors too, but they can take a few days to clear.
+> - Earlier releases did get flagged by a few vendors. For 1.5.0, Microsoft reviewed both the setup and the plugin (`BetterMTX.asi`) and found them **clean**, and so did Bitdefender for the plugin.
 > - If a file gets blocked or goes missing, update your antivirus, check the hash above, then restore the file from quarantine. **If the hash doesn't match, don't run it** and download it again from here.
 
 Better MTX is a fan-made mod that **OVERHAULS** **MTX Mototrax** (the 2004 Retail PC release by Beenox, Aspyr) up to speed on today's PCs with several quality-of-life features that further enhances your gameplay experience. All it takes is a simple installation, plug in just about any controller and you're good to go. You'll begin to see the right buttons on screen, feel the bike through your hands with advanced haptics and speakers, play in a proper window, and the menus won't get stretched on a wide screen. There's even a settings menu built right into the game.
