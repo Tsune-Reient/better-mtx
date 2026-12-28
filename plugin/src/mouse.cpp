@@ -30,6 +30,7 @@
 #include "patches.h"
 #include "photo_engine.h"
 #include "photo_mode.h"
+#include "ruts.h"
 #include "test.h"
 
 namespace {
@@ -141,6 +142,9 @@ void TestDoStep() {
                                                      {'a', VBTN_A}, {'b', VBTN_B}, {'x', VBTN_X}, {'y', VBTN_Y}};
     for (const auto& q : kKeys) if (q.k == k) { g_test.extraButtons = 1u << q.b; until = GetTickCount() + 110; }
     if (k == 'G' || k == 'g') g_test.holdRt = k == 'G' ? 1.0f : 0.0f;
+    if (k == 'f') g_test.holdRt = (float)std::atof(arg);
+    if (k == 'j') g_test.holdLt = (float)std::atof(arg);
+    if (k == 't') g_test.holdLx = (float)std::atof(arg);
     if (k == 'p') { static char name[80]; strcpy_s(name, *arg ? arg : "do"); TestPhotoFolder(); g_test.shot = name; g_test.uiDump = true; }
     if (k == '!') EngineRunScript(arg);
     if (k == 'o') { orbiting = std::sscanf(arg, "%f:%f:%f", &orbit[0], &orbit[1], &orbit[2]) == 3; if (!orbiting) CameraSetOverride(nullptr); }
@@ -150,6 +154,17 @@ void TestDoStep() {
         orbiting = false;
         if (std::sscanf(arg, "%f:%f:%f:%f:%f", &c.pos[0], &c.pos[1], &c.pos[2], &yaw, &pitch) >= 4) { c.yaw = yaw / 57.29578f; c.pitch = pitch / 57.29578f; c.hfov = 72; CameraSetOverride(&c); }
         else CameraSetOverride(nullptr);
+    }
+    if (float at[3], deep; k == 'D' && RutsDeepest(at, deep)) {   // D YAW:DISTANCE:HEIGHT: the deepest rut from there
+        CamPose c;
+        float yaw = 0, away = 80, up = 40;
+        orbiting = false;
+        std::sscanf(arg, "%f:%f:%f", &yaw, &away, &up);
+        yaw /= 57.29578f;
+        c.pos[0] = at[0] + std::sin(yaw) * away; c.pos[1] = at[1] + up; c.pos[2] = at[2] - std::cos(yaw) * away;
+        c.yaw = yaw; c.pitch = -std::atan2(up, away); c.hfov = 72;
+        CameraSetOverride(&c);
+        Log("ruts test: deepest %.2f in at %.0f %.0f %.0f", deep, at[0], at[1], at[2]);
     }
     if (k == 'c') CameraSetRideIndex(std::atoi(arg));
     if (k == 'q') g_test.guardStep = std::atoi(arg);   // qN: the 60 fps guard held at that step

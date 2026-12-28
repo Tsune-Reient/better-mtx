@@ -151,7 +151,7 @@ float Mid(std::vector<float>& v, float at = 0.5f) {   // the middle one: a few s
 // cost=: the effects off in turns, 0.7 s each; the frame's and the graphics card's time (middle of what was measured)
 struct Cost { const char* name; unsigned off; std::vector<float> ms, gpu; };
 Cost g_cost[] = {{"all on", 0}, {"no fog", kOffFog}, {"no floodlights", kOffArena}, {"no water", kOffWater}, {"no occlusion", kOffAo}, {"no light pass", kOffLight}, 
-    {"no blur", kOffBlur}, {"no gloss", kOffGloss}, {"no surface", kOffSurface}, {"no clods", kOffClods}, {"old filter", kOffFilter}, {"no edges", kOffEdges}, {"no sun shadows", kOffShade}, {"hard leaves", kOffLeaves}, {"no soft shadow", kOffShadow}, {"no vignette", kOffVig}, {"no dirt", kOffDirt | kOffTracks}, {"no looks", kOffLooks}, {"game alone", ~0u}};
+    {"no blur", kOffBlur}, {"no gloss", kOffGloss}, {"no surface", kOffSurface}, {"no clods", kOffClods}, {"old filter", kOffFilter}, {"no edges", kOffEdges}, {"no sun shadows", kOffShade}, {"hard leaves", kOffLeaves}, {"no soft shadow", kOffShadow}, {"no vignette", kOffVig}, {"no ruts", kOffRuts}, {"no dirt", kOffDirt | kOffTracks}, {"no looks", kOffLooks}, {"game alone", ~0u}};
 int g_costNow = 0;
 bool g_costCount = false;
 void TimerPoll() {
@@ -192,7 +192,7 @@ void LightingCostFrame() {
     if (g_costCount) g_cost[g_costNow].ms.push_back(ms);
     ++frames;
     if (t - from > turn && g_test.costTurn) { Log("cost turn: %s, %d frames before", g_cost[(g_costNow + 1) % (int)std::size(g_cost)].name, frames); frames = 0; }
-    if (t - from > turn) { from = t; do g_costNow = (g_costNow + 1) % (int)std::size(g_cost); while ((g_test.cost & 8) && g_cost[g_costNow].off && !(g_cost[g_costNow].off != ~0u && (g_cost[g_costNow].off & (kOffAo | kOffClods | kOffFilter)))); g_test.off = g_cost[g_costNow].off; }
+    if (t - from > turn) { from = t; do g_costNow = (g_costNow + 1) % (int)std::size(g_cost); while ((g_test.cost & 16) ? g_cost[g_costNow].off && g_cost[g_costNow].off != kOffRuts : (g_test.cost & 8) && g_cost[g_costNow].off && !(g_cost[g_costNow].off != ~0u && (g_cost[g_costNow].off & (kOffAo | kOffClods | kOffFilter)))); g_test.off = g_cost[g_costNow].off; }
     g_costCount = t - from > (turn < 700 ? 100u : 150u);
     if (t - told < (g_test.costFor ? g_test.costFor : g_test.quitAfter - g_test.rideAt - g_test.costFrom - 3) * 1000u) return;
     done = true;
@@ -583,7 +583,11 @@ void LightingWorldPass(IDirect3DDevice9* d) {
     }
     if (!g_on && g_haveLight && DirtOn() && !TestOff(kOffTracks) && !g_test.lightAB && CameraView(cv)) {   // Classic: only the wheels' tracks (they are Extra Dirt's)
         RelightParams p;
-        for (int i = 0; i < 3; ++i) { p.toSun[i] = p.up[i] = i == 1; p.sun[i] = g_light.sun[i]; p.sky[i] = g_light.ambient[i]; }
+        const float* ax[3] = {cv.right, cv.up, cv.fwd};
+        for (int i = 0; i < 3; ++i) {
+            p.toSun[i] = g_light.toSun[0] * ax[i][0] + g_light.toSun[1] * ax[i][1] + g_light.toSun[2] * ax[i][2];
+            p.up[i] = ax[i][1]; p.sun[i] = g_light.sun[i]; p.sky[i] = g_light.ambient[i];
+        }
         p.tanX = cv.tanX;
         CameraClip(p.nearZ, p.farZ);
         p.view = cv;

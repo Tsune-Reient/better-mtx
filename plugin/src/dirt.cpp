@@ -19,6 +19,7 @@
 #include "patches.h"
 #include "photo_mode.h"
 #include "ride_blur.h"
+#include "ruts.h"
 #include "rider_mask.h"
 #include "terrain.h"
 #include "test.h"
@@ -410,10 +411,13 @@ void Cake(Caked& c, const Bike& b, float dt) {
     if (b.landing > 1.5f) m.mud += room * soft * 0.05f * std::min(b.landing / 6.0f, 1.0f);
     // the ground's own colour, a little darker than it lies there; never as pale as dry stone dust
     float g[3];
-    if (b.terrain == g_groundTerrain) std::copy_n(g_ground, 3, g); else for (int i = 0; i < 3; ++i) g[i] = SoilOf(b.terrain).rgb[i];
-    const float lum = std::max(g[0] * 0.3f + g[1] * 0.59f + g[2] * 0.11f, 1.0f), want = std::clamp(lum / 255 * 0.80f, 0.09f, 0.42f);   // (wet and packed: darker than the ground; 0.17 at least was a light brown on dark earth, user 2026-12-27)
+    const bool own = RutsGround(b.rear, g);
+    if (own) {} else if (b.terrain == g_groundTerrain) std::copy_n(g_ground, 3, g); else for (int i = 0; i < 3; ++i) g[i] = SoilOf(b.terrain).rgb[i];
+    const float lum = std::max(g[0] * 0.3f + g[1] * 0.59f + g[2] * 0.11f, 1.0f), want = own ? std::clamp(lum / 255 * 0.60f, 0.08f, 0.32f) : std::clamp(lum / 255 * 0.74f, 0.08f, 0.34f);   // (wet and packed: darker than the ground; 0.17 at least was a light brown on dark earth, user 2026-12-27)
     const float take = m.mud < 0.06f ? 1.0f : std::min(dt * 0.7f, 1.0f);   // the first of it has the colour at once
-    for (int i = 0; i < 3; ++i) m.rgb[i] += (g[i] / lum * want - m.rgb[i]) * take;
+    // What the picture shows of the ground has the light's colour in it, and the mud is lit again: as it was it came out orange on golden ground (user 2026-12-28), and black in the
+    // shade. So the ground's own texture says it, and the picture only where that isn't known
+    for (int i = 0; i < 3; ++i) m.rgb[i] += (std::pow(g[i] / lum, own ? 0.85f : 0.65f) * want - m.rgb[i]) * take;
 }
 int g_landings = -1;
 
@@ -558,6 +562,7 @@ void Move(float dt) {
 
 }  // namespace
 
+bool DirtHardGround() { return HardZero(); }
 bool DirtOn() {
     if (TestOff(kOffDirt)) return false;
     if (g_test.on && g_test.lightAB) return LightingOn();   // all of it on / off in turns
@@ -591,12 +596,17 @@ void DirtFrame(IDirect3DDevice9* d) {
         static int phase = -1;
         const int phaseNow = GameRacePhase();
         bool again = phaseNow < phase;   // the race's laps begin anew
+        bool fresh = away || now != level || again || (gap && far_ > 900);   // the ruts': not after a fall
         // the flight over the track before a race: in the first lap that is all there is to tell a new start by
         static bool flight = false;
-        if (CamView c; CameraView(c)) {
+        if (CamView c; !(g_test.on && (std::strchr(g_test.script, 'v') || std::strchr(g_test.script, 'o') || std::strchr(g_test.script, 'D'))) && CameraView(c)) {
             const bool now2 = std::hypot(c.pos[0] - w._41, c.pos[2] - w._43) > 1500;
             if (now2 && !flight) again = true;
             flight = now2;
+            static DWORD since = 0;   // the camera is only behind for a moment when the rider is put back on the track
+            if (!now2) since = 0;
+            else if (!since) since = GetTickCount() | 1;
+            else if (since != 2 && GetTickCount() - since > 1200) { since = 2; fresh = true; }
         }
         if (g_test.on && phaseNow != phase) Log("dirt test: race phase %d -> %d", phase, phaseNow);
         phase = phaseNow;
@@ -604,10 +614,11 @@ void DirtFrame(IDirect3DDevice9* d) {
             if (g_test.on) Log("dirt test: clean bikes (front end %d, level %08X -> %08X, gap %d, %.0f away)", away, level, now, gap, far_);
             TracksClear(); LightingGroundReset(); CakeClean();
         }
+        if (fresh) RutsClear();
         level = now;
         away = gap = false;
     }
-    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); g_n = g_puffs = g_smoke = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
+    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); RutsClear(); g_n = g_puffs = g_smoke = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
     D3DMATRIX world, view, proj;
     CamView cv;
     const bool bike = LightingBike(world, view, proj);

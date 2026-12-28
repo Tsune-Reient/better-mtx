@@ -447,7 +447,7 @@ bool NearLight() {   // riders in the same light as the player: he himself and w
 
 // The mark's stencil states and the place's light stay on from one rider draw to the next (up to 400 follow each other at a race's start: set
 // and put back for each it was 0.8 ms a frame). Any other draw puts the game's back first.
-const DWORD kMark[] = {TRUE, D3DCMP_ALWAYS, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP, D3DSTENCILOP_KEEP, 1, 0xFF, 0xFF, FALSE};
+const DWORD kMark[] = {TRUE, D3DCMP_ALWAYS, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP, D3DSTENCILOP_KEEP, 1, 0xFF, 0x01, FALSE};   // (the other bits are the ruts')
 DWORD g_was[sizeof(kStates) / sizeof(kStates[0])];
 bool g_held = false;
 bool g_ownDraws = false;   // the arms' own draws (arms.cpp) keep it all
@@ -837,6 +837,13 @@ void RiderMaskWorldEnd(IDirect3DDevice9* d) {
 }
 
 bool RiderMaskReady() { return g_ready; }
+bool RiderMaskOwn(IDirect3DDevice9* d, RiderMaskDraw& draw) {
+    if (!g_marking || !g_realDrawIdx) return false;
+    DropMarks(d);
+    SurfaceDrop(d);
+    draw = g_realDrawIdx;
+    return true;
+}
 
 void RiderPipesFolder(const std::string& folder) {
     g_pipeFile = folder + "\\" BMTX_FILE "-pipes.cache";

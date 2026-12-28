@@ -34,6 +34,7 @@
 #include "keys.h"
 #include "konami.h"
 #include "dirt.h"
+#include "ruts.h"
 #include "test.h"
 #include "photo_mode.h"
 #include "shadows.h"
@@ -564,6 +565,7 @@ void ApplyGamePatches() {
     if (!(g_test.skip & 0x4)) InstallBikeColorHook();
     if (!(g_test.skip & 0x8)) InstallTerrainHook();
     if (!(g_test.skip & 0x100)) InstallWater();
+    if (!(g_test.skip & 0x8)) InstallRuts();
     if (!(g_test.skip & 0x10)) InstallThrottleHook();
     if (!(g_test.skip & 0x20)) InstallUnits();
     if (!(g_test.skip & 0x40)) InstallIntroHook();

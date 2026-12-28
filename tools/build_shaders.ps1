@@ -37,6 +37,7 @@ $entries = @(
     @{ e = 'VS_Track'; p = 'vs_3_0'; v = 'kVsTrack' },
     @{ e = 'PS_Track'; p = 'ps_3_0'; v = 'kPsTrack' },
     @{ e = 'PS_Wake'; p = 'ps_3_0'; v = 'kPsWake' },
+    @{ e = 'VS_Rut'; p = 'vs_3_0'; v = 'kVsRut' }, @{ e = 'PS_RutNone'; p = 'ps_3_0'; v = 'kPsRutNone' }, @{ e = 'PS_Rut'; p = 'ps_3_0'; v = 'kPsRut' },
     @{ e = 'PS_Haze'; p = 'ps_3_0'; v = 'kPsHaze' },
     @{ e = 'PS_AirFog'; p = 'ps_3_0'; v = 'kPsAirFog' }, @{ e = 'PS_AirBeams'; p = 'ps_3_0'; v = 'kPsAirBeams' }, @{ e = 'PS_AirBoth'; p = 'ps_3_0'; v = 'kPsAirBoth' }, @{ e = 'PS_HazeAir'; p = 'ps_3_0'; v = 'kPsHazeAir' }, @{ e = 'PS_AirSoft'; p = 'ps_3_0'; v = 'kPsAirSoft' }, @{ e = 'PS_VelSoft'; p = 'ps_3_0'; v = 'kPsVelSoft' }, @{ e = 'PS_LitStreak'; p = 'ps_3_0'; v = 'kPsLitStreak' }, @{ e = 'PS_DepthProbe'; p = 'ps_3_0'; v = 'kPsDepthProbe' },
     @{ e = 'PS_Arena'; p = 'ps_3_0'; v = 'kPsArena' }, @{ e = 'PS_LampMask'; p = 'ps_3_0'; v = 'kPsLampMask' }, @{ e = 'PS_GlowAdd'; p = 'ps_3_0'; v = 'kPsGlowAdd' },

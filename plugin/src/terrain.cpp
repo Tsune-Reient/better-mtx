@@ -13,6 +13,7 @@
 #include <cstring>
 
 #include "log.h"
+#include "ruts.h"
 #include "test.h"
 
 namespace {
@@ -50,6 +51,8 @@ bool IsPlayerOneBike(uintptr_t bp) {
 void __fastcall ProbeHook(void* bp, void* /*edx*/) {
     g_probe(bp);
     uintptr_t b = (uintptr_t)bp;
+    float rut[2];
+    RutsBike(b, rut);   // every bike
     if (!IsPlayerOneBike(b)) return;
     TestBikeTick(b);   // debug only ([Debug] TracePad / BetterMTX-trace.txt)
 
@@ -72,7 +75,7 @@ void __fastcall ProbeHook(void* bp, void* /*edx*/) {
         bool touching = At<int>(W, 0xBC) <= 0;
         g_acc.touching[w] = touching;
         g_acc.terrain[w] = hit ? At<uint16_t>(W, 0xF2) : -1;
-        float d = std::fabs(At<float>(W, 0xD0));
+        float d = std::fabs(At<float>(W, 0xD0) + rut[w]);
         // The first contact tick jumps from "no ground" (-1 m): that's the landing, not a bump.
         if (hit && touching && g_wasTouching[w] && std::isfinite(d)) g_acc.bump[w] += std::min(d, 0.1f);
         g_wasTouching[w] = hit && touching;

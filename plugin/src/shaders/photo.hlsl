@@ -1040,6 +1040,44 @@ float4 PS_Track(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD
     return o;
 }
 
+// Ruts (ruts.cpp): the worn ground's own shape, in the world. First only its depth, then its light, multiplied onto the ground's colours.
+float4 cRutVp[4] : register(c0);   // world -> picture
+float4 cRutHow : register(c4);     // x 0 the ground as it was, 1 as it is; y inches from the camera to which it is worn, z 1 / over how many it gets flatter, w part of the way moved to the camera
+float4 cRutCam : register(c5);
+struct RutOut { float4 pos : POSITION; float4 a : TEXCOORD0; float4 w : TEXCOORD1; float2 d : TEXCOORD2; };
+RutOut VS_Rut(float4 p : POSITION, float4 s : TEXCOORD0, float4 c : COLOR0) {   // s: how far it is up or down, its slopes along x and z, its wall's shadow; c.r: damp
+    RutOut o;
+    float far = distance(p.xyz, cRutCam.xyz), k = saturate((cRutHow.y - far) * cRutHow.z), seen = saturate((cRutCam.w - far) * 0.0011);
+    float4 w = float4(p.x, p.y + min(s.x + 0.05, 0.0) * k * cRutHow.x, p.z, 1.0);
+    w.xyz += (cRutCam.xyz - w.xyz) * cRutHow.w;
+    o.pos = float4(dot(cRutVp[0], w), dot(cRutVp[1], w), dot(cRutVp[2], w), dot(cRutVp[3], w));
+    // its light stays where the hole itself has gone flat (user 2026-12-28: "i cant see them from afar"). Dry ground's ruts are paler.
+    float damp = (0.62 + 0.38 * c.r) * (1.0 + 0.45 * saturate(far * 0.0004 - 0.3));   // (a little stronger far off, where they are thin)
+    o.a = float4(saturate(abs(s.x) * 1.6 - 0.08) * seen, s.yz, (0.55 * (1.0 - exp(min(s.x, 0.0) * 0.26)) - saturate(s.x) * 0.10) * damp);   // worked out here: in the pixels its zeros stand in teeth
+    o.w = float4(w.xyz, saturate(abs(s.x) * 0.6) * saturate(1.6 - far * 0.0008));   // (clods only as far as they are larger than a pixel)
+    o.d = float2(s.w * damp, saturate(-s.x * 0.22) * c.r);
+    return o;
+}float4 PS_RutNone(float4 a : TEXCOORD0) : COLOR { return 0.0; }
+float4 cRutSun : register(c0);     // to the sun (world); w: how much its shadows count
+float RutNoise(float2 p) {
+    float2 i = floor(p), f = p - i;
+    f *= f * (3.0 - 2.0 * f);
+    float4 h = frac(sin(float4(0.0, 1.0, 57.0, 58.0) + dot(i, float2(1.0, 57.0))) * 437.585);
+    return lerp(lerp(h.x, h.y, f.x), lerp(h.z, h.w, f.x), f.y) - 0.5;
+}
+float4 PS_Rut(float4 a : TEXCOORD0, float4 w : TEXCOORD1, float2 d : TEXCOORD2) : COLOR {   // a: how much of it, slopes, sky lost; w: place, wear; d: shadow, damp
+    // clods and crumbs, where it is worn
+    float2 at = fmod(w.xz, 4096.0);
+    float big = RutNoise(at * 0.42), small_ = RutNoise(at * 1.15 + 7.0), c = big * 0.6 + small_ * 0.6;
+    float2 g = a.yz + float2(big + small_, big - small_) * 0.42 * w.w;
+    float3 N = normalize(float3(-g.x, 1.0, -g.y));
+    float lit = (dot(N, cRutSun.xyz) - cRutSun.y) * 1.25 + c * 0.34 * w.w;
+    lit -= a.w;                                                  // less sky the deeper it is
+    lit -= saturate(d.x + c * 0.5 * d.x) * 0.55 * cRutSun.w;     // the wall between it and the sun
+    lit = lit < 0.0 ? -0.80 * (1.0 - exp(lit / 0.80)) : min(lit, 0.60);
+    float3 damp = lerp(1.0, float3(0.86, 0.80, 0.76), d.y);      // fresh soil from below is dark and damp
+    return float4(0.5 * lerp(1.0, max(1.0 + lit, 0.05) * damp, a.x), 1.0);
+}
 // The white water behind a wheel (tracks.cpp WakeBuild), on the water: foam in the middle that breaks up, and the two edges of the wave.
 float4 PS_Wake(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD2, float2 vpos : VPOS) : COLOR {
     float2 uv = (vpos + 0.5) * cReHalf.zw;
@@ -1351,9 +1389,9 @@ float4 Surf(const int N, const bool rider, const bool close, const bool deep_, c
         float low = saturate(dot(cSfBike[2].xyz, p) + cSfBike[2].w);
         float mud = saturate((cSfMud.w * (0.5 + 0.75 * min(low, 0.72)) - 0.75 + g2.b + 0.6 * g1.b) * 6.0) * saturate(cSfMud.w * 6.0), film = cSfMud.w * 0.4 * low * (1.0 - mud);
         // lumps: light tops, dark gaps, a thin dark edge; turned to the light like the bike's (user 2026-12-27: "it sometimes look very flat when completely covered")
-        float2 sl = (g1.rg * 0.5 + g2.rg) * wide;
+        float2 sl = (g1.rg * 0.15 + g2.rg * 0.5) * wide;
         nn = normalize(nn - cross(dot(g0.xy, sl) * dy - dot(g0.zw, sl) * dx, n) * (inv * mud));
-        o.c = lerp(lerp(o.c, cSfMud.rgb * 0.6, film), cSfMud.rgb * (0.62 + 0.5 * g1.b + g2.b), mud);
+        o.c = lerp(lerp(o.c, cSfMud.rgb * 0.6, film), cSfMud.rgb * (0.75 + 0.5 * saturate(0.15 * g1.b + 0.5 * g2.b)), mud);
         relief = mud;
         s = lerp(s * (1.0 - film), cSfGround.w * (0.5 + 0.5 * g1.b), mud);
         coat *= 1.0 - mud; bare *= 1.0 - mud;
@@ -1364,15 +1402,15 @@ float4 Surf(const int N, const bool rider, const bool close, const bool deep_, c
         // a film of dust round them. Its pattern stands still on the bike; on a wheel it goes by
         // the texture and turns with it (user 2026-12-27: "the mud on wheels dont spin with the wheel").
         float2 at = float2(dot(cSfBike[0].xyz, p) + cSfBike[0].w, dot(cSfBike[1].xyz, p) + cSfBike[1].w) + a0 * cSfUp.w;
-        float3 g1 = tex2D(sSfGrain, at * 0.5).rgb - kFlat, g2 = tex2D(sSfGrain, at * 0.25 + 0.3).rgb - kFlat, g = g1 * 0.35 + g2;
+        float3 g1 = tex2D(sSfGrain, at * 0.5).rgb - kFlat, g2 = tex2D(sSfGrain, at * 0.25 + 0.3).rgb - kFlat, g = g1 * 0.15 + g2 * 0.5;   // (stronger, its lumps were crumbs: user 2026-12-28: "as if it looks like breaded chicken")
         float low = saturate(dot(cSfBike[2].xyz, p) + cSfBike[2].w);
-        float raw = cSfMud.w * (0.5 + 0.75 * low - 0.3 * saturate(1.0 - cSfUp.w) * dot(n, cSfUp.xyz)) - 0.75 + g2.b + 0.6 * g.b;
+        float raw = cSfMud.w * (0.5 + 0.75 * low - 0.3 * saturate(1.0 - cSfUp.w) * dot(n, cSfUp.xyz)) - 0.75 + g2.b + 0.6 * g1.b * 0.35 + 0.6 * g2.b;
         float mud = saturate(raw * 6.0) * saturate(cSfMud.w * 6.0), film = cSfMud.w * (0.15 + 0.3 * low) * (1.0 - mud);
         float3 rise = (g.r * cSfBike[0].xyz + g.g * cSfBike[1].xyz) * 50.0;
         float2 sl = g.rg * (saturate(cSfUp.w) * 1.3 * wide);   // (a wheel's goes by the texture: without this it had no bumps at all)
         nn = normalize(lerp(nn, n, mud) - (rise - n * dot(rise, n) + cross(dot(g0.xy, sl) * dy - dot(g0.zw, sl) * dx, n) * inv) * mud);
         relief = mud;
-        o.c = lerp(lerp(o.c, cSfMud.rgb * 0.6, film), cSfMud.rgb * (0.56 + 1.1 * g.b) * (0.6 + 0.4 * saturate(raw * 2.5)), mud);
+        o.c = lerp(lerp(o.c, cSfMud.rgb * 0.6, film), cSfMud.rgb * (0.75 + 0.5 * saturate(g.b)) * (0.6 + 0.4 * saturate(raw * 2.5)), mud);
         o.h *= 1.0 - mud;
         s = lerp(s * (1.0 - film), cSfGround.w * (0.5 + 0.5 * g1.b), mud);
         coat *= 1.0 - mud; bare *= 1.0 - mud;
@@ -1386,7 +1424,7 @@ float4 Surf(const int N, const bool rider, const bool close, const bool deep_, c
     if (rider) { float brim = saturate(ndv * 5.0); f4 *= brim; fr *= brim; }   // the very last pixel of an edge: lone white dots along the tyres (user 2026-12-27)
     float3 env = cSfSky.rgb * lerp(0.31, 1.3 - 0.4 * ru, saturate(ru * 3.5 + 0.45));
     if (rider) {
-        lit *= clamp(1.0 + tl * (0.75 + 0.6 * relief) + tu * (0.25 + 0.35 * relief), 0.35, 1.75);
+        lit *= clamp(1.0 + tl * 0.75 + tu * (0.25 + 0.35 * relief), 0.35, 1.75);
         if (bike) lit *= 1.0 + o.h * 0.3 * cSfPart.w;
         // under things and low down less of the sky is seen (the engine, the inside of the legs, the wheels' lower half)
         float low = saturate(dot(cSfBike[2].xyz, p) + cSfBike[2].w);

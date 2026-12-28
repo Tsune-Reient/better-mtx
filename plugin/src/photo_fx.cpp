@@ -11,6 +11,7 @@
 #include "photo_fx.h"
 #include "perf.h"
 #include "ride_blur.h"
+#include "ruts.h"
 #include "lighting.h"
 #include "looks.h"
 #include "camera.h"
@@ -257,7 +258,7 @@ IDirect3DSurface9* RiderStencil(IDirect3DDevice9* d) {
     IDirect3DSurface9* ds = nullptr;
     if (!RiderMaskReady() || !g_intzSurf || FAILED(d->GetDepthStencilSurface(&ds)) || !ds) return nullptr;
     if (FAILED(d->SetDepthStencilSurface(g_intzSurf))) { ds->Release(); return nullptr; }
-    static const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_TWOSIDEDSTENCILMODE, FALSE}, {D3DRS_STENCILREF, 1}, {D3DRS_STENCILMASK, 0xFF},
+    static const struct { D3DRENDERSTATETYPE s; DWORD v; } k[] = {{D3DRS_TWOSIDEDSTENCILMODE, FALSE}, {D3DRS_STENCILREF, 1}, {D3DRS_STENCILMASK, 0x01},
         {D3DRS_STENCILWRITEMASK, 0}, {D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP}, {D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP}, {D3DRS_STENCILPASS, D3DSTENCILOP_KEEP},
         {D3DRS_STENCILFUNC, D3DCMP_NOTEQUAL}, {D3DRS_STENCILENABLE, TRUE}};
     for (const auto& e : k) d->SetRenderState(e.s, e.v);
@@ -513,7 +514,7 @@ void PhotoFxRelease() {
     for (Probe& p : g_probes) { p.rt.Release(); Rel(p.sys); p.age = -1; }
     Rel(g_psWaterMirror); g_mirror[0].Release(); g_mirror[1].Release(); Rel(g_vsWater); Rel(g_vsTrack); Rel(g_psWater); Rel(g_psTrack); Rel(g_psWake); Rel(g_psHaze); for (auto& q : g_psAir) Rel(q); Rel(g_psHazeAir); Rel(g_psAirSoft); Rel(g_psArena); Rel(g_psLampMask); Rel(g_psGlowAdd); Rel(g_vsLamp); Rel(g_psLamp); Rel(g_psDepthProbe); Rel(g_psLens); Rel(g_psSpeck); Rel(g_psAo); Rel(g_psAoBlur); Rel(g_psAoDepth); g_aoZ.Release(); Rel(g_psRelightAo); Rel(g_psDapple); Rel(g_psSunlit); Rel(g_psSunFirst); Rel(g_psSunEdge); Rel(g_psSunlitAll); Rel(g_psSunRider); g_small.Release(); for (auto& q : g_sunFirst) q.Release(); SunMapRelease(); Rel(g_gaps); Rel(g_leaves); g_ao[0].Release(); g_ao[1].Release(); Rel(g_trackDecl); Rel(g_wave); WaterRelease();
     Rel(g_psRayMask); Rel(g_psRayBlur); Rel(g_psRayAdd); Rel(g_psSunProbe);
-    LightingRelease(); DirtRelease(); SunRelease();
+    LightingRelease(); DirtRelease(); SunRelease(); RutsRelease();
     Rel(g_sys);
     Rel(g_vs); Rel(g_psDown); Rel(g_psBlur); Rel(g_psFinal); Rel(g_psAccum); Rel(g_psRadial); Rel(g_psPan); Rel(g_psLogo); Rel(g_decl);
     Rel(g_logoTex[0]); Rel(g_logoTex[1]);
@@ -1056,7 +1057,9 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, float 
         d->SetVertexDeclaration(g_trackDecl);
         d->SetVertexShader(g_vsTrack);
         d->SetPixelShader(g_psTrack);
+        IDirect3DSurface9* ds = RiderStencil(d);   // not on a wheel that stands in a rut
         for (int at = 0; at < tn; at += 30000) d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)std::min(tn - at, 30000) / 3, tv + at, sizeof(TrackVertex));
+        RiderStencilEnd(d, ds);
         ProfMark(d, "tracks");
     }
     if (wet && g_mirror[0].Make(d, g_lit.w, g_lit.h, LightFormat(d)) && g_mirror[1].Make(d, g_lit.w, g_lit.h, LightFormat(d))) {
@@ -1680,6 +1683,10 @@ bool PhotoFxRelight(IDirect3DDevice9* d, const RelightParams& p) {
                            {(float)rd.Width, (float)rd.Height, div % 2 ? 0.5f / rd.Width : 0.0f, div % 2 ? 0.5f / rd.Height : 0.0f}};
     d->SetPixelShaderConstantF(0, &c[0][0], 7);
     Sunlit(d, p, ours ? g_rideScene : g_scene, shade ? &maps : nullptr);
+    {   // the ruts are holes from here on
+        const Rt& pic = ours ? g_rideScene : g_scene;
+        RutsLight(d, pic.surf, g_intzSurf, pic.w, pic.h, p.view, p.toSun, p.shade);
+    }
     if (ao > 0) {
         const UINT aw = g_ao[0].w, ah = g_ao[0].h;
         const float half[4] = {0, 0, 1.0f / aw, 1.0f / ah}, across[4] = {0, 0, 1.0f / aw, 0}, down[4] = {0, 0, 0, 1.0f / ah};
@@ -1992,7 +1999,7 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
     if (mask) {
         d->SetRenderState(D3DRS_TWOSIDEDSTENCILMODE, FALSE);
         d->SetRenderState(D3DRS_STENCILREF, 1);
-        d->SetRenderState(D3DRS_STENCILMASK, 0xFF);
+        d->SetRenderState(D3DRS_STENCILMASK, 0x01);
         d->SetRenderState(D3DRS_STENCILWRITEMASK, 0);
         d->SetRenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
         d->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);

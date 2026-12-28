@@ -76,6 +76,10 @@ void TestRead() {
         else if (!std::strncmp(p, "start=", 6)) g_test.startFor = std::atoi(p + 6);
         else if (!std::strncmp(p, "trace=", 6)) g_test.traceAt = std::atoi(p + 6);
         else if (!std::strncmp(p, "skipintro", 9)) g_test.skipIntro = true;
+        else if (!std::strncmp(p, "ruts=", 5)) g_test.ruts = std::atoi(p + 5);
+        else if (!std::strncmp(p, "rutsink=", 8)) g_test.rutSink = (float)std::atof(p + 8);
+        else if (!std::strcmp(p, "rutlog")) g_test.rutLog = true;
+        else if (!std::strcmp(p, "grounds")) g_test.grounds = true;
         else if (!std::strncmp(p, "gas=", 4)) g_test.gasScale = (float)std::atof(p + 4);
         else if (!std::strncmp(p, "photo=", 6)) g_test.photoAt = std::atoi(p + 6);
         else if (!std::strncmp(p, "ride=", 5)) g_test.rideAt = std::atoi(p + 5);
@@ -206,6 +210,7 @@ bool TestPad(int player, PadState& s) {
     if (GetTickCount() < g_test.startUntil) s.buttons |= 1u << VBTN_START;
     s.rt = s.rtRaw = g_test.holdRt;
     s.lt = s.ltRaw = g_test.holdLt;
+    s.lx = g_test.holdLx;
     return true;
 }
 

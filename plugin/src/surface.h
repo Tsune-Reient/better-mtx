@@ -23,6 +23,10 @@ bool SurfaceRider(IDirect3DDevice9* d, const SurfacePart& part);
 void SurfaceDrop(IDirect3DDevice9* d);              // before any other draw: the game's shader again
 void SurfaceTextureChanged(const void* texture);    // the game writes to it: its map and its sharper version are old
 struct SurfacePicture;
+// What the game's texture shows: soil (0..1: dirt one rides on), made (0..1: by people). False: not known yet, or it has no map.
+struct SurfaceStats;
+float SurfaceIsSoil(const SurfaceStats& s);          // 0..1: looks like dirt one rides on (metal aside)
+bool SurfaceSoil(const IDirect3DBaseTexture9* t, float& soil, float& made, float& damp);   // false: not known (yet)
 bool SurfaceRead(IDirect3DTexture9* t, int most, SurfacePicture& out);   // a texture's picture, from the first of its sizes that is no larger than most
 void SurfaceFrame();                                // each picture of the world, before anything else
 void SurfaceIdle(IDirect3DDevice9* d);              // before each Present: a loading track's textures

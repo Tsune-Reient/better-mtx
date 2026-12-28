@@ -49,7 +49,7 @@ namespace {
 
 // ---- maps ----------------------------------------------------------------------------------------------------------
 enum class Has { Nothing, Asked, Map, None };   // None: can't be read, or leaves and people (the game's own shader is enough for them)
-struct Entry { IDirect3DTexture9 *src = nullptr, *map = nullptr; Has has = Has::Nothing; float relief = 1, coat = 0, soil = 0, made = 0; IDirect3DTexture9* big = nullptr; int turn = 0; unsigned serial = 0; };   // relief, coat: on a bike (Bodywork)
+struct Entry { IDirect3DTexture9 *src = nullptr, *map = nullptr; Has has = Has::Nothing; float relief = 1, coat = 0, soil = 0, made = 0, damp = 0; IDirect3DTexture9* big = nullptr; int turn = 0; unsigned serial = 0; };   // relief, coat: on a bike (Bodywork)
 constexpr int kSlots = 4096;   // a power of two
 Entry g_maps[kSlots];
 int g_used = 0;
@@ -283,9 +283,15 @@ void Bodywork(const SurfaceStats& s, Entry& e) {
     e.relief = s.metal > 0 ? 0.6f : (1 - print) * (1 - colour) * Step(0.20f, 0.30f, s.noise);   // (an engine's picture is busy, a seat's or a plate's is not)
     e.coat = s.metal > 0 ? 0.0f : std::max(print, 0.55f * colour);
     e.made = s.made;
+    e.damp = 1 - Step(0.28f, 0.55f, s.lum);   // pale soil is dry
     // dirt one rides on: not metal, no print, no planks or ribs, some colour (concrete and asphalt have none), grainy
-    e.soil = s.metal > 0 ? 0.0f : (1 - Step(0.35f, 0.65f, s.print)) * (1 - Step(0.45f, 0.7f, s.stripes)) * Step(0.09f, 0.17f, s.sat) * Step(0.08f, 0.2f, s.noise) * (1 - 0.5f * s.green);
+    e.soil = s.metal > 0 ? 0.0f : SurfaceIsSoil(s);
 }
+} // namespace
+float SurfaceIsSoil(const SurfaceStats& s) {
+    return (1 - surface_detail::Step(0.35f, 0.65f, s.print)) * (1 - surface_detail::Step(0.45f, 0.7f, s.stripes)) * surface_detail::Step(0.09f, 0.17f, s.sat) * surface_detail::Step(0.08f, 0.2f, s.noise) * (1 - 0.5f * s.green);
+}
+namespace {
 // a sharper texture for the card
 IDirect3DTexture9* Upload(IDirect3DDevice9* d, const BigTexture& b) {
     IDirect3DTexture9 *t = nullptr, *from = nullptr;
@@ -588,6 +594,12 @@ float g_level[2][3];   // the level's own light, for the world after a rider
 
 
 bool SurfaceOn() { return g_on; }
+bool SurfaceSoil(const IDirect3DBaseTexture9* t, float& soil, float& made, float& damp) {
+    const Entry* e = Find((const IDirect3DTexture9*)t);
+    if (!e || e->has != Has::Map) return false;
+    soil = e->soil; made = e->made; damp = e->damp;
+    return true;
+}
 
 namespace {
 void DropChanged() {

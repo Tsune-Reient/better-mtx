@@ -1,5 +1,6 @@
 // Wheel tracks (see tracks.h). World units are inches.
 #include "tracks.h"
+#include "ruts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -85,6 +86,7 @@ void TrackWheel(const void* rider, int wheel, bool mine, const float at[3], cons
 
 int TracksBuild(const CamView& cv, const TrackVertex*& out) {
     g_v.clear();
+    const float shape = RutsOn() ? 0.55f : 1.0f;   // the groove itself is there then, this is the tread in it
     const float k = 1.25f / std::sqrt(1 + cv.tanX * cv.tanX);
     for (const Line& l : g_line) {
         const size_t n = l.m.size();
@@ -116,7 +118,7 @@ int TracksBuild(const CamView& cv, const TrackVertex*& out) {
                 const float w = std::max(m.wide * 1.9f * 0.5f, off * cv.tanX * 0.0034f), more = 1 + 14 / w, fresh = std::min(1.0f, (float)(l.cap - std::min(back, l.cap)) / (l.cap * 0.25f));   // the oldest quarter goes
                 for (int j = 0; j < 3; ++j) { v.p[j] = m.p[j] + m.side[j] * w * s * more; v.s[j] = m.side[j]; }
                 v.p[1] += 0.4f;
-                v.a[0] = s * more; v.a[1] = m.along; v.a[2] = m.deep; v.a[3] = w;
+                v.a[0] = s * more; v.a[1] = m.along; v.a[2] = m.deep * shape; v.a[3] = w;
                 v.s[3] = fresh;
                 g_v.push_back(v);
             };
