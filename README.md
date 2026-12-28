@@ -20,14 +20,24 @@
 >
 > - **BetterMTX-1.6.0.zip:** [VirusTotal scan](https://www.virustotal.com/gui/file/c221cb9422fb514fd14db653f74cd488487be759e5585b8487591d2070fd3601)
 > - **SHA-256:** `C221CB9422FB514FD14DB653F74CD488487BE759E5585B8487591D2070FD3601`
+
+> [!CAUTION]
+> **If your ZIP doesn't match the hash, don't use it!** It isn't the file I released: the download may be broken, or someone may have changed it. Don't open it or run anything from it. Delete it and download it again from here or from ModDB.
 >
-> Open PowerShell where you downloaded it and run `Get-FileHash .\BetterMTX-1.6.0.zip`. If the hash it prints matches the one above, it's the same file, whether you got it from here or from ModDB.
+> To check yours, open PowerShell (press Start and type "PowerShell"), then paste this. If you saved the ZIP somewhere other than Downloads, change the folder in the first line:
+>
+> ```powershell
+> cd "$HOME\Downloads"
+> (Get-FileHash .\BetterMTX-1.6.0.zip).Hash -eq "C221CB9422FB514FD14DB653F74CD488487BE759E5585B8487591D2070FD3601"
+> ```
+>
+> **True** means it's the exact same file. **False** means it isn't, so don't use it. If you get a red error instead, PowerShell couldn't find the ZIP: check the folder and the file name. To see the hash itself, run `Get-FileHash .\BetterMTX-1.6.0.zip`.
 
 > [!NOTE]
 > **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal. Scanned on its own, the setup (`BetterMTX-Setup.exe`) is still flagged by one engine, SecureAge, and I'm reporting that to them as a **false positive**. If yours complains too, it's most likely for the same reasons. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
 >
 > - Earlier releases did get flagged by a few vendors. For 1.5.0, Microsoft reviewed both the setup and the plugin (`BetterMTX.asi`) and found them **clean**, and so did Bitdefender for the plugin.
-> - If a file gets blocked or goes missing, update your antivirus, check the hash above, then restore the file from quarantine. **If the hash doesn't match, don't run it** and download it again from here.
+> - If a file gets blocked or goes missing, update your antivirus, check your ZIP's hash as shown above, then restore the file from quarantine only if it matches.
 
 Better MTX is a fan-made mod that **OVERHAULS** **MTX Mototrax** (the 2004 Retail PC release by Beenox, Aspyr) up to speed on today's PCs with several quality-of-life features that further enhances your gameplay experience. All it takes is a simple installation, plug in just about any controller and you're good to go. You'll begin to see the right buttons on screen, feel the bike through your hands with advanced haptics and speakers, play in a proper window, and the menus won't get stretched on a wide screen. There's even a settings menu built right into the game.
 
@@ -466,7 +476,7 @@ Every patch checks the original bytes before changing anything. When they don't 
 1. Bump the version in `plugin/CMakeLists.txt` (`project(... VERSION x.y.z)`) and `kVersion` in `setup.cpp`, then build.
 2. Put `BetterMTX.asi`, `BetterMTX-Setup.exe`, `BetterMTX-at3.dll`, `SDL3.dll`, `winmm.dll` (Ultimate ASI Loader), `MTXMototraxWidescreenFix.asi` (AlphaYellow's release `mtxmototrax`), `README.txt`, `LICENSES.txt` and `Uninstall Better MTX.bat` in a `BetterMTX-x.y.z/` folder and zip it up.
 3. Test the zip on a scratch copy of the game: install it, play for a while, then uninstall.
-4. Upload the zip to VirusTotal and report any detections to the vendors. Once it's clear, put its SHA-256 (`Get-FileHash`) and the VirusTotal link in the "Is it safe?" note at the top of this README, and upload that same zip to GitHub and ModDB without re-zipping it, so the hash stays the same.
+4. Upload the zip to VirusTotal and report any detections to the vendors. Once it's clear, put its SHA-256 (`Get-FileHash`) and the VirusTotal link in the "Is it safe?" note at the top of this README, update the file name and hash in the check below it, and upload that same zip to GitHub and ModDB without re-zipping it, so the hash stays the same.
 
 </details>
 
