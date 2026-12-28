@@ -12,6 +12,7 @@ struct EngineTelemetry {
 };
 EngineTelemetry GetEngineTelemetry();   // SDL thread only (keeps normalisation state)
 bool EngineRunning();                    // any thread
+void EngineSoundTick();                  // game thread, every frame: the bikes' engines on where the game forgets them
 
 // Controller speaker: mixes the routed game sounds as 32 kHz mono into out[n] (called every few ms
 // from the speaker thread). Returns how many sounds contributed.

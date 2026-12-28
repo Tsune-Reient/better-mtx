@@ -21,6 +21,7 @@
 #include "patches.h"
 #include "perf.h"
 #include "stream_dialogue.h"
+#include "terrain.h"
 
 namespace {
 
@@ -516,6 +517,26 @@ void InstallAudioHooks() {
         return;
     }
     Log("audio: DirectSoundCreate import not found");
+}
+
+// Every level loads with the bikes' engines switched off (SwitchBikeEngineSounds). The free ride places switch them on again themselves, the race tracks
+// only at the starting gate, and that script stops at once in a mode without a race. A race track ridden freely stayed silent: the community data's
+// "Modded Tracks" (user 2026-12-29: "there is no sound/engine sound coming when I play on modded tracks mode"), and the retail game does the same.
+void EngineSoundTick() {
+    static const uint8_t kSwitch[12] = {0x8A, 0x44, 0x24, 0x04, 0x84, 0xC0, 0xA2, 0x14, 0x3F, 0x6D, 0x00, 0x75};   // 0x4CA1B0 (bool on)
+    static const bool known = !std::memcmp((const void*)0x4CA1B0, kSwitch, sizeof kSwitch);
+    static DWORD since = 0;
+    uint8_t* sk = *(uint8_t**)0x6D2C28;
+    void* mode = sk ? *(void**)(sk + 0xD0) : nullptr;
+    if (!known || !mode || *(volatile uint8_t*)0x6D3F14 || !PlayerRiding() || GameInFrontEnd() ||
+        ((bool(__fastcall*)(void*, void*, uint32_t))0x47A600)(mode, nullptr, 0x9541C2FB)) { since = 0; return; }   // is_motox_race: the gate does it
+    const DWORD now = GetTickCount();
+    if (!since) since = now | 1;
+    if (now - since < 700) return;
+    since = 0;
+    *(volatile uint8_t*)0x6D3F15 = 0;   // not a race's start
+    ((void(__cdecl*)(int))0x4CA1B0)(1);
+    Log("engine sound: switched on, this track only does it at a race's start");
 }
 
 bool EngineRunning() {

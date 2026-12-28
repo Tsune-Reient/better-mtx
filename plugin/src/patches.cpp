@@ -364,7 +364,7 @@ void PadUpdate(uint8_t* self, void* edx, int arg) {
 }
 void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
     PadUpdate(self, edx, arg);
-    if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); }
+    if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); EngineSoundTick(); }
 }
 // ---- console button prompts ------------------------------------------------------------------
 // Glyph (as a hex-digit char) for a controller button. Both fonts: 0 Y/Triangle, 1 X/Square, 2 B/Circle,
