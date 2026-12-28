@@ -215,22 +215,24 @@ static void LoadV1() {
 }
 
 static void LoadV2() {
-    g_cfg.windowMode = Lower(ReadStr("Display", "WindowMode", "windowed"));
-    g_cfg.windowSize = Lower(ReadStr("Display", "WindowSize", "fit"));
+    static const Config d;   // the defaults, for lines an older file doesn't have
+    g_cfg.windowMode = Lower(ReadStr("Display", "WindowMode", d.windowMode.c_str()));
+    g_cfg.windowSize = Lower(ReadStr("Display", "WindowSize", d.windowSize.c_str()));
+    // Not the defaults: a file without these two is from 1.5 or older, whose player had mph, and maybe a window
     g_cfg.renderWindow = Lower(ReadStr("Display", "RenderSize", "window")) != "full";
-    g_cfg.gameBrightness = ReadI("Display", "GameBrightness", 135);
-    g_cfg.uiBrightness = ReadI("Display", "UIBrightness", 110);
+    g_cfg.gameBrightness = ReadI("Display", "GameBrightness", d.gameBrightness);
+    g_cfg.uiBrightness = ReadI("Display", "UIBrightness", d.uiBrightness);
     g_cfg.buttonPrompts = Lower(ReadStr("Display", "ButtonPrompts", "auto"));
     g_cfg.uiKeep43 = ReadB("Display", "UI4x3", true);
     g_cfg.metric = Lower(ReadStr("Display", "Units", "imperial")) == "metric";
-    g_cfg.skipIntro = ReadB("Display", "SkipIntro", false);
+    g_cfg.skipIntro = ReadB("Display", "SkipIntro", d.skipIntro);
     g_cfg.smoothEdges = ReadB("Display", "SmoothEdges", true);
     g_cfg.realisticLighting = ReadB("Display", "RealisticLighting", true);
     g_cfg.surfaceDetail = ReadB("Display", "SurfaceDetail", true);
     g_cfg.sunRays = ReadB("Display", "SunRays", true);
     g_cfg.groundFog = ReadB("Display", "GroundFog", true);
     g_cfg.extraDirt = ReadB("Display", "ExtraDirt", true);
-    g_cfg.vignette = std::clamp(ReadI("Display", "Vignette", 0), 0, 3);
+    g_cfg.vignette = std::clamp(ReadI("Display", "Vignette", d.vignette), 0, 3);
     g_cfg.tracePad = ReadI("Debug", "TracePad", 0);                             // not written to the ini
     if (!g_cfg.tracePad) {   // or a BetterMTX-trace.txt next to the game (seconds inside, default 20): no settings save drops it
         if (FILE* t = nullptr; fopen_s(&t, (g_cfg.gameDir + "\\" BMTX_FILE "-trace.txt").c_str(), "r") == 0 && t) {
@@ -259,16 +261,16 @@ static void LoadV2() {
     if (ReadStr("Controls", "GyroSensitivity", "?") == "?" && ReadStr("Controls", "GyroAngle", "?") != "?")
         g_cfg.gyroSensitivity = (int)std::lround((65.0f - ReadF("Controls", "GyroAngle", 35.0f)) / 5.0f);
     else
-        g_cfg.gyroSensitivity = ReadI("Controls", "GyroSensitivity", 6);
+        g_cfg.gyroSensitivity = ReadI("Controls", "GyroSensitivity", d.gyroSensitivity);
     g_cfg.gyroSensitivity = std::clamp(g_cfg.gyroSensitivity, 1, 10);
     g_cfg.gyroDeadzone = std::clamp(ReadF("Controls", "GyroDeadzone", 3.0f), 0.0f, 20.0f);
     ReadPS2Map("PS2Layout");
 
     g_cfg.rumble = ReadB("Vibration", "Rumble", true);
-    g_cfg.rumbleScale = ReadF("Vibration", "RumbleStrength", 1.0f);
+    g_cfg.rumbleScale = ReadF("Vibration", "RumbleStrength", d.rumbleScale);
     g_cfg.engineRumble = ReadB("Vibration", "EngineBuzz", true);
-    g_cfg.engineRumbleScale = ReadF("Vibration", "EngineBuzzStrength", 1.0f);
-    g_cfg.engineIdle = ReadF("Vibration", "IdleBuzz", 0.0f);
+    g_cfg.engineRumbleScale = ReadF("Vibration", "EngineBuzzStrength", d.engineRumbleScale);
+    g_cfg.engineIdle = ReadF("Vibration", "IdleBuzz", d.engineIdle);
     g_cfg.steamHaptics = std::clamp((int)ReadF("Vibration", "SteamHaptics", 1.0f), 0, 2);
     g_cfg.switchHdRumble = ReadB("Vibration", "SwitchHDRumble", true);
     g_cfg.groundRumble = ReadB("Vibration", "GroundRumble", true);
@@ -282,10 +284,10 @@ static void LoadV2() {
     if (ReadStr("Xbox", "BrakeGrind", "").size()) g_cfg.brakeGrind = ReadB("Xbox", "BrakeGrind", true);
 
     g_cfg.ds4Lightbar = ReadB("DualShock4", "Lightbar", true);
-    g_cfg.lightbarColor = ParseColor(ReadStr("DualShock4", "LightbarColor", "FFC800"), 0xFFC800);
+    g_cfg.lightbarColor = ParseColor(ReadStr("DualShock4", "LightbarColor", "00FF40"), d.lightbarColor);
     g_cfg.lightbarBikeColor = ReadB("DualShock4", "BikeColor", true);
     g_cfg.speakerEnable = ReadB("DualShock4", "Speaker", true);
-    g_cfg.speakerVolume = ReadI("DualShock4", "SpeakerVolume", 0x4B);
+    g_cfg.speakerVolume = ReadI("DualShock4", "SpeakerVolume", d.speakerVolume);
     g_cfg.speakerGain = ReadF("DualShock4", "SpeakerGain", 1.0f);
     g_cfg.speakerVoice = ReadF("DualShock4", "Announcer", 1.0f);
     g_cfg.speakerUI = ReadF("DualShock4", "MenuSounds", 0.8f);
@@ -293,7 +295,7 @@ static void LoadV2() {
 
     g_cfg.adaptiveTriggers = ReadB("DualSense", "AdaptiveTriggers", true);
     g_cfg.ds5Lightbar = ReadB("DualSense", "Lightbar", true);
-    g_cfg.ds5LightbarColor = ParseColor(ReadStr("DualSense", "LightbarColor", "FFC800"), 0xFFC800);
+    g_cfg.ds5LightbarColor = ParseColor(ReadStr("DualSense", "LightbarColor", "FF6600"), d.ds5LightbarColor);
     g_cfg.ds5LightbarBikeColor = ReadB("DualSense", "BikeColor", true);
     g_cfg.ds5HdHaptics = ReadB("DualSense", "HDHaptics", true);
     g_cfg.ds5HapticStrength = ReadF("DualSense", "HapticStrength", 1.0f);
@@ -303,7 +305,7 @@ static void LoadV2() {
 
     g_cfg.fovOffset = std::clamp(ReadI("Camera", "FieldOfView", 0), -10, 30);
     g_cfg.extraCameras = ReadB("Camera", "ExtraCameras", true);
-    g_cfg.cameraMotion = std::clamp(ReadI("Camera", "CameraMotion", 5), 0, 10);
+    g_cfg.cameraMotion = std::clamp(ReadI("Camera", "CameraMotion", d.cameraMotion), 0, 10);
     // 1.6: SpeedBlurAmount 0-10. A 1.5 file has SpeedBlur 0-3 instead: low = half, medium (and high) = 10
     const int oldBlur = std::clamp(ReadI("Camera", "SpeedBlur", 2), 0, 3);
     g_cfg.speedBlur = std::clamp(ReadI("Camera", "SpeedBlurAmount", oldBlur == 0 ? 0 : oldBlur == 1 ? 5 : 10), 0, 10);

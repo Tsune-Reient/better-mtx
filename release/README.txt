@@ -13,13 +13,13 @@ What it does
 * Console button icons in menus and guides instead of keyboard keys: PlayStation icons for Sony
   controllers, Xbox icons for everything else. They switch as soon as you pick up the other controller,
   and to keyboard key names as soon as you press a key.
-* Starts in a window (or borderless, or the original fullscreen - your choice). The window can be
+* Starts in fullscreen, or in a window or borderless if you like (it switches while you play). The window can be
   resized by its edges, minimized and maximized, and its size picked in the game (Window Size).
 * On wide screens the menus, HUD, text and videos keep their 4:3 shape in the middle instead of being
   stretched; the 3D world and full-screen backgrounds still fill the screen.
 * Only one copy of the game runs at a time: starting it again brings the running game to the front.
-* Includes AlphaYellow's widescreen fix: a wider view, and the game can render at your screen's resolution (in a
-  window or borderless it is drawn at the size picked under Window Size unless Render Size is Full).
+* Includes AlphaYellow's widescreen fix: the game renders at your screen's resolution with a wider view (Render Size:
+  Window draws a window or borderless at the size picked under Window Size instead, which is faster).
 * Settings in the game: Options > Better MTX Options ("Options > Better MTX" below), with pages for Display, Controls,
   Camera, Vibration, Xbox, DualShock 4 and DualSense. Window, brightness, lighting, effects and field of view change as
   you pick them, the rest when you leave the page (Done or Back), which also saves them.
@@ -35,7 +35,7 @@ What it does
 * Brightness sliders in the game: Options > Game Options > Display Options > "Game Brightness"
   (the 3D world) and "UI Brightness" (menus, HUD and text); also under Options > Better MTX > Display.
 * Vibration made for each controller (see "Vibration by controller" below).
-* DualShock 4 lightbar: yellow by default, changes to your bike maker's colour.
+* DualShock 4 and DualSense lightbar: green and orange by default, changes to your bike maker's colour.
 * DualShock 4 and DualSense speaker (Bluetooth or USB cable): menu sounds and your engine play through the
   controller's speaker (menu sounds take priority), and the race announcer. Rider and mission voice lines
   stay on your speakers.
@@ -98,10 +98,10 @@ What it does
 * Vignette: darker edges while you ride, for a focused look. Sides darkens towards the corners, Top shades
   the sky from the top of the screen down (the GTA VI look), Both does both. Once you ride it stays on, through the
   pause menu and the game's cutscenes, and fades out for loading and the main menus; the HUD isn't touched (Effects > Vignette: Off / Sides /
-  Top / Both, off by default).
+  Top / Both, Both by default).
 * The speedometer stays in its widescreen corner while your rider falls after a crash, and speeds of 100 and more fit its dial.
 * Skip Intro: start straight at the menus, without the logo and intro movies (Options > Better MTX >
-  Display > Advanced > Skip Intro; off by default). The intro can still be watched from the game's movie list.
+  Display > Advanced > Skip Intro; on by default). The intro can still be watched from the game's movie list.
 * Optional console extras from your own PS2, Xbox or PSP disc image: the console soundtrack (5 more songs,
   and better-sounding copies of the other 31), and from the PSP disc its 32 extra race tracks (see
   "Console extras" below).
@@ -178,7 +178,7 @@ Options > Better MTX > Camera:
 * More Cameras: Select (the change-view button) cycles through five more chase views after the game's
   three: Close, Far, Very Far, High and Low. Off = the game's three views only.
 * Camera Motion: the camera moves a little with the bike: it leans, sinks on landings, falls back on the gas and
-  looks into turns, always smoothly (Off or 1 to 10, 5 by default). The first-person view shows your rider's
+  looks into turns, always smoothly (Off or 1 to 10, 10 by default; 5 is half as much). The first-person view shows your rider's
   arms and hands on the handlebar now, with a slight colour fringe at the edges of the picture as a real lens has (with Better
   Lighting) and now and then a small speck of mud at the side that the wind takes away in a few seconds (with Extra Dirt).
 
@@ -194,14 +194,14 @@ Install
    It also creates the settings file BetterMTX.ini and shows where it is, and adds a
    "Better MTX Mototrax" shortcut to your desktop and Start menu.
    If the game is in Program Files, Windows will ask for permission - click Yes.
-4. Optional: pick windowed, borderless or fullscreen in the game (Options > Better MTX > Display > Advanced > Window
+4. Optional: pick fullscreen, windowed or borderless in the game (Options > Better MTX > Display > Advanced > Window
    Mode). It changes at once; if the game is drawn smaller than your screen, Fullscreen fills the screen without a
    border first and becomes real fullscreen at the next start.
-5. Start the game with the "Better MTX Mototrax" shortcut (or MTX.exe as usual). It opens in a window
-   unless you chose fullscreen.
+5. Start the game with the "Better MTX Mototrax" shortcut (or MTX.exe as usual). It opens in
+   fullscreen unless you chose a window or borderless.
 
 Updating from an earlier version: do the same steps. Setup keeps your original backups and
-updates your settings file with the new options, keeping all your choices (the old file is kept as
+updates your settings file with the new options, keeping all your choices (new defaults are for new installs; the old file is kept as
 BetterMTX.ini.v1-backup to .v8-backup).
 
 Better MTX was called "MTX Enhanced" up to 1.2.0. Updating from MTX Enhanced works the same way:
@@ -210,8 +210,8 @@ Setup removes the old MTXEnhanced.asi (both must never be loaded together), and 
 You can delete the old "Uninstall MTX Enhanced.bat" and MTXEnhanced-Setup.exe afterwards.
 
 Widescreen: the zip includes AlphaYellow's MTX Mototrax Widescreen Fix (MTXMototraxWidescreenFix.asi),
-which lets the game render at your screen's resolution with a wider field of view (in a window or borderless, Render
-Size: Window, the default, draws it at the size picked under Window Size instead). Setup creates its
+which makes the game render at your screen's resolution with a wider field of view (in a window or borderless, Render
+Size: Window draws it at the size picked under Window Size instead). Setup creates its
 settings file, MTXMototraxWidescreenFix.ini, if you don't have one (Width/Height 0 = your screen's
 resolution; FOVFactor widens or narrows the view). An existing one is kept.
 
@@ -253,17 +253,17 @@ Window or fullscreen
 --------------------
 Open BetterMTX.ini with Notepad (see Settings for where it is). Near the top, in the [Display]
 section, is this line:
-  WindowMode=windowed
+  WindowMode=fullscreen
 Change it to one of:
-  windowed     a normal window with a title bar, as large as fits your screen (default)
+  windowed     a normal window with a title bar
   borderless   a borderless window covering the whole screen (quick alt-tab, no flicker)
-  fullscreen   the game's original exclusive fullscreen
-For example, for the original fullscreen:  WindowMode=fullscreen
+  fullscreen   the game's original exclusive fullscreen (default)
+For example, for a window:  WindowMode=windowed
 Save the file and restart the game.
 Or change it in the game: Options > Better MTX > Display > Advanced > Window Mode (it switches at once).
 
 Window size: Options > Better MTX > Display > Advanced > Window Size: Fit Screen (as large as fits), 720p, 900p,
-1080p, 1440p, 2160p, or Custom (the size you last dragged the window to). It changes at once.
+1080p, 1440p, 2160p, or Custom (the size you last dragged the window to). 1080p by default, smaller if your screen is. It changes at once.
 You can also drag the window's edges (the picture keeps its shape) or use the maximize button (the picture
 fills the window, slightly stretched if its shape is different; with FlipPresent=0 it keeps its shape, with black bars).
 In BetterMTX.ini: [Display] WindowSize,
@@ -272,7 +272,7 @@ for example WindowSize=1600x900.
 FlipPresent in BetterMTX.ini (1 = on): windows and borderless are shown without Windows copying every picture. Set it
 to 0 if a window flickers or stays black.
 Render Size (same page): Window draws the game at the size picked under Window Size, in a window and in borderless
-(stretched over the screen there). That is much faster than drawing it larger; Full is a little sharper, and photo mode
+(stretched over the screen there). That is much faster than drawing it larger: try it if a window runs slowly. Full, the default, is a little sharper, and photo mode
 saves larger pictures. Used at the next start. If the game is drawn smaller than your screen, picking Fullscreen
 fills the screen without a border first and becomes real fullscreen at the next start.
 
@@ -281,7 +281,7 @@ Brightness
 ----------
 In the game: Options > Game Options > Display Options. Highlight "Game Brightness" or "UI Brightness"
 and press left / right (d-pad or stick). 100 is normal, 50 is darker, 150 is brighter.
-A new install starts at Game 135 / UI 110, which looks better on modern screens; 100 / 100 is the original look.
+A new install starts at Game 125 / UI 110, which looks better on modern screens; 100 / 100 is the original look.
 The values are saved straight away and also appear in BetterMTX.ini under [Display].
 
 
@@ -302,8 +302,8 @@ Gyro steering
 Controllers with motion sensors (DualShock 4, DualSense, Switch Pro) can steer by turning the
 controller like a steering wheel. Switch it on in the game: Options > Better MTX > Controls >
 Steering: Gyro (or [Controls] Steering=gyro in BetterMTX.ini). Hold the controller level to ride
-straight. "Gyro Sensitivity" (1-10, default 6) sets how far you turn it for full lock: higher
-means less turning (10 = 15 degrees, 6 = 35, 1 = 60). The left stick still works and adds to the
+straight. "Gyro Sensitivity" (1-10, default 5) sets how far you turn it for full lock: higher
+means less turning (10 = 15 degrees, 5 = 40, 1 = 60). The left stick still works and adds to the
 tilt. Tilt steers while you ride, in the air too, so you can turn to set up your landing; menus
 use the stick as usual. Steering: Stick switches it off again.
 
@@ -359,7 +359,7 @@ DualSense, in addition
 DualShock 3
   * Like the generic controllers above (big motor).
 
-Nothing vibrates at idle unless you turn IdleBuzz on (saves battery).
+A faint engine buzz stays at idle. Set Idle Buzz to 0 (Options > Better MTX > Vibration) for none, which saves battery.
 
 
 Settings
@@ -386,7 +386,7 @@ The file is sorted like this:
                  Steering (stick / gyro), GyroSensitivity (1-10), GyroDeadzone (degrees), JoyCon2 (1 = look for them),
                  DisconnectPopup and MapperWarning (the two alerts)
   [Vibration]    every controller: Rumble (game rumble) on/off + strength, EngineBuzz on/off + strength,
-                 IdleBuzz (default 0 = off), GroundRumble (ground, bumps and landings), BrakeGrind
+                 IdleBuzz (0 = off, default 0.20), GroundRumble (ground, bumps and landings), BrakeGrind
                  (brake feel: Xbox trigger grind, DualShock heavy-motor drag), SwitchHDRumble, SteamHaptics (0-2)
   [Xbox]         ImpulseTriggers on/off, TriggerStrength, EngineOnTriggers, TerrainOnTriggers, LandingKicks
   [DualShock4]   Lightbar, LightbarColor (RRGGBB), BikeColor, Speaker, SpeakerVolume (0-79),

@@ -12,6 +12,8 @@ enum Action {
     ActionCount
 };
 
+// The defaults: the author's own settings since 1.6 (user 2026-12-28: "make my current settings the new default (except for the brightness, step it down
+// slightly)"). Lines missing from an existing settings file get these too, but Units and RenderSize, which then stay as 1.5 was (config.cpp, LoadV2).
 struct Config {
     std::string gameDir;
     bool splitPlayers = false;     // false: every controller drives player 1 (last used wins)
@@ -28,17 +30,17 @@ struct Config {
     // in the air too: turning there changes how you land, as with the stick)
     bool joyCon2 = false;                   // look for Joy-Con 2 over Bluetooth (joycon2.h)
     bool gyroSteering = false;
-    int gyroSensitivity = 6;               // 1..10: full lock at 60 (1) .. 15 (10) degrees of turn, 5 per step
+    int gyroSensitivity = 5;               // 1..10: full lock at 60 (1) .. 15 (10) degrees of turn, 5 per step
     float gyroDeadzone = 3.0f;             // degrees around level that do nothing
     bool engineRumble = true;              // engine vibration from throttle/revs
-    float engineRumbleScale = 1.0f;
-    float engineIdle = 0.0f;               // idle vibration, 0 = none, 1 = strong
-    unsigned lightbarColor = 0xFFC800;     // default lightbar RGB (yellow)
+    float engineRumbleScale = 0.4f;
+    float engineIdle = 0.2f;               // idle vibration, 0 = none, 1 = strong
+    unsigned lightbarColor = 0x00FF40;     // default lightbar RGB (green)
     bool lightbarBikeColor = true;         // follow the bike's colour when known
 
     // DualShock 4 speaker (Bluetooth)
     bool speakerEnable = true;
-    int speakerVolume = 0x4B;              // controller speaker volume 0..79
+    int speakerVolume = 71;              // controller speaker volume 0..79
     float speakerGain = 1.0f;
     float speakerVoice = 1.0f, speakerUI = 0.8f, speakerEngine = 1.0f;
     std::string buttonPrompts = "auto";  // auto | playstation | xbox | keyboard
@@ -48,7 +50,7 @@ struct Config {
 
     // Haptics (all controllers)
     bool rumble = true;                     // grip motors at all
-    float rumbleScale = 1.0f;
+    float rumbleScale = 0.9f;
     bool adaptiveTriggers = true;           // DualSense
     bool triggerRumble = true;              // Xbox impulse triggers
     float triggerRumbleScale = 0.6f;
@@ -63,7 +65,7 @@ struct Config {
     // Lightbar per controller (lightbarColor/lightbarBikeColor above are the DualShock 4's)
     bool ds4Lightbar = true;
     bool ds5Lightbar = true;
-    unsigned ds5LightbarColor = 0xFFC800;
+    unsigned ds5LightbarColor = 0xFF6600;   // (orange)
     bool ds5LightbarBikeColor = true;
     bool ds5HdHaptics = true;               // DualSense over Bluetooth: waveform haptics instead of classic rumble
     float ds5HapticStrength = 1.0f;
@@ -73,23 +75,23 @@ struct Config {
     int ds5SpeakerKbps = 160;               // DualSense speaker Opus bitrate (32..160; 96 crunches, user 2026-12-19)
 
     // Display
-    std::string windowMode = "windowed";    // fullscreen | windowed | borderless
-    bool renderWindow = true;               // [Display] RenderSize: 1 windowed, the picture is drawn at the window's size, not larger
-    std::string windowSize = "fit";         // windowed: fit | 720p | 900p | 1080p | 1440p | 2160p | WxH (client size)
-    int gameBrightness = 135;               // 50..150 % (1.5 default: 135 game, 110 UI, the author's settings)
+    std::string windowMode = "fullscreen";  // fullscreen | windowed | borderless
+    bool renderWindow = false;              // [Display] RenderSize: 1 windowed, the picture is drawn at the window's size, not larger
+    std::string windowSize = "1080p";       // windowed: fit | 720p | 900p | 1080p | 1440p | 2160p | WxH (client size)
+    int gameBrightness = 125;               // 50..150 % (1.5's default: 135 game, 110 UI)
     int uiBrightness = 110;
     int tracePad = 0;                       // [Debug] TracePad (hidden): log the game code reading gas / brake (test.cpp)
     bool flipPresent = true;                // [Display] FlipPresent: windows shown without a copy (flip.cpp)
     bool preciseFrameLimiter = true;        // [Display] PreciseFrameLimiter (hidden): exact 60 fps wait instead of Sleep
     bool uiKeep43 = true;                   // [Display] UI4x3: 2D UI keeps 4:3 proportions on wide screens
-    bool metric = false;                    // [Display] Units: imperial (mph, ft) | metric (km/h, m) (units.cpp)
-    bool skipIntro = false;                 // [Display] SkipIntro: no logo / intro movies at startup (intro.cpp)
+    bool metric = true;                     // [Display] Units: imperial (mph, ft) | metric (km/h, m) (units.cpp)
+    bool skipIntro = true;                  // [Display] SkipIntro: no logo / intro movies at startup (intro.cpp)
 
     // Camera (camera.cpp)
     int fovOffset = 0;                      // [Camera] FieldOfView: degrees added to the ride cameras' view (-10..30)
     bool extraCameras = true;
                                             // [Camera] ExtraCameras: more distances when cycling cameras with Select
-    int cameraMotion = 5;                   // [Camera] CameraMotion: how much the ride camera moves with the bike, 0 off, 5 as made, 10 twice that
+    int cameraMotion = 10;                  // [Camera] CameraMotion: how much the ride camera moves with the bike, 0 off, 5 as made, 10 twice that
     int speedBlur = 10;                     // [Camera] SpeedBlurAmount: 0 off .. 10 (= 1.5's Medium, the only look its menu had)
     int softShadows = 1;                    // [Camera] SoftShadows: 0 off, 1 soft, 2 softer (shadows.cpp)
     bool smoothEdges = true;                // [Display] SmoothEdges: FXAA on the 3D world (photo_fx.cpp)
@@ -98,7 +100,7 @@ struct Config {
     bool groundFog = true;                  // [Display] GroundFog (fog.cpp)
     bool sunRays = true;                    // [Display] SunRays (sun.cpp)
     bool extraDirt = true;                  // [Display] ExtraDirt (dirt.cpp)
-    int vignette = 0;                       // [Display] Vignette: 0 off, 1 sides, 2 top, 3 both, while riding (vignette.cpp)
+    int vignette = 3;                       // [Display] Vignette: 0 off, 1 sides, 2 top, 3 both, while riding (vignette.cpp)
 
     // Discord Rich Presence
     bool discordEnable = true;

@@ -56,7 +56,7 @@ Installing requires MTX Mototrax for PC, already installed, and takes a couple o
 2. **Download the zip** from the [latest release](https://github.com/steb-git/better-mtx/releases/latest).
 3. **Extract everything** into the MTX Mototrax folder (the one containing `MTX.exe`), and replace files when Windows asks. An existing `winmm.dll` from another ASI mod can stay, as it is the same loader.
 4. **Run `BetterMTX-Setup.exe`.** It patches the game, backs up every file it changes, adds a **Better MTX Mototrax** shortcut to the desktop and Start menu, and shows where the settings are saved. When the game is installed in Program Files, Windows asks for permission first; click **Yes**.
-5. **Play.** Use the new shortcut, or start `MTX.exe` as usual. The game opens in a window, and borderless and fullscreen modes are under **Options > Better MTX Options > Display > Advanced**.
+5. **Play.** Use the new shortcut, or start `MTX.exe` as usual. The game opens in fullscreen, and windowed and borderless modes are under **Options > Better MTX Options > Display > Advanced**.
 
 At the end, setup asks whether to add the **console extras** (see below). Answering **n** skips them, and setup offers them again whenever it runs.
 
@@ -119,7 +119,7 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 ### Display
 
 <ul>
-<li>A wider field of view for wide screens, through AlphaYellow's widescreen fix (included). In a window or borderless, the game is drawn at the <b>Window Size</b> you pick, which is much faster at smaller sizes; set <b>Render Size</b> to Full to always draw at the screen's resolution</li>
+<li>Renders at the screen's resolution with a wider field of view, through AlphaYellow's widescreen fix (included). If a window or borderless runs slowly, set <b>Render Size</b> to Window: the game is then drawn at the <b>Window Size</b> you pick, which is much faster</li>
 <li>Windowed, borderless and fullscreen modes, switchable while playing</li>
 <li>The window can be resized, minimized and maximized, with size presets from 720p to 2160p</li>
 <li>On wide screens, the menus, HUD, text and videos keep their original 4:3 proportions instead of stretching</li>
@@ -165,7 +165,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li><b>Soft Shadows:</b> the rider's shadow gets a soft edge instead of the original blocky, stepped one</li>
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
 <li><b>Vignette:</b> darker edges while you ride, for a focused look. Sides darkens the corners, Top shades the sky from the top down, and Both does both</li>
-<li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default except the vignette</li>
+<li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default</li>
 <li>60 fps comes first, and the look stays: where a heavy part of a level drops below 60, only small things such as the ambient occlusion step aside, and come back shortly after. The lighting, sun, fog, water, textures and blur are never switched off</li>
 </ul>
 
@@ -305,7 +305,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 ### DualShock 4
 
 <ul>
-<li>The lightbar glows yellow or matches the colour of the bike's brand</li>
+<li>The lightbar glows green or matches the colour of the bike's brand</li>
 <li>The announcer, menu sounds and engine play through the controller's speaker, over Bluetooth or a USB cable <i>(the DualShock 4's cable is new, not tried on a real one yet)</i></li>
 </ul>
 
@@ -317,7 +317,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>Over Bluetooth or a USB cable, HD haptics replace plain rumble: the engine's beat follows the revs, each grip feels its own wheel, and landings and crashes hit hard</li>
 <li>The announcer, menu sounds and engine play through the controller's speaker, like on the DualShock 4</li>
 <li>The gas trigger has a step of resistance in the first third of the pull, then buzzes with the engine</li>
-<li>The lightbar glows yellow or matches the colour of the bike's brand</li>
+<li>The lightbar glows orange or matches the colour of the bike's brand</li>
 </ul>
 
 <img src="docs/images/dualsense.jpg" width="100%" alt="DualSense page: adaptive triggers, lightbar, lightbar colour, bike colour">
