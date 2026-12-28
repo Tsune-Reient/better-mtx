@@ -18,8 +18,8 @@
 > [!NOTE]
 > **Is it safe?** Yes! The code is all open for you to read, and every release is scanned on VirusTotal before it goes up. You can check that your download is the exact same file:
 >
-> - **BetterMTX-1.6.0.zip:** [VirusTotal scan](https://www.virustotal.com/gui/file/c221cb9422fb514fd14db653f74cd488487be759e5585b8487591d2070fd3601)
-> - **SHA-256:** `C221CB9422FB514FD14DB653F74CD488487BE759E5585B8487591D2070FD3601`
+> - **BetterMTX-1.6.0.zip:** [VirusTotal scan](https://www.virustotal.com/gui/file/a7aef1c96a1b1014b462bda88a78cc290c30833accfcd2e0c7666a24ed3ee98a)
+> - **SHA-256:** `A7AEF1C96A1B1014B462BDA88A78CC290C30833ACCFCD2E0C7666A24ED3EE98A`
 
 > [!CAUTION]
 > **If your ZIP doesn't match the hash, don't use it!**
@@ -28,13 +28,13 @@
 >
 > ```powershell
 > cd "$HOME\Downloads"
-> (Get-FileHash .\BetterMTX-1.6.0.zip).Hash -eq "C221CB9422FB514FD14DB653F74CD488487BE759E5585B8487591D2070FD3601"
+> (Get-FileHash .\BetterMTX-1.6.0.zip).Hash -eq "A7AEF1C96A1B1014B462BDA88A78CC290C30833ACCFCD2E0C7666A24ED3EE98A"
 > ```
 >
 > **True** means it's the exact same file. **False** means it isn't, so don't use it. If you get a red error instead, PowerShell couldn't find the ZIP: check the folder and the file name. To see the hash itself, run `Get-FileHash .\BetterMTX-1.6.0.zip`.
 
 > [!NOTE]
-> **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal. Scanned on its own, the setup (`BetterMTX-Setup.exe`) is still flagged by one engine, SecureAge, and I'm reporting that to them as a **false positive**. If yours complains too, it's most likely for the same reasons. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
+> **What if your antivirus still complains?** The 1.6.0 zip came back clean on VirusTotal. Scanned on their own, the setup (`BetterMTX-Setup.exe`) is still flagged by Microsoft and APEX (SecureAge's engine), and the plugin (`BetterMTX.asi`) by Microsoft and Skyhigh. I'm reporting those to them as **false positives**. If yours complains too, it's most likely for the same reasons. Better MTX patches the game's EXE (for the 4 GB patch) and changes the game's memory while it runs, which can look suspicious to an antivirus, and the files are new and unsigned.
 >
 > - Earlier releases did get flagged by a few vendors. For 1.5.0, Microsoft reviewed both the setup and the plugin (`BetterMTX.asi`) and found them **clean**, and so did Bitdefender for the plugin.
 > - If a file gets blocked or goes missing, update your antivirus, check your ZIP's hash as shown above, then restore the file from quarantine only if it matches.
@@ -86,9 +86,9 @@ With your own disc image (.iso) of one of them, setup can bring them over:
 
 | Disc | What you get |
 |---|---|
-| PS2 | All 36 songs, the best-sounding copies (clear highs up to 20 kHz) |
+| PS2 (US, SLUS-20399) | All 36 songs, the best-sounding copies (clear highs up to 20 kHz) |
 | PSP (US, ULUS-10138) | All 36 songs (highs up to 15.5 kHz) and the 32 extra race tracks |
-| Xbox | All 36 songs (highs up to 20 kHz, with a little more hiss than the PS2 and PSP) |
+| Xbox (US, AV-034, title ID 41560022) | All 36 songs (highs up to 20 kHz, with a little more hiss than the PS2 and PSP) |
 
 The race tracks were made for the PSP version and are only on its disc, so a PS2 or Xbox image alone gives you the songs but not the tracks. Setup takes more than one image at once: PS2 + PSP gets you the PS2 songs and the PSP tracks.
 
