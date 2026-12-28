@@ -13,7 +13,7 @@
 
 **Download** the latest version on ModDB!
 
-<a href="https://www.moddb.com/mods/better-mtx" title="View Better MTX on ModDB" target="_blank"><img src="https://button.moddb.com/popularity/medium/mods/75359.png" alt="Better MTX" /></a>
+<a href="https://www.moddb.com/mods/better-mtx" title="View Better MTX on ModDB" target="_blank"><img src="https://button.moddb.com/rating/medium/mods/75359.png" alt="Better MTX" /></a>
 
 > [!TIP]
 > **There's a wiki now!** The [Better MTX Wiki](https://github.com/steb-git/better-mtx/wiki) explains every setting, effect and controller, helps when something doesn't work, and shows developers how it all fits together. In a hurry? Start with the [FAQ](https://github.com/steb-git/better-mtx/wiki/FAQ) or [Troubleshooting](https://github.com/steb-git/better-mtx/wiki/Troubleshooting).
