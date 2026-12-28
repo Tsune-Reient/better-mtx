@@ -507,6 +507,21 @@ static void PatchStringPool() {
     Log("string pool enlarged to %u bytes, %u entries", bytes, entries);
 }
 
+// The loading bar builds one RGB triple per scaled pixel in [0x73E9E0, 0x7425E0).
+// At 3840 wide the default 280 pixels become 1680, overwriting the loading screen
+// pointer at 0x742604. Limit only the gradient loop, not the on-screen bar width.
+static __declspec(naked) void LoadingGradientCount() {
+    __asm {
+        mov eax, 0x5FB678   // original conversion: ST(0) -> EDX:EAX
+        call eax
+        cmp eax, 1280
+        jle done
+        mov eax, 1280
+    done:
+        ret
+    }
+}
+
 // Two crashes in the game's script engine, from crash dumps (1.5.1).
 //  * ForEachIn (0x4F4730, table entry 0x65B30C) with a list that doesn't exist reads address 8 (0x4F47FA; Paddock with a save
 //    that refers to content the data doesn't have). Now nothing to go through: the script goes on.
@@ -560,6 +575,8 @@ void ApplyGamePatches() {
     PatchPrompts();
     PatchStringPool();
     PatchScriptCrashes();
+    if (!HookCall(0x5A042B, (void*)&LoadingGradientCount, 0x5FB678))
+        Log("loading bar: unexpected conversion call, gradient limit not applied");
     if (!(g_test.skip & 0x1)) InstallFrameLimiter();
     if (!(g_test.skip & 0x2)) InstallAudioHooks();
     if (!(g_test.skip & 0x4)) InstallBikeColorHook();
