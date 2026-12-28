@@ -110,6 +110,8 @@ struct TestMode {
     bool edge = false;         // edge: the window keeps one pixel column on the screen (full refresh rate, for frame statistics)
     int mouseAt = 0;           // mouse=N: the mouse on the open menu, N s in (mouse.cpp)
     bool mapper = false;       // mapper: with mouse=N, the controller mapper warning, both its buttons by mouse
+    int typing = 0;            // typing: with mouse=N, 40 keys typed on the cheat code screen, 8 at a time; typing=2: as it was, keys lost before Present
+    int typed = 0;             // ...characters in the game's list, counted at each of the three times a frame it takes its messages
     bool cheats = false;       // cheats: with mouse=N, the mouse on the cheat code screen
     bool riders = false;       // riders: with mouse=N, the mouse on Select Rider, Select Bike and Select Level instead
     int skip = 0;              // skip=0xN: hook groups left out, bits in InstallPatches' order (which one causes a crash?)

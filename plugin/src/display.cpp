@@ -529,6 +529,7 @@ HRESULT STDMETHODCALLTYPE TclHook(IDirect3DDevice9* dev) {
 // In a window whose client area isn't the game's shape (maximized, resized by Windows): the picture keeps its
 // shape, centred, black bars around it.
 void PumpMessages();
+void PumpBeforePresent();
 // The game also empties its message queue only now and then, not every frame (0x460FB0 is called while it's paused,
 // from the video player, from some pad reads): in a window only a few messages a second got through, so Windows
 // showed the loading spinner and clicks went nowhere (user 2026-12-19). Every frame in window modes the queue is
@@ -561,7 +562,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* dev, const RECT* src, co
 HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty) {
     // fullscreen: only while the mouse is used in a menu
     const int64_t m0 = PerfNow();
-    if ((g_mode != Mode::Fullscreen || MouseInMenu()) && g_hwnd) PumpMessages();
+    if ((g_mode != Mode::Fullscreen || MouseInMenu()) && g_hwnd) PumpBeforePresent();
     const int64_t m1 = PerfNow();
     if (const int64_t at = PerfHandOver()) {
         // the card starts on the frame now, not when Present is called
@@ -683,8 +684,32 @@ void PumpMessages() {
     }
 }
 
-void __cdecl GamePump() {
+// Typed characters (user 2026-12-28: "keyboard presses take some effort to press for textfields (eg: cheats)"). The window procedure puts them in a list
+// (0x7350A0, how many at 0x7352E8, 15 at most) that every frame empties first (0x422A4F), then the game takes its messages (GamePump), then the menus
+// read the list. What came in with the pump before Present was thrown away unread: most key presses. They are kept for the next frame.
+bool g_gamePumps = false;   // GamePump is in place
+uint32_t g_typed[15];
+uint32_t g_typedN = 0;
+DWORD g_typedAt = 0;
+void PumpBeforePresent() {
+    auto* list = (uint32_t*)0x7350A0;
+    auto* n = (volatile uint32_t*)0x7352E8;
+    if (!g_gamePumps || (g_test.on && g_test.typing == 2)) { PumpMessages(); return; }
+    const uint32_t was = *n;
     PumpMessages();
+    for (uint32_t i = was; i < *n && i < 15 && g_typedN < 15; ++i) { g_typed[g_typedN++] = list[i]; g_typedAt = GetTickCount(); }
+    if (*n > was) *n = was;
+}
+void __cdecl GamePump() {
+    auto* list = (uint32_t*)0x7350A0;
+    auto* n = (volatile uint32_t*)0x7352E8;
+    if (g_gamePumps && g_typedN) {
+        if (GetTickCount() - g_typedAt < 500)   // (older: typed before something loaded)
+            for (uint32_t i = 0; i < g_typedN && *n < 15; ++i) { list[*n] = g_typed[i]; *n = *n + 1; }
+        g_typedN = 0;
+    }
+    PumpMessages();
+    if (g_test.on && g_test.typing && *n) { g_test.typed += (int)*n; Log("typing test: %d characters so far", g_test.typed); }
 }
 
 }  // namespace
@@ -735,6 +760,7 @@ void InstallDisplayMode() {
         std::memcpy(b + 1, &rel, 4);
         VirtualProtect((void*)0x460FB0, 5, PAGE_EXECUTE_READWRITE, &old);
         std::memcpy((void*)0x460FB0, b, 5);
+        g_gamePumps = true;
         VirtualProtect((void*)0x460FB0, 5, old, &old);
         FlushInstructionCache(GetCurrentProcess(), (void*)0x460FB0, 5);
     } else {

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <thread>
 #include <vector>
 
 #include "camera.h"
@@ -322,6 +323,36 @@ void TestCheatsStep() {
     if (s.shot) g_test.shot = s.shot;
 }
 
+// mouse=N,typing: the cheat code screen, and 8 digits typed five times, at uneven moments of the frame; Backspace in between.
+void TestTypingStep() {
+    static DWORD t0 = GetTickCount();
+    static int step = 0;
+    const float t = (GetTickCount() - t0) / 1000.0f - g_test.mouseAt;
+    if (step == 0 && t >= 0) { ++step; TestPhotoFolder(); EngineRunScript("mtxe_test_cheats"); }
+    if (step == 1 && t >= 4) {
+        ++step;
+        std::thread([] {
+            HWND w = DisplayWindow();
+            auto key = [&](WPARAM vk) {
+                const LPARAM scan = (LPARAM)MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC) << 16;
+                PostMessageA(w, WM_KEYDOWN, vk, scan | 1);
+                Sleep(43);
+                PostMessageA(w, WM_KEYUP, vk, scan | 0xC0000001);
+                Sleep(47 + rand() % 23);
+            };
+            for (int round = 0; round < 5; ++round) {
+                for (int i = 0; i < 8; ++i) key('1' + i);
+                Sleep(300);
+                if (round == 0) { g_test.shot = "typed 12345678"; Sleep(500); }
+                Log("typing test: round %d, 8 keys sent", round + 1);
+                for (int i = 0; i < 8; ++i) key(VK_BACK);
+                Sleep(200);
+            }
+            Log("typing test: 80 keys sent, the menus saw %d", g_test.typed);
+        }).detach();
+    }
+}
+
 // mouse=N,mapper: the controller mapper warning on the open menu; the mouse on its second button, OK clicked, then the menu
 // under it; shown again, and with the d-pad: down, up, down, A (Don't Show Again).
 void TestMapperStep() {
@@ -460,13 +491,14 @@ bool InARow(const uint8_t* menu) {
 }  // namespace
 
 // ---- the pointer's picture ---------------------------------------------------------------------------------
-// A pointer in the style of the game's PlayStation d-pad icons (user 2026-12-28: "shade the cursor arrow like the dpad button where there is shadow inside
-// ... change its color to yellow with a bit of gray on it"): a bevelled arrow, light from the top left, its lower right edges in grey shade, and a soft
-// shadow under it. Drawn here from its outline, so it is sharp at any size and needs no file of the game's.
+// A pointer in the style of the game's d-pad icons (user 2026-12-28: "shade the cursor arrow like the dpad button where there is shadow inside ... yellow with a
+// bit of gray on it", "follow the blockiness of the textures", "add a black outline"): a bevelled arrow, light from the top left, its lower right edges in grey
+// shade, a black outline and a soft shadow. Drawn from its outline at the icons' own size, then enlarged with the filter the game enlarges those with.
 namespace {
 struct Picture { int w = 0, h = 0; std::vector<uint32_t> px; };   // 0xAARRGGBB
-constexpr float kShape[7][2] = {{0.6f, 0.6f}, {11.6f, 0.6f}, {8.9f, 3.9f}, {15.4f, 10.4f}, {10.4f, 15.4f}, {3.9f, 8.9f}, {0.6f, 11.6f}};   // in 16ths of its height
-int ArrowTip(int h) { return h * 6 / 160; }   // the tip's pixel, across and down
+constexpr int kRows = 16;   // of the small picture, as the d-pad icons have
+constexpr float kShape[7][2] = {{1, 1}, {12, 1}, {9.3f, 4.3f}, {15.8f, 10.8f}, {10.8f, 15.8f}, {4.3f, 9.3f}, {1, 12}};
+int ArrowTip(int h) { return h / kRows; }   // the tip's pixel, across and down
 // How far inside the outline a point is (outside: less than 0), and how much the edge nearest to it faces the light: 1 to -1.
 float Inside(float x, float y, float& light) {
     float best = 1e9f;
@@ -481,34 +513,58 @@ float Inside(float x, float y, float& light) {
     }
     return in ? best : -best;
 }
-// The arrow h rows high; its shadow comes on top of that.
-const Picture& Arrow(int h) {
-    static std::map<int, Picture> made;
-    Picture& out = made[h];
+const Picture& SmallArrow() {
+    static Picture out;
     if (!out.px.empty()) return out;
-    out.w = out.h = h + (int)std::lround(h * 0.16f);
+    out.w = out.h = kRows + 3;   // room for the shadow
     out.px.resize((size_t)out.w * out.h);
-    static const float kYellow[3] = {226, 173, 58}, kGrey[3] = {120, 116, 106}, kShade[3] = {66, 62, 54};
+    static const float kYellow[3] = {236, 178, 52}, kGrey[3] = {120, 116, 106}, kShade[3] = {66, 62, 54}, kLine[3] = {8, 7, 6};
     auto smooth = [](float t) { t = std::clamp(t, 0.0f, 1.0f); return t * t * (3 - 2 * t); };
-    const float k = 16.0f / h;
     for (int y = 0; y < out.h; ++y)
         for (int x = 0; x < out.w; ++x) {
             float sum[3] = {}, light = 0;
             int n = 0;
-            for (int s = 0; s < 16; ++s) {   // 16 points in every pixel, for smooth edges
-                const float u = (x + (s % 4 + 0.5f) / 4) * k, v = (y + (s / 4 + 0.5f) / 4) * k, d = Inside(u, v, light);
-                if (d <= 0) continue;
+            for (int s = 0; s < 16; ++s) {   // 16 points in every pixel
+                const float u = x + (s % 4 + 0.5f) / 4, v = y + (s / 4 + 0.5f) / 4, d = Inside(u, v, light) - 1.25f;   // the outline's width
+                if (d <= -1.25f) continue;
                 ++n;
-                const float bevel = 0.62f * smooth(1 - d / 2) * light, grey = std::clamp((u + v - 6) / 26, 0.0f, 1.0f) * 0.38f;
+                const float bevel = 0.62f * smooth(1 - d / 1.8f) * light, grey = std::clamp((u + v - 7) / 26, 0.0f, 1.0f) * 0.38f;
                 for (int c = 0; c < 3; ++c) {
                     const float body = kYellow[c] + (kGrey[c] - kYellow[c]) * grey;
-                    sum[c] += bevel > 0 ? body + (255 - body) * bevel : body + (body - kShade[c]) * bevel;
+                    sum[c] += d < 0 ? kLine[c] : bevel > 0 ? body + (255 - body) * bevel : body + (body - kShade[c]) * bevel;
                 }
             }
-            const float top = n / 16.0f, under = smooth((Inside((x + 0.5f) * k - 0.9f, (y + 0.5f) * k - 1.2f, light) + 1.4f) / 2.8f) * 0.6f * (1 - top), all = top + under;
+            const float top = n / 16.0f, under = smooth((Inside(x - 0.4f, y - 0.7f, light) + 1.4f) / 2.8f) * 0.6f * (1 - top), all = top + under;
             uint32_t p = (uint32_t)std::lround(all * 255);
             for (float c : sum) p = p << 8 | (n ? (uint32_t)std::lround(std::clamp(c / n * top / all, 0.0f, 255.0f)) : 0);
             out.px[(size_t)y * out.w + x] = p;
+        }
+    return out;
+}
+// The arrow h rows high; its shadow comes on top of that. Colours are weighted by how solid they are.
+const Picture& Arrow(int h) {
+    static std::map<int, Picture> made;
+    Picture& out = made[h];
+    if (!out.px.empty()) return out;
+    const Picture& a = SmallArrow();
+    const float k = (float)h / kRows;
+    out.w = out.h = (int)std::lround(a.w * k);
+    out.px.resize((size_t)out.w * out.h);
+    for (int y = 0; y < out.h; ++y)
+        for (int x = 0; x < out.w; ++x) {
+            const float sx = (x + 0.5f) / k - 0.5f, sy = (y + 0.5f) / k - 0.5f;
+            const int ix = (int)std::floor(sx), iy = (int)std::floor(sy);
+            float s[4] = {};
+            for (int j = iy; j <= iy + 1; ++j)
+                for (int i = ix; i <= ix + 1; ++i) {
+                    if (i < 0 || j < 0 || i >= a.w || j >= a.h) continue;
+                    const uint32_t c = a.px[(size_t)j * a.w + i];
+                    const float q = (1 - std::fabs(sx - i)) * (1 - std::fabs(sy - j)) * (c >> 24) / 255.0f;
+                    s[0] += q; s[1] += q * (c >> 16 & 255); s[2] += q * (c >> 8 & 255); s[3] += q * (c & 255);
+                }
+            uint32_t c = (uint32_t)std::lround(std::clamp(s[0], 0.0f, 1.0f) * 255);
+            for (int n = 1; n < 4; ++n) c = c << 8 | (s[0] > 0 ? (uint32_t)std::lround(std::clamp(s[n] / s[0], 0.0f, 255.0f)) : 0);
+            out.px[(size_t)y * out.w + x] = c;
         }
     return out;
 }
@@ -564,7 +620,7 @@ bool __cdecl MTXE_MouseFocused(void* /*params*/, void* /*script*/) { g_focused =
 void MousePoll() {
     if (*g_test.script) TestDoStep();
     if (g_test.menuAt > 0) TestMenuStep();
-    if (g_test.mouseAt > 0) g_test.mapper ? TestMapperStep() : g_test.cheats ? TestCheatsStep() : g_test.riders ? TestRidersStep() : TestMouseStep();
+    if (g_test.mouseAt > 0) g_test.typing ? TestTypingStep() : g_test.mapper ? TestMapperStep() : g_test.cheats ? TestCheatsStep() : g_test.riders ? TestRidersStep() : TestMouseStep();
     static POINT last{};
     static unsigned lWas = 0, rWas = 0;
     int dx = 0, dy = 0, wheel = 0;

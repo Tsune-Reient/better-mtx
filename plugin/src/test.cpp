@@ -154,6 +154,8 @@ void TestRead() {
         else if (!std::strcmp(p, "riders")) g_test.riders = true;
         else if (!std::strcmp(p, "mapper")) g_test.mapper = true;
         else if (!std::strcmp(p, "cheats")) g_test.cheats = true;
+        else if (!std::strcmp(p, "typing")) g_test.typing = 1;
+        else if (!std::strcmp(p, "typing=2")) g_test.typing = 2;
         else if (!std::strncmp(p, "cam=", 4)) g_test.cam = std::atoi(p + 4);
         else if (!std::strncmp(p, "toggle=", 7)) g_test.toggleAt = std::atoi(p + 7);
         else if (!std::strncmp(p, "drawprobe=", 10)) g_test.drawProbeAt = std::atoi(p + 10);
