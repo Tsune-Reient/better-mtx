@@ -56,7 +56,7 @@ Installing requires MTX Mototrax for PC, already installed, and takes a couple o
 2. **Download the zip** from the [latest release](https://github.com/steb-git/better-mtx/releases/latest).
 3. **Extract everything** into the MTX Mototrax folder (the one containing `MTX.exe`), and replace files when Windows asks. An existing `winmm.dll` from another ASI mod can stay, as it is the same loader.
 4. **Run `BetterMTX-Setup.exe`.** It patches the game, backs up every file it changes, adds a **Better MTX Mototrax** shortcut to the desktop and Start menu, and shows where the settings are saved. When the game is installed in Program Files, Windows asks for permission first; click **Yes**.
-5. **Play.** Use the new shortcut, or start `MTX.exe` as usual. The game opens in a window, and borderless and fullscreen modes are under **Options > Better MTX > Display > Advanced**.
+5. **Play.** Use the new shortcut, or start `MTX.exe` as usual. The game opens in a window, and borderless and fullscreen modes are under **Options > Better MTX Options > Display > Advanced**.
 
 At the end, setup asks whether to add the **console extras** (see below). Answering **n** skips them, and setup offers them again whenever it runs.
 
@@ -119,7 +119,7 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 ### Display
 
 <ul>
-<li>Renders at the screen's resolution with a wider field of view, through AlphaYellow's widescreen fix (included)</li>
+<li>A wider field of view for wide screens, through AlphaYellow's widescreen fix (included). In a window or borderless, the game is drawn at the <b>Window Size</b> you pick, which is much faster at smaller sizes; set <b>Render Size</b> to Full to always draw at the screen's resolution</li>
 <li>Windowed, borderless and fullscreen modes, switchable while playing</li>
 <li>The window can be resized, minimized and maximized, with size presets from 720p to 2160p</li>
 <li>On wide screens, the menus, HUD, text and videos keep their original 4:3 proportions instead of stretching</li>
@@ -136,8 +136,8 @@ Reports with `BetterMTX.log` attached are much easier to track down. The log is 
 <img src="docs/images/race.jpg" width="100%" alt="Racing in Minneapolis Supercross: lap counter, position, timer and speedometer in the screen corners"><br>
 <sub>Mid-race on a wide screen, with the HUD in the corners</sub>
 
-<img src="docs/images/display-options.jpg" width="400" alt="Display page: button icons, stretch UI, game and UI brightness, units, Discord status, Advanced"> <img src="docs/images/advanced-display.jpg" width="400" alt="Advanced Display page: window mode, window size, speed blur, soft shadows, smooth edges, vignette"><br>
-<sub>The Display page &nbsp;·&nbsp; Advanced Display: the window and the graphics extras</sub>
+<img src="docs/images/display-options.jpg" width="400" alt="Display page: button icons, stretch UI, game and UI brightness, units, Discord status, Advanced"> <img src="docs/images/advanced-display.jpg" width="400" alt="Advanced Display page: window mode, window size, render size, skip intro, lighting, effects, alerts"><br>
+<sub>The Display page &nbsp;·&nbsp; Advanced Display: the window, and the way to Lighting, Effects and Alerts</sub>
 
 ### Graphics
 
@@ -166,7 +166,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
 <li><b>Vignette:</b> darker edges while you ride, for a focused look. Sides darkens the corners, Top shades the sky from the top down, and Both does both</li>
 <li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default except the vignette</li>
-<li>60 fps comes first: where a heavy part of a level drops below 60, the effects are drawn more cheaply first, then step aside one after another, the heavy ones first, and come back once the game runs smoothly again</li>
+<li>60 fps comes first, and the look stays: where a heavy part of a level drops below 60, only small things such as the ambient occlusion step aside, and come back shortly after. The lighting, sun, fog, water, textures and blur are never switched off</li>
 </ul>
 
 <img src="docs/images/water.jpg" width="100%" alt="A rider crossing the quarry pond in front of a yellow dump truck, both mirrored in the water, spray behind the bike"><br>
@@ -205,7 +205,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>Focus blur, motion blur, background blur and speed lines, 9 filters, exposure, contrast, saturation, vignette, top shade and film grain</li>
 <li>A watermark with the MTX Mototrax or Better MTX logo, a white frame and a letterbox</li>
 <li>Your ride's Speed Blur and Vignette come along, already set up, and can be turned down in the panel</li>
-<li>Photos are saved as full-resolution PNGs in <b>Pictures\MTX Mototrax Captures</b>, without the menus or the HUD</li>
+<li>Photos are saved as PNGs in <b>Pictures\MTX Mototrax Captures</b>, without the menus or the HUD, at the size the game is drawn at (Render Size: Full gives the largest)</li>
 <li>Works with a controller or with the keyboard and mouse</li>
 </ul>
 
@@ -236,7 +236,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 ### Settings in the game
 
 <ul>
-<li>All settings are under <b>Options &gt; Better MTX</b>, and apply and save when leaving a page, no restart needed</li>
+<li>All settings are under <b>Options &gt; Better MTX Options</b>. They apply right away or when leaving a page, and are saved for you. Almost nothing needs a restart: Render Size and Skip Intro wait for the next start, and so can real fullscreen when the game is drawn smaller than your screen</li>
 <li>Separate pages for Display, Advanced, Lighting, Effects, Alerts, Controls, Camera, Vibration, Xbox controller, DualShock 4 and DualSense</li>
 <li>No config file editing required, though <code>BetterMTX.ini</code> is still there for manual changes</li>
 </ul>
@@ -297,7 +297,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>Xbox One and Series controllers carry the engine through RT, the brakes through LT, and bumps and landings through both triggers</li>
 <li>Controllers without trigger motors get the same feedback through the main rumble motors</li>
 <li>The DualShock 4 adds a light engine buzz</li>
-<li>The DualSense's adaptive triggers add resistance and vibration while riding (and go slack when paused or in menus), and over Bluetooth its HD haptics play the engine, the ground and every landing</li>
+<li>The DualSense's adaptive triggers add resistance and vibration while riding (and go slack when paused or in menus), and its HD haptics, over Bluetooth or a USB cable, play the engine, the ground and every landing</li>
 </ul>
 
 <img src="docs/images/vibration.jpg" width="100%" alt="Vibration page: game rumble, engine buzz, idle buzz, ground rumble, brake feel">
@@ -306,7 +306,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 
 <ul>
 <li>The lightbar glows yellow or matches the colour of the bike's brand</li>
-<li>Over Bluetooth, the announcer, menu sounds and engine play through the controller's speaker</li>
+<li>The announcer, menu sounds and engine play through the controller's speaker, over Bluetooth or a USB cable <i>(the DualShock 4's cable is new, not tried on a real one yet)</i></li>
 </ul>
 
 <img src="docs/images/dualshock4.jpg" width="100%" alt="DualShock 4 page: lightbar, colour, bike colour, speaker settings">
@@ -314,9 +314,9 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 ### DualSense
 
 <ul>
-<li>Over Bluetooth, HD haptics replace plain rumble: the engine's beat follows the revs, each grip feels its own wheel, and landings and crashes hit hard</li>
+<li>Over Bluetooth or a USB cable, HD haptics replace plain rumble: the engine's beat follows the revs, each grip feels its own wheel, and landings and crashes hit hard</li>
 <li>The announcer, menu sounds and engine play through the controller's speaker, like on the DualShock 4</li>
-<li>The gas trigger has a light step before full throttle and buzzes with the engine</li>
+<li>The gas trigger has a step of resistance in the first third of the pull, then buzzes with the engine</li>
 <li>The lightbar glows yellow or matches the colour of the bike's brand</li>
 </ul>
 
@@ -398,7 +398,7 @@ plugin/            CMake project (Visual Studio 18 2026, Win32)
     photo_mode.*     Photo Mode: the cameras, settings, rider poses and hiding the rider
     photo_engine.*   Photo Mode: freezing the game while it keeps drawing
     photo_fx.*       the post-processing passes (photo effects, Smooth Edges / FXAA), shared with the ride effects
-    photo_ui.*       Photo Mode's panel; photo_save.* the PNG writer; photo_logo.* the watermark
+    photo_ui.*       Photo Mode's shutter flash (its panel is made of game menus: tools/menu_settings.py); photo_save.* the PNG writer; photo_logo.* the watermark
     ride_blur.*      Speed Blur while riding, and the 60 fps guard that steps the effects down
     rider_mask.*     the stencil mask that keeps riders and bikes sharp
     shadows.*        Soft Shadows

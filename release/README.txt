@@ -18,10 +18,12 @@ What it does
 * On wide screens the menus, HUD, text and videos keep their 4:3 shape in the middle instead of being
   stretched; the 3D world and full-screen backgrounds still fill the screen.
 * Only one copy of the game runs at a time: starting it again brings the running game to the front.
-* Includes AlphaYellow's widescreen fix: the game renders at your screen's resolution with a wider view.
-* Settings in the game: Options > Better MTX, with pages for Display, Controls, Camera, Vibration, Xbox,
-  DualShock 4 and DualSense. Changes apply and are saved when you leave a page (Done or Back).
-* Mouse in the menus: point at an item to select it, left click to choose, right click to go back, wheel to
+* Includes AlphaYellow's widescreen fix: a wider view, and the game can render at your screen's resolution (in a
+  window or borderless it is drawn at the size picked under Window Size unless Render Size is Full).
+* Settings in the game: Options > Better MTX Options ("Options > Better MTX" below), with pages for Display, Controls,
+  Camera, Vibration, Xbox, DualShock 4 and DualSense. Window, brightness, lighting, effects and field of view change as
+  you pick them, the rest when you leave the page (Done or Back), which also saves them.
+* Mouse in the menus, with a pointer in the game's own style: point at an item to select it, left click to choose, right click to go back, wheel to
   move up and down. On an option, click the left or right half of its box to change it.
 * Alerts: a warning when your controller disconnects while you ride (the game pauses), and one in the menus when a
   controller mapper is at work (DS4Windows, DSX, Steam Input, reWASD...), because that can take away vibration,
@@ -31,7 +33,7 @@ What it does
 * Trigger Calibration for every controller: where the gas and brake triggers start and where they reach
   full, with live readings (Options > Better MTX > Controls > Trigger Calibration).
 * Brightness sliders in the game: Options > Game Options > Display Options > "Game Brightness"
-  (the 3D world) and "UI Brightness" (menus, HUD and text); also on the Better MTX Options page.
+  (the 3D world) and "UI Brightness" (menus, HUD and text); also under Options > Better MTX > Display.
 * Vibration made for each controller (see "Vibration by controller" below).
 * DualShock 4 lightbar: yellow by default, changes to your bike maker's colour.
 * DualShock 4 and DualSense speaker (Bluetooth or USB cable): menu sounds and your engine play through the
@@ -43,7 +45,7 @@ What it does
   on your Discord profile while Discord is running. Off switch: Options > Better MTX > Display.
 * Photo Mode: pause the race and pick Photo Mode to circle or fly around your frozen rider, strike a
   trick pose, zoom, add motion blur, focus, filters, a logo watermark and a white frame, and save
-  full-resolution photos to
+  photos to
   Pictures\MTX Mototrax Captures
   (see Photo Mode below).
 * Field of View: widen or narrow the riding camera, and more camera distances when you press Select to
@@ -55,12 +57,11 @@ What it does
   Going straight, your speed is played up a little, as racing games do; turning is true to life. Riders
   and bikes stay sharp down to the tyres and boots, while the ground right beside them blurs. It is made
   to hold 60 fps on low-end laptop graphics, and looks the same on every PC. 60 fps comes first: where the
-  game itself misses 60 fps for a while (a heavy part of a level), the blur takes fewer samples (hardly
-  visible) and the light is drawn smaller, then Sun Rays with the ground's Surface Detail, Smooth Edges, Better Lighting with Extra Dirt and at last the blur itself step
-  aside, and each comes back after 15 s at 60. Nothing is switched off while the graphics card has time to spare,
-  and what didn't help is switched on again.
-  The streaks stay, frozen, behind
-  the pause menu, and the main menu's moving scenes blur too. Select Rider, Select Bike and the Trick Book stay sharp.
+  game itself misses 60 fps for a while (a heavy part of a level), only small things step aside: the blur takes
+  fewer samples (hardly visible), then the soft shade in corners (ambient occlusion) and the finest grain of the
+  ground go. They are tried again after 15 s at 60. The lighting, sun, fog, water, ground textures, dirt and the
+  blur itself are never switched off, and nothing is drawn at a lower resolution.
+  The streaks stay, frozen, behind the pause menu, and the main menu's moving scenes blur too. Select Rider, Select Bike and the Trick Book stay sharp.
   (Options > Better MTX > Display > Advanced > Effects > Speed Blur: Off or 1 to 10, 10 by default.)
 * Better Lighting: the level's sun shines on the bikes, helmets, goggles, boots and pads, which also reflect
   the sky and the ground: bare metal most, paint and plastic less, mud hardly.
@@ -74,7 +75,7 @@ What it does
   the stands stay darker, and riders brighten as they pass under a lamp. Outdoors, trees and buildings cast shadows by the level's sun, light
   falls through the leaves, and riders and bikes lighten and darken part by part as they cross a shadow.
   (Options > Better MTX > Display > Advanced > Lighting > Lighting: Better, the default, or Classic, the game's own light
-  as it was in 2004. Classic also leaves out Surface Detail and Sun Rays; wheel tracks stay.)
+  as it was in 2004. Classic also leaves out Surface Detail, Sun Rays and Ground Fog; wheel tracks stay.)
 * Surface Detail: every picture on the ground, rocks, walls and signs gets bumps, depth, roughness and metal of its own. They are worked
   out from the picture itself the first time the game loads it, so mods with new textures get them too, with nothing to install, and kept
   in BetterMTX-maps.cache (up to 600 MB, safe to delete) for the next start. Small pictures also get a sharper version, kept in
@@ -162,7 +163,8 @@ without the speed: the rider stays sharp and everything else smears the same amo
 bike goes on screen, even standing still. Low values are a light touch (it adds to Motion Blur). With anti-aliasing on
 (the game's own setting) the blur can't tell near from far and smears everything the same.
 
-Photos are saved as PNG at the game's full resolution in your Pictures folder, under
+Photos are saved as PNG at the size the game is drawn at (Render Size: Full gives larger ones, see
+"Window or fullscreen") in your Pictures folder, under
 "MTX Mototrax Captures". The menus and the HUD are never in the photo.
 Not in online games or split screen.
 
@@ -177,7 +179,7 @@ Options > Better MTX > Camera:
   three: Close, Far, Very Far, High and Low. Off = the game's three views only.
 * Camera Motion: the camera moves a little with the bike: it leans, sinks on landings, falls back on the gas and
   looks into turns, always smoothly (Off or 1 to 10, 5 by default). The first-person view shows your rider's
-  arms and hands on the handlebar now, with a slight colour fringe at the edges of the picture as a real lens has (with Realistic
+  arms and hands on the handlebar now, with a slight colour fringe at the edges of the picture as a real lens has (with Better
   Lighting) and now and then a small speck of mud at the side that the wind takes away in a few seconds (with Extra Dirt).
 
 
@@ -192,7 +194,9 @@ Install
    It also creates the settings file BetterMTX.ini and shows where it is, and adds a
    "Better MTX Mototrax" shortcut to your desktop and Start menu.
    If the game is in Program Files, Windows will ask for permission - click Yes.
-4. Optional: pick windowed or fullscreen in the game (Options > Better MTX > Display > Advanced), then restart.
+4. Optional: pick windowed, borderless or fullscreen in the game (Options > Better MTX > Display > Advanced > Window
+   Mode). It changes at once; if the game is drawn smaller than your screen, Fullscreen fills the screen without a
+   border first and becomes real fullscreen at the next start.
 5. Start the game with the "Better MTX Mototrax" shortcut (or MTX.exe as usual). It opens in a window
    unless you chose fullscreen.
 
@@ -206,7 +210,8 @@ Setup removes the old MTXEnhanced.asi (both must never be loaded together), and 
 You can delete the old "Uninstall MTX Enhanced.bat" and MTXEnhanced-Setup.exe afterwards.
 
 Widescreen: the zip includes AlphaYellow's MTX Mototrax Widescreen Fix (MTXMototraxWidescreenFix.asi),
-which makes the game render at your screen's resolution with a wider field of view. Setup creates its
+which lets the game render at your screen's resolution with a wider field of view (in a window or borderless, Render
+Size: Window, the default, draws it at the size picked under Window Size instead). Setup creates its
 settings file, MTXMototraxWidescreenFix.ini, if you don't have one (Width/Height 0 = your screen's
 resolution; FOVFactor widens or narrows the view). An existing one is kept.
 
@@ -255,12 +260,13 @@ Change it to one of:
   fullscreen   the game's original exclusive fullscreen
 For example, for the original fullscreen:  WindowMode=fullscreen
 Save the file and restart the game.
-Or change it in the game: Options > Better MTX > Display > Advanced > Window Mode (applies when you leave the page).
+Or change it in the game: Options > Better MTX > Display > Advanced > Window Mode (it switches at once).
 
 Window size: Options > Better MTX > Display > Advanced > Window Size: Fit Screen (as large as fits), 720p, 900p,
 1080p, 1440p, 2160p, or Custom (the size you last dragged the window to). It changes at once.
-You can also drag the window's edges (the picture keeps its shape) or use the maximize button
-(black bars fill the rest of the screen if its shape is different). In BetterMTX.ini: [Display] WindowSize,
+You can also drag the window's edges (the picture keeps its shape) or use the maximize button (the picture
+fills the window, slightly stretched if its shape is different; with FlipPresent=0 it keeps its shape, with black bars).
+In BetterMTX.ini: [Display] WindowSize,
 for example WindowSize=1600x900.
 
 FlipPresent in BetterMTX.ini (1 = on): windows and borderless are shown without Windows copying every picture. Set it
@@ -311,7 +317,7 @@ Xbox One / Series (impulse triggers, USB or Bluetooth)
     and the faster you go.
   * Both triggers also carry the ground (rear wheel in RT, front wheel in LT: bumps, gravel, sliding)
     and kick on landings. Quiet in the air.
-  * The grip motors shake like a DualShock's: the engine's beat in the right grip, the ground, bumps,
+  * The grip motors shake like a DualShock's: the engine's beat and the ground in the right grip, bumps,
     braking and landings in the left, plus the game's own rumble (crashes). Softer than the triggers;
     Engine Buzz, Ground Rumble and Brake Feel switch the parts on and off.
 
@@ -341,7 +347,7 @@ DualShock 4 and DualSense (body motors)
   * The revs come from your own bike's engine sound, not the crowd or the ambience.
 
 DualSense, in addition
-  * Adaptive triggers: the gas trigger has a light step before full throttle and buzzes with the engine
+  * Adaptive triggers: the gas trigger has a firm step in the first third of the pull and past it buzzes with the engine
     while you hold it; the buzz drops out when you pull the clutch or change gear and comes back as the
     revs climb. The brake trigger firms up near the end. Paused, in menus and between races both
     triggers are free.
@@ -359,7 +365,8 @@ Nothing vibrates at idle unless you turn IdleBuzz on (saves battery).
 Settings
 --------
 Easiest: in the game, Options > Better MTX. Left / right changes a value; leaving the page (Done
-or Back) applies the changes and saves them to BetterMTX.ini. Nothing needs a restart.
+or Back) applies the changes and saves them to BetterMTX.ini. Only Skip Intro and Render Size wait for the next start,
+and Fullscreen when the game is drawn at another size than your screen (see Window or fullscreen).
 
 BetterMTX.ini is created by Setup (or the first time you start the game), next to MTX.exe.
 If the game is in Program Files, it goes to %LOCALAPPDATA%\BetterMTX instead (paste that into the
@@ -373,8 +380,9 @@ The file is sorted like this:
                  SkipIntro (1 = no logo / intro movies at startup)
   [Camera]       FieldOfView (-10 to +30 degrees added to the riding camera), ExtraCameras (1 = more views), CameraMotion (0 off, 5 normal, 10 twice),
                  SpeedBlurAmount (0 off to 10 full), SoftShadows (0 off, 1 soft, 2 softer)
-  [Controls]     every controller: Layout (triggers / xbox / ps2), deadzones, analog triggers,
-                 GasStart / GasFull / BrakeStart / BrakeFull (trigger calibration, 0.0-1.0),
+  [Controls]     every controller: Layout (triggers / xbox / ps2), SplitPlayers (1 = one controller per player, for two
+                 players; 0 = every controller drives player 1), deadzones, analog triggers,
+                 GasStart / BrakeStart (0.00-0.45) and GasFull / BrakeFull (0.50-1.00) (trigger calibration),
                  Steering (stick / gyro), GyroSensitivity (1-10), GyroDeadzone (degrees), JoyCon2 (1 = look for them),
                  DisconnectPopup and MapperWarning (the two alerts)
   [Vibration]    every controller: Rumble (game rumble) on/off + strength, EngineBuzz on/off + strength,
@@ -390,7 +398,8 @@ The file is sorted like this:
 
 Examples:
   Turn off all controller vibration ............ [Vibration] Rumble=0, EngineBuzz=0, GroundRumble=0,
-                                                 BrakeGrind=0 and [Xbox] ImpulseTriggers=0
+                                                 BrakeGrind=0, [Xbox] ImpulseTriggers=0 and
+                                                 [DualSense] AdaptiveTriggers=0
   Xbox: no engine in the gas trigger ........... [Xbox] EngineOnTriggers=0
   Xbox: no brake grinding ...................... [Vibration] BrakeGrind=0
   Stronger Xbox triggers ....................... [Xbox] TriggerStrength=0.9
@@ -441,9 +450,11 @@ Controller notes
 Uninstall
 ---------
 Double-click "Uninstall Better MTX.bat" in the game folder.
-This restores MTX.exe, qb.pre and your old controller settings, and removes the plugin files,
+This restores MTX.exe, qb.pre and your old controller settings, and removes the plugin,
 settings, the console extras and the "Better MTX Mototrax" shortcuts. winmm.dll and the widescreen fix are left in place because they
 work without Better MTX; delete winmm.dll and the MTXMototraxWidescreenFix files if you don't want them.
+BetterMTX-Setup.exe, BetterMTX-at3.dll, BetterMTX-previous.log, "Uninstall Better MTX.bat", README.txt and LICENSES.txt
+stay too; you can delete them.
 
 
 Problems?
