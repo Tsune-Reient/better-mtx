@@ -712,8 +712,10 @@ bool ImportTracks(const std::string& game, const DiscImage& d) {
     int tracks = 0;
     for (const HedEntry& e : ParseHed(h)) {
         if (e.name.rfind("\\buildtracks\\", 0) != 0 || !EndsWith(e.name, ".prk")) continue;
+        const std::string file = e.name.substr(13);   // only the names we know: one with "..\" in it would end up outside the game folder
+        if (std::none_of(std::begin(kPspTrackFiles), std::end(kPspTrackFiles), [&](const char* t) { return !_stricmp(t, file.c_str()); })) continue;
         Bytes prk;
-        if (d.iso.Read(wo + e.off, e.size, prk) && WriteFileAll(game + "\\data\\buildtracks\\" + e.name.substr(13), prk)) ++tracks;
+        if (d.iso.Read(wo + e.off, e.size, prk) && WriteFileAll(game + "\\data\\buildtracks\\" + file, prk)) ++tracks;
     }
     if (tracks < 32 || !HasPspTracks(game)) {
         Fail("only %d of the 32 race tracks could be copied", tracks);
