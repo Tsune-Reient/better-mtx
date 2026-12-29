@@ -60,6 +60,7 @@ OPTION_LISTS = {
     'mtxe_arr_trig_full': [str(v) for v in range(50, 101, 5)],               # 11
     'mtxe_arr_trig_now': [str(v) for v in range(0, 101, 5)],                 # 21
     'mtxe_arr_vignette': ['Off', 'Sides', 'Top', 'Both'],
+    'mtxe_arr_super': ['Off', '2x', '3x', '4x'],
     'mtxe_arr_window': ['Windowed', 'Borderless', 'Fullscreen'],
     'mtxe_arr_winsize': ['Fit Screen', '720p', '900p', '1080p', '1440p', '2160p', 'Custom'],
     'mtxe_arr_render': ['Window', 'Full'],
@@ -99,7 +100,7 @@ def option_item(idx, text, opt, arr):
     o += kv('pad_right_script', N('motox_array_option_update')) + EOL
     o += N('has_hmenu') + EOL
     o += kv('option_array', N(arr)) + EOL
-    if len(OPTION_LISTS[arr]) > 4 and arr != 'mtxe_arr_color':
+    if (len(OPTION_LISTS[arr]) > 4 and arr != 'mtxe_arr_color') or arr == 'mtxe_arr_super':   # (not from Off straight to 4x)
         o += N('option_no_wrap') + EOL
     o += kv('option_read_script', N('MTXE_GetOption')) + EOL
     o += kv('option_write_script', N('MTXE_SetOption')) + EOL
@@ -196,6 +197,8 @@ PAGES = [
         option_item(3, 'Sun Rays', 'sun_rays', 'mtxe_arr_off_on'),
         option_item(4, 'Ground Fog', 'ground_fog', 'mtxe_arr_off_on'),   # user 2026-12-27: "volumetric fog" (fog.cpp)
         option_item(5, 'Contrast', 'contrast', 'mtxe_arr_blur'),         # user 2026-12-29; Classic and Better (brightness.cpp)
+        option_item(6, 'Supersampling', 'supersampling', 'mtxe_arr_super'),   # Tsune-Reient's, pull request #2 (display.cpp, sharpen.cpp);
+        option_item(7, 'Sharpening', 'sharpening', 'mtxe_arr_pct100'),        # rows 6 and 7: mtxe_refresh_picture
     ]),
     # the graphics extras, a page of their own since 1.6 (they didn't fit under Advanced)
     ('effects', 'Effects', False, [
@@ -1091,6 +1094,14 @@ def build_defs():
     # Trigger Calibration: the readings (the plugin runs it when one changes)
     o += SCRIPT + N('mtxe_refresh_triggers') + EOL
     for row, opt in ((3, 'gas_now'), (6, 'brake_now')):
+        item = N('MotoxVmenuItem%d' % row)
+        o += IF + N('ScreenElementExists') + kv('id', item) + EOL
+        o += N('RunScriptOnScreenElement') + kv('id', item) + N('motox_array_option_update')
+        o += kv('params', LB + kv('mtxe_opt', N(opt)) + RB) + EOL + ENDIF + EOL
+    o += ENDSCRIPT + EOL
+    # Lighting: Supersampling and Sharpening again (the plugin runs it: Sharpening goes with Supersampling, and the card can refuse a size)
+    o += SCRIPT + N('mtxe_refresh_picture') + EOL
+    for row, opt in ((6, 'supersampling'), (7, 'sharpening')):
         item = N('MotoxVmenuItem%d' % row)
         o += IF + N('ScreenElementExists') + kv('id', item) + EOL
         o += N('RunScriptOnScreenElement') + kv('id', item) + N('motox_array_option_update')

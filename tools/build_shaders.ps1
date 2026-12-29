@@ -24,6 +24,7 @@ $entries = @(
     @{ e = 'PS_SoftShadow'; p = 'ps_2_0'; v = 'kPsSoftShadow' },
     @{ e = 'PS_SoftShadowLite'; p = 'ps_2_0'; v = 'kPsSoftShadowLite' },
     @{ e = 'PS_Fxaa'; p = 'ps_3_0'; v = 'kPsFxaa' },
+    @{ e = 'PS_Sharpen'; p = 'ps_2_0'; v = 'kPsSharpen' },
     @{ e = 'PS_Vignette'; p = 'ps_3_0'; v = 'kPsVignette' },
     @{ e = 'PS_Gloss'; p = 'ps_2_b'; v = 'kPsGloss' },
     @{ e = 'PS_Relight'; p = 'ps_3_0'; v = 'kPsRelight' },

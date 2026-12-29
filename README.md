@@ -13,7 +13,7 @@
 
 **Download** the latest version on ModDB!
 
-<a href="https://www.moddb.com/mods/better-mtx" title="View Better MTX on ModDB" target="_blank"><img src="https://button.moddb.com/popularity/medium/mods/75359.png" alt="Better MTX" /></a>
+<a href="https://www.moddb.com/mods/better-mtx" title="View Better MTX on ModDB" target="_blank"><img src="https://button.moddb.com/rating/medium/mods/75359.png" alt="Better MTX" /></a>
 
 > [!TIP]
 > **There's a wiki now!** The [Better MTX Wiki](https://github.com/steb-git/better-mtx/wiki) explains every setting, effect and controller, helps when something doesn't work, and shows developers how it all fits together. In a hurry? Start with the [FAQ](https://github.com/steb-git/better-mtx/wiki/FAQ) or [Troubleshooting](https://github.com/steb-git/better-mtx/wiki/Troubleshooting).
@@ -199,7 +199,9 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li><b>Soft Shadows:</b> the rider's shadow gets a soft edge instead of the original blocky, stepped one</li>
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
 <li><b>Vignette:</b> darker edges while you ride, for a focused look. Sides darkens the corners, Top shades the sky from the top down, and Both does both</li>
-<li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default</li>
+<li><b>Supersampling:</b> got a strong graphics card? The game is drawn at 2, 3 or 4 times the size each way and shrunk to your screen, for the smoothest edges and finest detail. It changes right there in the menu, no restart. 2x is already four times the work and 4x is sixteen, so it's off until you want it, and exclusive fullscreen becomes borderless while it's on</li>
+<li><b>Sharpening:</b> goes with Supersampling and brings the fine detail of the shrunk picture forward, from 10 to 100</li>
+<li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default, apart from Supersampling and Sharpening</li>
 <li>60 fps comes first, and the look stays: where a heavy part of a level drops below 60, only small things such as the ambient occlusion step aside, and come back shortly after. The lighting, sun, fog, water, textures and blur are never switched off</li>
 </ul>
 
@@ -477,7 +479,9 @@ plugin/            CMake project (Visual Studio 18 2026, Win32)
     shaders/         photo.hlsl and the compiled photo_shaders.h (tools/build_shaders.ps1)
     test.*           background test mode (hidden window, no sound; plugin/test/bgtest.ps1)
     brightness.*     brightness sliders, UI vertex colour, world pass, 4:3 UI on wide screens
-    display.*        window mode: D3D9 CreateDevice/Reset wrap, ShowWindow/cursor fixes
+    display.*        window mode: D3D9 CreateDevice/Reset wrap, ShowWindow/cursor fixes; Supersampling
+    sharpen.*        Supersampling's shrink to the window, and Sharpening
+    pad_backup.h     the player's own controller settings kept before the plugin's go in, shared with setup
     settings_menu.*  Options > Better MTX pages
     discord.*        Discord rich presence
     audio_hook.*     DirectSound hooks, engine telemetry (revs)
@@ -554,6 +558,7 @@ Every patch checks the original bytes before changing anything. When they don't 
 - **[SAxense](https://github.com/egormanga/SAxense)** by [egormanga](https://github.com/egormanga) and **[dualsense-tester](https://github.com/daidr/dualsense-tester)** by [Xuezhou Dai](https://github.com/daidr), whose notes on the DualSense haptics and speaker reports made those features possible
 - **[DS4AudioStreamer](https://github.com/asimonf/DS4AudioStreamer)** by [Alberto Simon](https://github.com/asimonf) and **[Playing sound on DualShock4 from a computer](https://habr.com/ru/articles/302356/)** by a1ien_n3t on Habr, which showed how the DualShock 4 takes sound over Bluetooth
 - **[FFmpeg](https://ffmpeg.org)**'s ATRAC3plus decoder, as extracted by **[PPSSPP](https://github.com/hrydgard/ppsspp)** (at3_standalone), which reads the songs on the PSP disc image
+- **[Tsune-Reient](https://github.com/Tsune-Reient)** for Supersampling and Sharpening, and the fix for the 4K loading screen crash ([#2](https://github.com/steb-git/better-mtx/pull/2)), written with OpenAI's ChatGPT
 - **Shaalek** for the [MTX PRO mod](https://www.moddb.com/mods/mtx-pro-mod-v01/downloads/mtx-pro-v0-1)
 
 ## Licenses and Legal

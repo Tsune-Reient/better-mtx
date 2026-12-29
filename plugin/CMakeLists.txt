@@ -23,7 +23,7 @@ add_library(BetterMTX SHARED
   src/bikecolor.cpp src/terrain.cpp src/brightness.cpp src/settings_menu.cpp src/discord.cpp src/display.cpp
   src/ds4_speaker.cpp src/ds5_haptics.cpp src/usb_pad.cpp src/watchdog.cpp src/unplug.cpp src/mapper.cpp src/mapper_scan.cpp src/steam_haptics.cpp src/perf.cpp src/keys.cpp src/konami.cpp src/test.cpp src/throttle.cpp src/intro.cpp src/psp_music.cpp src/ps2_movie.cpp src/mpeg2.cpp
   src/camera.cpp src/photo_mode.cpp src/photo_engine.cpp src/photo_fx.cpp src/photo_ui.cpp src/photo_save.cpp
-  src/photo_logo.cpp src/ride_blur.cpp src/shadows.cpp src/lighting.cpp src/sun.cpp src/sun_map.cpp src/lamps.cpp src/surface.cpp src/map_cache.cpp src/water.cpp src/tracks.cpp src/ruts.cpp src/jobs.cpp src/litter.cpp src/world_draw.cpp src/looks.cpp src/flip.cpp src/fog.cpp src/gpu_prof.cpp src/dirt.cpp src/vignette.cpp src/lens.cpp src/rain_lens.cpp src/net_riders.cpp src/arms.cpp src/units.cpp src/mouse.cpp
+  src/photo_logo.cpp src/ride_blur.cpp src/shadows.cpp src/lighting.cpp src/sun.cpp src/sun_map.cpp src/lamps.cpp src/surface.cpp src/map_cache.cpp src/water.cpp src/tracks.cpp src/ruts.cpp src/jobs.cpp src/litter.cpp src/world_draw.cpp src/looks.cpp src/flip.cpp src/fog.cpp src/gpu_prof.cpp src/dirt.cpp src/vignette.cpp src/sharpen.cpp src/lens.cpp src/rain_lens.cpp src/net_riders.cpp src/arms.cpp src/units.cpp src/mouse.cpp
     src/rider_mask.cpp
     res/plugin.rc
 )

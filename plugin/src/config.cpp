@@ -223,6 +223,8 @@ static void LoadV2() {
     g_cfg.gameBrightness = ReadI("Display", "GameBrightness", d.gameBrightness);
     g_cfg.uiBrightness = ReadI("Display", "UIBrightness", d.uiBrightness);
     g_cfg.contrast = std::clamp(ReadI("Display", "Contrast", d.contrast), 0, 10);
+    g_cfg.supersampling = std::clamp(ReadI("Display", "Supersampling", d.supersampling), 1, 4);
+    g_cfg.sharpening = std::clamp(ReadI("Display", "Sharpening", d.sharpening), 0, 10);
     g_cfg.frameRate = ReadI("Display", "FrameRate", d.frameRate);
     g_cfg.frameRate = g_cfg.frameRate <= 0 || g_cfg.frameRate > 45 ? 60 : g_cfg.frameRate > 26 ? 30 : 24;
     g_cfg.buttonPrompts = Lower(ReadStr("Display", "ButtonPrompts", "auto"));
@@ -352,6 +354,11 @@ static bool WriteIni(const Config& c = g_cfg) {
         "UIBrightness=" + std::to_string(c.uiBrightness) + "\n"
         "; Contrast of the 3D world, 0-10: darker shadows, brighter lights (0 = the game's own)\n"
         "Contrast=" + std::to_string(c.contrast) + "\n"
+        "; Supersampling: the game is drawn at 2, 3 or 4 times the size each way and shrunk to the screen, for smoother edges and\n"
+        "; finer detail. 1 = off. Needs a strong graphics card: 2 is 4 times as many pixels, 4 is 16 times. Fullscreen becomes borderless\n"
+        "Supersampling=" + std::to_string(c.supersampling) + "\n"
+        "; Sharpening of the supersampled picture, 0-10 (0 = off; nothing without Supersampling)\n"
+        "Sharpening=" + std::to_string(c.sharpening) + "\n"
         "; Pictures a second while riding: 60, 30, or 24 as in films. The game runs at the same speed, and menus stay at 60\n"
         "FrameRate=" + std::to_string(c.frameRate) + "\n"
         "; Button icons: auto (follows what you last used: PlayStation icons for a Sony controller, Xbox icons\n"
@@ -563,7 +570,7 @@ SettingsResult LoadConfig(const std::string& gameDir) {
     else if (result == SettingsResult::Existing &&
              (ReadStr("Display", "SkipIntro", "?") == "?" || ReadStr("Controls", "Steering", "?") == "?" ||
               ReadStr("Controls", "GyroSensitivity", "?") == "?" || ReadStr("Camera", "FieldOfView", "?") == "?" ||
-              ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?" || ReadStr("Display", "Ruts", "?") == "?" || ReadStr("Display", "RainOnCamera", "?") == "?" || ReadStr("Display", "Contrast", "?") == "?" || ReadStr("Display", "FrameRate", "?") == "?") &&
+              ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?" || ReadStr("Display", "Ruts", "?") == "?" || ReadStr("Display", "RainOnCamera", "?") == "?" || ReadStr("Display", "Contrast", "?") == "?" || ReadStr("Display", "FrameRate", "?") == "?" || ReadStr("Display", "Supersampling", "?") == "?") &&
              WriteIni())
         Log("config: added the new options to " BMTX_FILE ".ini, values kept");
     ApplyLayout();

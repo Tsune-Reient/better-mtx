@@ -17,6 +17,8 @@ void SettingsExit();   // the game is closing: save changes still pending on a s
 void SettingsPoll();                                 // every frame
 // The player resized the window by its edges (size = "WxH"): kept as the window size and saved. Game thread.
 void SettingsWindowResized(const std::string& size);
+// The graphics card couldn't do the supersampling asked for: this is what it has now, shown and saved. Game thread.
+void SettingsSupersampling(int scale);
 
 bool __cdecl MTXE_GetOption(void* params, void* script);
 bool __cdecl MTXE_SetOption(void* params, void* script);

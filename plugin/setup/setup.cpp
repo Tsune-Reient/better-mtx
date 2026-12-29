@@ -48,8 +48,8 @@ const char* kQbBright = "8c764866158f01276da1d28f9828df5565d69a54e9ec64ef42944a4
 const char* kQbFull = "b8a1474b9b131625a53a5c6ca2963b0f527c80322af090b4c4eb1580002d0d44";     // + brightness sliders (1.1)
 // The retail 2004 data (compressed archive; the v0.1 community data above is a rebuilt copy).
 const char* kQbRetail = "a4b258867eb4ff6950d3b3a4156388c519828996e0ba7a795370cfca6e15c189";
-const char* kQbRetailFull = "d2bc2c534055e11e1c14196f6ab4ca4385409699976c58ba2cc8c7edb9b68e3b";   // retail + all (1.6: Units, Trigger Calibration, the logo)
-const char* kQbFull2 = "fb11d2cd08d53495ecf8406724adf452f7d16d86f8a19a3ac394ffb587b67c58";    // + Better MTX settings page (1.6: Units, Trigger Calibration, the logo)
+const char* kQbRetailFull = "0b0912fb899212aa8a1132f9b9faadf305cc5556caca2c156ce60c76407128f6";   // retail + all (1.6: Units, Trigger Calibration, the logo)
+const char* kQbFull2 = "4733f4dfe617f4ad936dbf0184c7431aeb92ee1cf5e75979dfba904ffe77925c";    // + Better MTX settings page (1.6: Units, Trigger Calibration, the logo)
 // 1.6.0 results (uninstall knows them as ours; install updates the page)
 const char* kQbFull2V160 = "da05fbddcad31de32238b4abe232f5d34c2a161c309f16215465c61664640477";
 const char* kQbRetailFullV160 = "1b40868670db33e5fc5b7e6b6c0a386a6961933daf137612a77afddb908cd009";

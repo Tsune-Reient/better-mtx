@@ -10,6 +10,8 @@ void InstallDisplayMode();
 void DisplaySetMode(const std::string& mode);
 // Window size in windowed mode (fit, 720p ... 2160p, WxH): applied at once (game thread).
 void DisplaySetWindowSize(const std::string& size);
+// Supersampling 1 (off) .. 4: the device is reset at that size on the next frame (game thread).
+void DisplaySetSupersampling(int scale);
 // For the mouse in the menus (mouse.cpp): the picture's size, whether the game has the screen to itself (no Windows
 // pointer then), and a screen position as 0..1 across / down the picture (false outside it).
 void DisplayPictureSize(unsigned& w, unsigned& h);

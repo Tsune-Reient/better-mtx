@@ -29,6 +29,18 @@ float3 Expose(float3 c, float e) {
     return c * (e > 1.0 && x > k ? (k + (x - k) / (1.0 + (s - 1.0) * u)) / m : e);
 }
 
+// ---- supersampling: the shrunk picture sharpened (sharpen.cpp) ------------------------------------------
+// Each pixel against its four neighbours, less where they differ a lot already: text outlines stay as they are. (By Tsune-Reient, pull request #2)
+float4 cSharpen : register(c0);   // xy one pixel, z how much, w 0
+float4 PS_Sharpen(float2 uv : TEXCOORD0) : COLOR {
+    float4 c = tex2D(sSrc, uv);
+    float3 l = tex2D(sSrc, uv - cSharpen.xw).rgb, r = tex2D(sSrc, uv + cSharpen.xw).rgb;
+    float3 t = tex2D(sSrc, uv - cSharpen.wy).rgb, b = tex2D(sSrc, uv + cSharpen.wy).rgb;
+    float3 low = min(c.rgb, min(min(l, r), min(t, b))), high = max(c.rgb, max(max(l, r), max(t, b)));
+    float gain = cSharpen.z * (1.0 - dot(high - low, float3(0.299, 0.587, 0.114)));
+    return float4(saturate(c.rgb + gain * (c.rgb - (l + r + t + b) * 0.25)), c.a);
+}
+
 // ---- half-size copy ----------------------------------------------------------------------------------
 float4 cDown : register(c0);   // xy = one source texel
 float4 PS_Down(float2 uv : TEXCOORD0) : COLOR {

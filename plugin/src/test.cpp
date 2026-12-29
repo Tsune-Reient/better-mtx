@@ -281,6 +281,7 @@ static DWORD WINAPI FeelThread(void*) {   // stands in for the controller thread
 void TestStart() {
     if (g_test.feel) CreateThread(nullptr, 0, FeelThread, nullptr, 0, nullptr);
     if (!g_test.on) return;
+    TestCrashLog();
     g_t0 = g_test.t0 = GetTickCount();
     Log("test: background test mode (quit after %d s, Start taps for %d s): window off-screen, no controller, "
         "speaker, haptics or Discord, sound silenced (DirectSound buffers)", g_test.quitAfter, g_test.startFor);
