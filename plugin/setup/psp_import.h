@@ -419,7 +419,7 @@ std::string ConvertXboxSong(const Bytes& riff, const std::string& outPath) {
         uint32_t len = *(const uint32_t*)&riff[i + 4];
         const uint8_t* c = &riff[i + 8];
         if (!std::memcmp(&riff[i], "data", 4)) len = (uint32_t)std::min<size_t>(len, riff.size() - i - 8);
-        if (i + 8 + len > riff.size()) break;
+        if (len > riff.size() - i - 8) break;   // (not i + 8 + len: that can go round past 4 GB)
         if (!std::memcmp(&riff[i], "fmt ", 4) && len >= 16) {
             tag = *(const uint16_t*)c;
             channels = *(const uint16_t*)(c + 2);
@@ -479,7 +479,7 @@ std::string ConvertSong(const At3Dll& at3, const Resampler& rs, const Bytes& rif
     for (size_t i = 12; i + 8 <= riff.size();) {
         const uint32_t len = *(const uint32_t*)&riff[i + 4];
         const uint8_t* c = &riff[i + 8];
-        if (i + 8 + len > riff.size()) break;
+        if (len > riff.size() - i - 8) break;   // (not i + 8 + len: that can go round past 4 GB)
         if (!std::memcmp(&riff[i], "fmt ", 4) && len >= 16) {
             channels = *(const uint16_t*)(c + 2);
             rate = (int)*(const uint32_t*)(c + 4);
