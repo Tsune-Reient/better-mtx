@@ -96,6 +96,12 @@ target_compile_options(padbackup_test PRIVATE /utf-8)
 target_include_directories(padbackup_test PRIVATE "${SDL3_ROOT}/include")
 target_link_libraries(padbackup_test PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
 
+# Setup against damaged and tampered disc images, songs and qb.pre files
+add_executable(import_test test/import_test.cpp src/config.cpp)
+target_compile_definitions(import_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(import_test PRIVATE /utf-8)
+target_link_libraries(import_test PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
+
 add_executable(rumble_test test/rumble_test.cpp src/hid_rumble.cpp src/log.cpp)
 target_link_libraries(rumble_test PRIVATE setupapi hid winmm)
 target_compile_definitions(rumble_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
