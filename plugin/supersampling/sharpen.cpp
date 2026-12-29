@@ -5,14 +5,12 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
-int sharpening = -1;
+int sharpening;
 
 namespace {
 using Microsoft::WRL::ComPtr;
 using PresentFn = HRESULT (WINAPI*)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
-using ResetFn = HRESULT (WINAPI*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 PresentFn present;
-ResetFn reset;
 IDirect3DDevice9* gameDevice;
 HWND gameWindow;
 
@@ -133,15 +131,13 @@ void Sharpen(IDirect3DDevice9* d) {
 }
 
 HRESULT WINAPI Present(IDirect3DDevice9* d, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty) {
-    if (d == gameDevice && sharpening > 0 && !src && !dst && !wnd) Sharpen(d);
+    if (d == gameDevice && sharpening > 0 && SupersamplingActive() && !src && !dst && !wnd) Sharpen(d);
     return present(d, src, dst, wnd, dirty);
 }
 
-HRESULT WINAPI Reset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* params) {
-    if (d == gameDevice) pass = {};
-    return reset(d, params);
 }
-}
+
+void ReleaseSharpening() { pass = {}; }
 
 void InstallSharpening(IDirect3DDevice9* device, HWND window) {
     gameDevice = device;
@@ -149,10 +145,7 @@ void InstallSharpening(IDirect3DDevice9* device, HWND window) {
     pass = {};
     auto table = *reinterpret_cast<void***>(device);
     if (table[17] == reinterpret_cast<void*>(&Present)) return;
-    reset = reinterpret_cast<ResetFn>(table[16]);
     present = reinterpret_cast<PresentFn>(table[17]);
-    const ResetFn resetHook = Reset;
     const PresentFn presentHook = Present;
-    WriteBytes(reinterpret_cast<uintptr_t>(&table[16]), &resetHook, sizeof(resetHook));
     WriteBytes(reinterpret_cast<uintptr_t>(&table[17]), &presentHook, sizeof(presentHook));
 }

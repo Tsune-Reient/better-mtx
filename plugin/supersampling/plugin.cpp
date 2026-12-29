@@ -24,11 +24,15 @@ bool ReturnIndex(BYTE* script, int index) {
     return true;
 }
 
-bool ReadScale(void*, BYTE* script) { return ReturnIndex(script, SupersamplingScale() - 1); }
-bool ReadSharp(void*, BYTE* script) { return ReturnIndex(script, std::max(0, sharpening)); }
+int selectedScale = 1;
+
+bool ReadScale(void*, BYTE* script) { return ReturnIndex(script, selectedScale - 1); }
+bool ReadSharp(void*, BYTE* script) { return ReturnIndex(script, selectedScale > 1 ? sharpening : 0); }
+bool SharpEnabled(void*, BYTE*) { return selectedScale > 1; }
+bool NeedsWindow(void*, BYTE*) { return selectedScale > 1 && !At<BOOL>(0x765540); }
 
 bool WriteSharp(void* params, BYTE*) {
-    if (sharpening < 0) return false;
+    if (selectedScale == 1) return false;
     int index;
     if (!ThisCall<bool>(0x410d80, params, value, &index, 0) || index < 0 || index > 10) return false;
     if (RegSetKeyValueA(HKEY_CURRENT_USER, settings, "sharpening", REG_DWORD, &index, sizeof(index)) != ERROR_SUCCESS)
@@ -37,21 +41,21 @@ bool WriteSharp(void* params, BYTE*) {
     return true;
 }
 
-void OnScaledDevice(IDirect3DDevice9* device, HWND window) {
-    sharpening = ReadSetting("sharpening", 0, 10);
-    InstallSharpening(device, window);
-}
-
 bool WriteScale(void* params, BYTE*) {
     int index;
     if (!ThisCall<bool>(0x410d80, params, value, &index, 0) || index < 0 || index > 3) return false;
-    const DWORD scale = index + 1;
-    return RegSetKeyValueA(HKEY_CURRENT_USER, settings, "supersampling", REG_DWORD, &scale, sizeof(scale)) == ERROR_SUCCESS;
+    const int scale = index + 1;
+    if (scale == selectedScale) return true;
+    if (RegSetKeyValueA(HKEY_CURRENT_USER, settings, "supersampling", REG_DWORD, &scale, sizeof(scale)) != ERROR_SUCCESS)
+        return false;
+    selectedScale = scale;
+    RequestScale(scale);
+    return true;
 }
 
 int ParseMenu(const char* path, BYTE* bytes, int reload, int names) {
     constexpr uintptr_t parse = 0x40d0a0;
-    if (lstrcmpiA(path, "scripts\\MotoX\\MotoxMenusMain.qb"))
+    if (lstrcmpiA(path, "scripts\\MotoX\\MotoxMenusMain.qb") || !GetModuleHandleA("BetterMTX.asi"))
         return CdeclCall<int>(parse, path, bytes, reload, names);
     const int size = CdeclCall<int>(0x55e540, path);
     if (size < int(sizeof(effects))) return CdeclCall<int>(parse, path, bytes, reload, names);
@@ -63,35 +67,35 @@ int ParseMenu(const char* path, BYTE* bytes, int reload, int names) {
     struct Command { const char* name; bool (*run)(void*, BYTE*); };
     static constexpr Command commands[] = {
         {"MTXSSRead", ReadScale}, {"MTXSSWrite", WriteScale},
-        {"MTXSharpRead", ReadSharp}, {"MTXSharpWrite", WriteSharp}
+        {"MTXSharpRead", ReadSharp}, {"MTXSharpWrite", WriteSharp},
+        {"MTXSharpEnabled", SharpEnabled}, {"MTXSSNeedsWindow", NeedsWindow}
     };
     CdeclCall<void>(0x409680, commands, unsigned(std::size(commands)));
     std::vector<BYTE> menu;
-    // MTX parses the menu before CreateDevice. Only a successful scaled device enables writes.
-    const bool active = SupersamplingScale() > 1;
-    menu.reserve(size + sizeof(scaleList) + sizeof(scaleRow) + (active ? sizeof(sharpList) + sizeof(sharpRow) : 0));
+    menu.reserve(size + sizeof(scaleList) + sizeof(scaleRow) + sizeof(sharpList) + sizeof(sharpRow) + sizeof(handlers));
     menu.insert(menu.end(), bytes, page);
     menu.insert(menu.end(), std::begin(scaleList), std::end(scaleList));
-    if (active) menu.insert(menu.end(), std::begin(sharpList), std::end(sharpList));
+    menu.insert(menu.end(), std::begin(sharpList), std::end(sharpList));
+    menu.insert(menu.end(), std::begin(handlers), std::end(handlers));
     menu.insert(menu.end(), page, page + beforeDone);
     menu.insert(menu.end(), std::begin(scaleRow), std::end(scaleRow));
-    if (active) menu.insert(menu.end(), std::begin(sharpRow), std::end(sharpRow));
+    menu.insert(menu.end(), std::begin(sharpRow), std::end(sharpRow));
     menu.insert(menu.end(), page + beforeDone, end);
     return CdeclCall<int>(parse, path, menu.data(), reload, names);
 }
 }
 
 int SupersamplingScale() {
-    // Check after ASI loading: BetterMTX supplies the high-resolution loading-bar fix.
-    if (!GetModuleHandleA("BetterMTX.asi")) return 1;
-    return std::max(1, ReadSetting("supersampling", 1, 4));
+    selectedScale = std::max(1, ReadSetting("supersampling", 1, 4));
+    return selectedScale;
 }
+
+int SavedSharpening() { return ReadSetting("sharpening", 0, 10); }
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void*) {
     if (reason != DLL_PROCESS_ATTACH || !SupportedGame()) return TRUE;
     DisableThreadLibraryCalls(module);
     if (std::memcmp(reinterpret_cast<void*>(0x409667), "\xe8\x34\x3a\x00\x00", 5)) return TRUE;
-    InstallSupersampling(OnScaledDevice);
-    RedirectCall(0x409667, ParseMenu);
+    if (InstallSupersampling()) RedirectCall(0x409667, ParseMenu);
     return TRUE;
 }

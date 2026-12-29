@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MTXSupersampling LANGUAGES CXX)
+project(MTXSupersampling VERSION 1.1.0 LANGUAGES CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
   message(FATAL_ERROR "MTX.exe is 32-bit: build for Win32")

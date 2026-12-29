@@ -29,6 +29,8 @@ void RedirectCall(uintptr_t site, Function* replacement) {
 
 bool SupportedGame();
 struct IDirect3DDevice9;
-using ScaledDeviceCallback = void (*)(IDirect3DDevice9*, HWND);
-void InstallSupersampling(ScaledDeviceCallback onScaled);
+bool InstallSupersampling();
 int SupersamplingScale();
+void RequestScale(int scale);
+bool SupersamplingActive();
+int SavedSharpening();

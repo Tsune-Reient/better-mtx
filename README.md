@@ -500,7 +500,10 @@ release/           README.txt, LICENSES.txt and the uninstall .bat that go in th
 
 ### Optional supersampling plugin
 
-`MTXSupersampling.asi` adds **Supersampling** to **Options → Better MTX Options → Display → Advanced → Effects**. Choose Off, 2x, 3x or 4x and restart. Each step multiplies both dimensions of the render size, so 4x draws up to 16 times as many pixels. Borderless is recommended. With supersampling active, **Sharpening** adjusts the entire downsampled picture, including the HUD, from Off to 100% in 10% steps without restarting.
+`MTXSupersampling.asi` 1.1.0 adds two live controls to **Options → Better MTX Options → Display → Advanced → Effects**. Neither requires closing the menu or restarting the game.
+
+- **Supersampling:** Off, 2x, 3x or 4x per dimension. The game rebuilds its render targets on the next frame, which can briefly pause the picture. Enabling supersampling in exclusive fullscreen switches to Borderless. At 4x the game draws up to 16 times as many pixels.
+- **Sharpening:** Off to 100% in 10% steps. Sharpening affects the entire downsampled picture, including the HUD. At native resolution the row stays Off; re-enabling supersampling restores the previous strength.
 
 Build the companion alone with Python 3, CMake and a Win32 C++ toolchain:
 
