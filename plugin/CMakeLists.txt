@@ -89,6 +89,13 @@ target_compile_definitions(setup PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECUR
 target_compile_options(setup PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(setup PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
 
+# The backup of the player's controller settings, and setup putting them back (a registry of its own, never the real one)
+add_executable(padbackup_test test/padbackup_test.cpp src/config.cpp)
+target_compile_definitions(padbackup_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(padbackup_test PRIVATE /utf-8)
+target_include_directories(padbackup_test PRIVATE "${SDL3_ROOT}/include")
+target_link_libraries(padbackup_test PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
+
 add_executable(rumble_test test/rumble_test.cpp src/hid_rumble.cpp src/log.cpp)
 target_link_libraries(rumble_test PRIVATE setupapi hid winmm)
 target_compile_definitions(rumble_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)

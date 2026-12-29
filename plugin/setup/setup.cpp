@@ -33,6 +33,7 @@
 #include "settings_block.h"
 #include "../src/config.h"   // the plugin's own settings code: Setup writes the same file the game reads
 #include "../src/names.h"
+#include "../src/pad_backup.h"
 
 // The settings code logs through the plugin's Log(); Setup reports results itself.
 void Log(const char*, ...) {}
@@ -931,34 +932,21 @@ std::vector<std::string> DataDirs(const std::string& game) {
     return d;
 }
 
-const char* kPadGuidPrefix = "4D545845-5041-4431-8001-4D545845";   // the plugin's virtual pads
-
 // Runs as the player (never in the elevated child), so HKCU and %LOCALAPPDATA% are the player's own.
 void RestoreRegistry(const std::string& game) {
     std::string file;
     for (auto& d : DataDirs(game))
         for (const char* name : {BMTX_FILE, BMTX_OLD_FILE})
-            if (file.empty() && Exists(d + "\\" + name + ".regbackup.txt")) file = d + "\\" + name + ".regbackup.txt";
+            if (const std::string p = d + "\\" + name + ".regbackup.txt"; Exists(p)) {
+                if (BackupHasOurPads(p)) DeleteFileA(p.c_str());   // made of another copy's values, not the player's
+                else if (file.empty()) file = p;
+            }
     HKEY k;
     if (RegOpenKeyExA(HKEY_CURRENT_USER, kSettingsKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
-    if (file.empty()) {
-        // No backup: only undo the pad assignments if they still point at the plugin's virtual pads.
-        int cleared = 0;
-        for (const char* name : {"pad0", "pad1"}) {
-            char v[128] = {};
-            DWORD sz = sizeof v - 1, type = 0;
-            if (RegQueryValueExA(k, name, nullptr, &type, (BYTE*)v, &sz) == ERROR_SUCCESS && type == REG_SZ &&
-                !_strnicmp(v, kPadGuidPrefix, std::strlen(kPadGuidPrefix))) {
-                RegDeleteValueA(k, name);
-                ++cleared;
-            }
-        }
-        RegCloseKey(k);
-        if (cleared) Say("  controller assignment cleared (run Config.exe to pick your controller again)");
-        return;
-    }
+    // No backup: what is there is only undone if it is the plugin's (it writes all of it at every start).
+    if (file.empty() && !RegistryHasOurPads(k)) { RegCloseKey(k); return; }
     std::map<std::string, std::string> vals;
-    if (FILE* f = std::fopen(file.c_str(), "r")) {
+    if (FILE* f = file.empty() ? nullptr : std::fopen(file.c_str(), "r")) {
         char line[256];
         while (std::fgets(line, sizeof line, f)) {
             std::string s = line;
@@ -989,6 +977,11 @@ void RestoreRegistry(const std::string& game) {
         }
     }
     RegCloseKey(k);
+    if (file.empty()) {
+        if (ok) Say("  controller assignment cleared (run Config.exe to pick your controller again)");
+        else Fail("could not clear the controller assignment");
+        return;
+    }
     if (!ok) { Fail("could not restore all controller settings (backup kept: %s)", file.c_str()); return; }
     DeleteFileA(file.c_str());
     Say("  original controller settings restored");
