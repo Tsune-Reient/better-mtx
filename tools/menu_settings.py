@@ -926,7 +926,7 @@ def photo_defs():
         o += N('motox_set_rider_bike_manufacturer') + EOL + N('motox_set_rider_bike_appearance') + N('from_career') + N('apply_career_upgrades') + EOL
         o += N('SetNetworkMode') + N('LAN_MODE') + EOL
         o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('level')) + kv('string', S(text)) + kv('checksum', N(load)) + EOL
-        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Claude')) + EOL
+        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Better MTX')) + EOL
         o += N('chosen_host_game') + N('UpdatePreferenceStrings') + EOL
         o += ENDSCRIPT + EOL
     # Host Game, as its menu does it: a level to ride freely in (Travis Compound as a race crashes: its goals aren't there)
@@ -941,7 +941,7 @@ def photo_defs():
         o += N('motox_set_rider_bike_manufacturer') + EOL + N('motox_set_rider_bike_appearance') + N('from_career') + N('apply_career_upgrades') + EOL
         o += N('SetNetworkMode') + N('LAN_MODE') + EOL
         o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('level')) + kv('string', S(text)) + kv('checksum', N(load)) + EOL
-        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Claude')) + EOL
+        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Better MTX')) + EOL
         o += N('chosen_host_game') + N('UpdatePreferenceStrings') + EOL
         o += ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_test_net_join') + EOL
@@ -951,7 +951,7 @@ def photo_defs():
     o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_race')) + EOL
     o += N('motox_set_rider_bike_manufacturer') + EOL + N('motox_set_rider_bike_appearance') + N('from_career') + N('apply_career_upgrades') + EOL
     o += N('SetNetworkMode') + N('LAN_MODE') + EOL
-    o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Claude')) + EOL
+    o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Better MTX')) + EOL
     o += N('SetJoinMode') + N('JOIN_MODE_PLAY') + EOL
     o += N('LeaveServer') + EOL
     o += N('setservermode') + N('off') + EOL
