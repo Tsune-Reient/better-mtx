@@ -222,6 +222,9 @@ static void LoadV2() {
     g_cfg.renderWindow = Lower(ReadStr("Display", "RenderSize", "window")) != "full";
     g_cfg.gameBrightness = ReadI("Display", "GameBrightness", d.gameBrightness);
     g_cfg.uiBrightness = ReadI("Display", "UIBrightness", d.uiBrightness);
+    g_cfg.contrast = std::clamp(ReadI("Display", "Contrast", d.contrast), 0, 10);
+    g_cfg.frameRate = ReadI("Display", "FrameRate", d.frameRate);
+    g_cfg.frameRate = g_cfg.frameRate <= 0 || g_cfg.frameRate > 45 ? 60 : g_cfg.frameRate > 26 ? 30 : 24;
     g_cfg.buttonPrompts = Lower(ReadStr("Display", "ButtonPrompts", "auto"));
     g_cfg.uiKeep43 = ReadB("Display", "UI4x3", true);
     g_cfg.metric = Lower(ReadStr("Display", "Units", "imperial")) == "metric";
@@ -233,6 +236,7 @@ static void LoadV2() {
     g_cfg.groundFog = ReadB("Display", "GroundFog", true);
     g_cfg.extraDirt = ReadB("Display", "ExtraDirt", true);
     g_cfg.ruts = ReadB("Display", "Ruts", true);
+    g_cfg.rainOnCamera = ReadB("Display", "RainOnCamera", true);
     g_cfg.vignette = std::clamp(ReadI("Display", "Vignette", d.vignette), 0, 3);
     g_cfg.tracePad = ReadI("Debug", "TracePad", 0);                             // not written to the ini
     if (!g_cfg.tracePad) {   // or a BetterMTX-trace.txt next to the game (seconds inside, default 20): no settings save drops it
@@ -346,6 +350,10 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; Brightness in percent, 50-150 (100 = normal). Game = the 3D world, UI = menus, HUD and text.\n"
         "GameBrightness=" + std::to_string(c.gameBrightness) + "\n"
         "UIBrightness=" + std::to_string(c.uiBrightness) + "\n"
+        "; Contrast of the 3D world, 0-10: darker shadows, brighter lights (0 = the game's own)\n"
+        "Contrast=" + std::to_string(c.contrast) + "\n"
+        "; Pictures a second while riding: 60, 30, or 24 as in films. The game runs at the same speed, and menus stay at 60\n"
+        "FrameRate=" + std::to_string(c.frameRate) + "\n"
         "; Button icons: auto (follows what you last used: PlayStation icons for a Sony controller, Xbox icons\n"
         "; for others, key names after a key press or with no controller), playstation, xbox, keyboard (the\n"
         "; game's original key names)\n"
@@ -372,6 +380,8 @@ static bool WriteIni(const Config& c = g_cfg) {
         "ExtraDirt=" + B(c.extraDirt) + "\n"
         "; 1 = the wheels dig ruts that stay and get deeper with every pass, and the bikes sink into them (needs ExtraDirt=1)\n"
         "Ruts=" + B(c.ruts) + "\n"
+        "; 1 = where it rains, drops land on the camera, run down, and are blown away at speed\n"
+        "RainOnCamera=" + B(c.rainOnCamera) + "\n"
         "; Darker edges while riding, for a focused look: 0 off, 1 sides, 2 top (as in GTA VI), 3 both\n"
         "Vignette=" + std::to_string(c.vignette) + "\n\n"
         "[Camera]\n"
@@ -553,7 +563,7 @@ SettingsResult LoadConfig(const std::string& gameDir) {
     else if (result == SettingsResult::Existing &&
              (ReadStr("Display", "SkipIntro", "?") == "?" || ReadStr("Controls", "Steering", "?") == "?" ||
               ReadStr("Controls", "GyroSensitivity", "?") == "?" || ReadStr("Camera", "FieldOfView", "?") == "?" ||
-              ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?" || ReadStr("Display", "Ruts", "?") == "?") &&
+              ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?" || ReadStr("Display", "Ruts", "?") == "?" || ReadStr("Display", "RainOnCamera", "?") == "?" || ReadStr("Display", "Contrast", "?") == "?" || ReadStr("Display", "FrameRate", "?") == "?") &&
              WriteIni())
         Log("config: added the new options to " BMTX_FILE ".ini, values kept");
     ApplyLayout();

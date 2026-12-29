@@ -24,7 +24,10 @@
 
 #include "config.h"
 #include "dirt.h"
+#include "display.h"
 #include "gpu_prof.h"
+#include "jobs.h"
+#include "litter.h"
 #include "log.h"
 #include "patches.h"
 #include "photo_mode.h"
@@ -42,11 +45,12 @@ namespace {
 
 // tests (rutlog): the processor's time in each part, ms a second
 enum { kTBike, kTShape, kTFill, kTOpen, kTLid, kTLight, kTimes };
-double g_ms[kTimes];
+double g_ms[kTimes], g_ab[2][kTimes];   // g_ab: with the helpers and the quick sine, and as before them
+int g_abN[2];
 struct Timed {
     int i; LARGE_INTEGER a;
     explicit Timed(int k) : i(k) { if (g_test.on) QueryPerformanceCounter(&a); }
-    ~Timed() { if (!g_test.on) return; LARGE_INTEGER b, f; QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f); g_ms[i] += (double)(b.QuadPart - a.QuadPart) * 1000 / (double)f.QuadPart; }
+    ~Timed() { if (!g_test.on) return; LARGE_INTEGER b, f; QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f); { const double ms = (double)(b.QuadPart - a.QuadPart) * 1000 / (double)f.QuadPart; g_ms[i] += ms; g_ab[TestOld(kOldJobs | kOldWave)][i] += ms; } }
 };
 
 constexpr float kCell = 2.5f;
@@ -76,6 +80,7 @@ struct Tile {
     std::vector<Vert> v;
     unsigned epoch = 0; int base = 0; // where its points are in the buffer
     std::vector<uint16_t> dug, all;    // triangles: the hole; the soil piled up beside it
+    float low = 0, high = 0;           // from where to where its points reach, grooves and heaps with them (all points only)
 };
 std::vector<std::unique_ptr<Tile>> g_tiles;
 struct Pos { int x, z; };
@@ -88,11 +93,13 @@ std::vector<Mesh> g_meshes;
 bool g_known = false;                  // it is this level's
 const void* g_world[6] = {};
 int g_worldN[6] = {};
-std::unordered_set<const uint8_t*> g_laid;   // see-through pictures lying on the soil: painted shadows, paths over grass (Laid)
+std::unordered_map<const uint8_t*, bool> g_laid;   // see-through pictures lying on the soil: painted shadows, paths over grass (Laid)
 
-struct Wheel { uintptr_t bp = 0; int w = 0; float at[3] = {}, down = 0; bool on = false, touched = false, air = false; DWORD t = 0; };
+struct Wheel { uintptr_t bp = 0; int w = 0; float at[3] = {}, down = 0; bool on = false, touched = false, air = false; DWORD t = 0; unsigned pic = 0; int blind = 0; };   // blind: steps since a picture had the holes
 Wheel g_wheels[24];
+DWORD g_looked = 0;                    // when the level's meshes were last looked at
 DWORD g_shownAt = 0;                   // when a picture last had the holes
+unsigned g_shownN = 0;                 // how many had them
 
 uint64_t Key(int x, int z) { return (uint64_t)(uint32_t)x << 32 | (uint32_t)z; }
 
@@ -119,15 +126,14 @@ void Meshes() {
     const void* id[6];
     int n[6];
     for (int i = 0; i < 6; ++i) { n[i] = WorldSceneAt(i, s[i], id[i]) ? s[i].n : 0; same = same && id[i] == g_world[i] && n[i] == g_worldN[i]; }
-    static DWORD last = 0;
     static uint64_t sum = 0;
-    const bool gap = GetTickCount() - last > 250;   // nothing is loaded or built between two steps of a ride
-    last = GetTickCount();
+    const bool gap = GetTickCount() - g_looked > 250;   // nothing is loaded or built between two steps of a ride
+    g_looked = GetTickCount();
     if (same && !gap) return;
     const uint64_t now = Sum(s, n);
     if (same && now == sum) return;
     sum = now;
-    RutsClear();
+    RutsClear("the level's meshes changed");
     g_known = true;
     int tris = 0, without = 0;
     for (int i = 0; i < 6; ++i) {
@@ -209,27 +215,34 @@ const Mesh* GroundAt(float x, float y, float z, float below, float above, float&
 // The game paints shadows as see-through pictures a little above the ground, and they write their depth. A groove under one was closed again by it, with
 // straight edges (user 2026-12-29, Daytona: "the shadow messes up with the rut"). Such meshes are found here once for a level; rider_mask.cpp draws them
 // without writing depth.
+void Bitmap(const char* name, const SurfacePicture& p);
 void Laid(const WorldScene (&s)[6], const int (&n)[6]) {
     LARGE_INTEGER f, t0, t1;
     QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
     g_laid.clear();
     int seen = 0;
-    // a shadow: nowhere solid, or dark. (Sponsors' boards and mulch lie on the ground too: no groove shows through those.)
-    std::unordered_map<IDirect3DBaseTexture9*, bool> dark;
+    // a shadow: nowhere solid, or dark. 2: soil over soil and wheel marks, 3: plain shades, solid pictures that only their corners' alpha fades out: from close by
+    // they covered the ruts, from afar the depth tests reach over them (user 2026-12-29: "disappear ... when i come close near it on certain areas").
+    // (Sponsors' boards and mulch lie on the ground too: no groove shows through those.)
+    std::unordered_map<IDirect3DBaseTexture9*, int> dark;
     const auto shadow = [&](const unsigned* mat) {
         bool adds = false;
         IDirect3DBaseTexture9* tx = WorldTexture(mat, adds);
-        if (!tx || tx->GetType() != D3DRTYPE_TEXTURE) return false;
+        if (!tx || tx->GetType() != D3DRTYPE_TEXTURE) return 0;
         const auto known = dark.find(tx);
         if (known != dark.end()) return known->second;
         SurfacePicture p;
-        double a = 0, lum = 0, solid = 0;
+        double a = 0, lum = 0, solid = 0, c3[3] = {}, least = 1, most = 0;
+        SurfaceStats st;
         if (SurfaceRead((IDirect3DTexture9*)tx, 64, p) && !p.px.empty()) {
-            for (const uint32_t c : p.px) { const double w = (c >> 24) / 255.0; a += w; solid += w > 0.9; lum += w * ((c >> 16 & 255) * 0.30 + (c >> 8 & 255) * 0.59 + (c & 255) * 0.11) / 255; }
+            for (const uint32_t c : p.px) { const double w = (c >> 24) / 255.0; a += w; solid += w > 0.9; const double l = ((c >> 16 & 255) * 0.30 + (c >> 8 & 255) * 0.59 + (c & 255) * 0.11) / 255; lum += w * l; least = std::min(least, l); most = std::max(most, l); for (int i = 0; i < 3; ++i) c3[i] += c >> (16 - i * 8) & 255; }
+            for (double& v : c3) v /= p.px.size();
+            if (solid / p.px.size() > 0.97) st = surface_detail::Build(p).stats;
             lum /= std::max(a, 1e-6); a /= p.px.size(); solid /= p.px.size();
         }
-        const bool is = !adds && a > 0 && (solid < 0.05 || (lum < 0.22 && solid < 0.5));
-        if (g_test.on && g_test.rutLog) Log("ruts: see-through picture of %08X: %dx%d, alpha %.2f, solid %.2f, lum %.2f -> %s", mat[2], p.w, p.h, a, solid, lum, is ? "shadow" : "no");
+        const bool earth = c3[0] > c3[2] && c3[1] - c3[2] > 0.12 * (c3[0] - c3[2]) && c3[1] < c3[0] * 1.25 && st.sat > 0.12f && st.metal <= 0;
+        const int is = adds || a <= 0 ? 0 : solid < 0.05 || (lum < 0.22 && solid < 0.5) || (lum < 0.02 && solid < 0.97) ? 1 : solid > 0.97 && most - least < 0.03 ? 3 : mat[2] == 0x89FF9BC7 || solid > 0.97 && (earth || mat[2] == 0x3366E951 || mat[2] == 0x47D179B7 || mat[2] == 0xD00020CD || mat[2] == 0xA1603181) ? 2 : 0;   // (89..: a strip of dirt in Europe; Bayou's puddles; the three: wheel marks behind the start menu, grey, their corners colour them brown)
+        if (g_test.on && g_test.rutLog) Log("ruts: see-through picture of %08X: %dx%d, alpha %.2f, solid %.2f, lum %.2f (%.2f to %.2f), rgb %.0f %.0f %.0f, sat %.2f, made %.2f, stripes %.2f, noise %.2f, metal %.0f -> %s", mat[2], p.w, p.h, a, solid, lum, least, most, c3[0], c3[1], c3[2], st.sat, st.made, st.stripes, st.noise, st.metal, is == 3 ? "shade" : is == 2 ? "soil" : is ? "shadow" : "no");
         return dark[tx] = is;
     };
     for (int i = 0; i < 6; ++i) for (int k = std::max(s[i].solid, 0); k < n[i]; ++k) {
@@ -256,8 +269,20 @@ void Laid(const WorldScene (&s)[6], const int (&n)[6]) {
             if (const Mesh* g = GroundAt(x, y, z, 9, 3, at); g && (g->soil || g->named || g->loose)) { ++on; high = std::max(high, y - at); }
         }
         // (a long shadow goes on over grass and walls: half of it is enough; plants and fences stand upright)
-        if (!all || on * 2 < all || !shadow(mat)) continue;
-        g_laid.insert(m);
+        if (!all || on * 2 < all) continue;
+        const int kind = shadow(mat);
+        if (!kind || (kind == 2 && on * 10 < all * 8)) {
+            if (g_test.on && g_test.rutLog) {
+                const float* b = (const float*)(m + 4);
+                Log("ruts: covers the ground: material %08X, %d of %d of %d triangles, up to %.1f in above, at %.0f %.0f %.0f r %.0f", mat[2], on, all, tris, high, b[0], b[1], b[2], b[3]);
+                static std::unordered_set<unsigned> told;
+                bool adds = false;
+                SurfacePicture p;
+                if (IDirect3DBaseTexture9* tx = WorldTexture(mat, adds); told.insert(mat[2]).second && tx && tx->GetType() == D3DRTYPE_TEXTURE && SurfaceRead((IDirect3DTexture9*)tx, 128, p) && !p.px.empty()) { char name[80]; sprintf_s(name, "BetterMTX-test-photos\\cover_%08X.bmp", mat[2]); Bitmap(name, p); }
+            }
+            continue;
+        }
+        g_laid[m] = kind > 1;
         if (g_test.on && g_test.rutLog) { const float* b = (const float*)(m + 4); Log("ruts: laid on the ground: material %08X, %d of %d, up to %.1f in above, at %.0f %.0f %.0f r %.0f", mat[2], on, all, high, b[0], b[1], b[2], b[3]); }
     }
     QueryPerformanceCounter(&t1);
@@ -412,6 +437,7 @@ void Gather(Tile& t) {
     for (auto r = std::lower_bound(g_refs.begin(), g_refs.end(), key, [](const Ref& a, uint64_t k) { return a.key < k; }); r != g_refs.end() && r->key == key; ++r) add(*r);
     for (const Ref& r : g_wide) add(r);
 }
+int g_gone = 0;                        // tiles given up for others since the level began
 int Find(int x, int z, float y, bool make) {
     const auto at = g_at.find(Key(x, z));
     int first = at == g_at.end() ? -1 : at->second;
@@ -420,7 +446,7 @@ int Find(int x, int z, float y, bool make) {
     int i = (int)g_tiles.size();
     if (g_tiles.size() < kTiles) { g_tiles.push_back(std::make_unique<Tile>()); g_pos.push_back({}); }
     else {
-        i = 0;
+        i = 0; ++g_gone;
         for (int k = 1; k < (int)g_tiles.size(); ++k) if (g_tiles[k]->used < g_tiles[i]->used) i = k;
         Tile& o = *g_tiles[i];
         int* link = &g_at[Key(o.x, o.z)];
@@ -472,6 +498,23 @@ float Kernel(float r) {   // a tyre's print across
     return 1 - x * x * (3 - 2 * x);
 }
 
+// A sine good to a thousandth: the ground's lumps took six real ones for every point under every wheel.
+float Wave(float x) {
+    x *= 0.15915494f;
+    x -= (float)(int)(x + (x < 0 ? -0.5f : 0.5f));   // -0.5..0.5 of a turn
+    const float y = x * (8 - 16 * std::fabs(x));
+    return y * (0.775f + 0.225f * std::fabs(y));
+}
+float SideOf(float r) { return std::sin(3.1416f * std::pow(std::clamp((r - kPrint + 0.8f) / (kOuter - kPrint + 0.8f), 0.0f, 1.0f), 0.7f)); }   // how high the soil lies beside a rut, by the way from its middle
+float SideQuick(float r) {
+    constexpr int n = 256;
+    static float k[n + 2] = {-1};
+    if (k[0] < 0) for (int i = 0; i < n + 2; ++i) k[i] = SideOf(i * kOuter / n);
+    const float x = std::clamp(r / kOuter, 0.0f, 1.0f) * n;
+    const int i = (int)x;
+    return k[i] + (k[i + 1] - k[i]) * (x - i);
+}
+
 void Soil(int i) { if (i >= 0) g_tiles[i]->dirty = true; }
 
 // Wears the ground along a wheel's way from a to b (the same place: a round hole there): dose inches in the middle, never deeper than most.
@@ -484,6 +527,8 @@ void Wear(const float a[3], const float b[3], float dose, float most, int terrai
     const int i0 = (int)std::ceil((std::min(a[0], b[0]) - kLook) / kCell), i1 = (int)std::floor((std::max(a[0], b[0]) + kLook) / kCell);
     const int j0 = (int)std::ceil((std::min(a[2], b[2]) - kLook) / kCell), j1 = (int)std::floor((std::max(a[2], b[2]) + kLook) / kCell);
     int have = -1, hx = 0, hz = 0;
+    const bool slow = TestOld(kOldWave);
+    const auto wave = [slow](float x) { return slow ? std::sin(x) : Wave(x); };
     for (int i = i0; i <= i1; ++i) for (int j = j0; j <= j1; ++j) {
         const float px = i * kCell - a[0], pz = j * kCell - a[2], along = px * dx + pz * dz;
         const float across = px * dz - pz * dx, r = spot ? std::sqrt(px * px + pz * pz) : std::fabs(across);
@@ -500,14 +545,14 @@ void Wear(const float a[3], const float b[3], float dose, float most, int terrai
         float& h = t.h[g][k];
         const float was = h, d = dose * part, dry = 0.60f + 0.40f * t.damp[g][k] / 255.0f;   // hard and dusty: shallower
         // clods and chatter, about a foot and a half long
-        const float clod = std::sin(i * 0.9f + 1.3f * std::sin(j * 0.6f)) * std::sin(j * 1.0f + 1.1f * std::sin(i * 0.7f));
+        const float clod = wave(i * 0.9f + 1.3f * wave(j * 0.6f)) * wave(j * 1.0f + 1.1f * wave(i * 0.7f));
         if (const float w = Kernel(r); w > 0.01f) {
             // ground isn't the same everywhere: deeper and shallower places along a rut
-            const float lump = 0.80f + 0.13f * std::sin(i * 0.31f + 1.7f * std::sin(j * 0.17f)) * std::sin(j * 0.27f + 1.3f * std::sin(i * 0.13f)) + 0.07f * clod;
+            const float lump = 0.80f + 0.13f * wave(i * 0.31f + 1.7f * wave(j * 0.17f)) * wave(j * 0.27f + 1.3f * wave(i * 0.13f)) + 0.07f * clod;
             const float deep = -h, cap = most * w * lump * dry;
             if (deep < cap) h = -std::min(cap, deep + d * (0.4f + 0.6f * dry) * w * (1 - std::max(deep, 0.0f) / (cap * 1.25f)));
         } else if (h > -0.05f) {   // thrown out to the sides: steep at the groove, running out away from it, in heaps, most of it where the wheel throws it
-            const float side = std::sin(3.1416f * std::pow(std::clamp((r - kPrint + 0.8f) / (kOuter - kPrint + 0.8f), 0.0f, 1.0f), 0.7f));
+            const float side = slow ? SideOf(r) : SideQuick(r);
             const float heap = side * (0.72f + 0.42f * clod) * std::clamp(1 + 0.8f * lean * (across > 0 ? 1.0f : -1.0f), 0.25f, 1.8f) * dry;
             h = std::max(h, std::min(most * 0.40f * heap, h + d * 0.8f * heap));
         }
@@ -560,16 +605,17 @@ IDirect3DDevice9* g_dev = nullptr;
 IDirect3DVertexBuffer9 *g_vb = nullptr, *g_vbFar = nullptr;
 IDirect3DIndexBuffer9* g_ib = nullptr;
 IDirect3DVertexDeclaration9* g_decl = nullptr;
-IDirect3DVertexShader9* g_vs = nullptr;
+IDirect3DVertexShader9 *g_vs = nullptr, *g_vsZ = nullptr;   // g_vsZ: only where it is, for the passes that write depth and stencil
 IDirect3DPixelShader9 *g_psNone = nullptr, *g_ps = nullptr;
 IDirect3DStateBlock9* g_sb = nullptr;
 bool g_fail = false;
 struct Pool { unsigned epoch = 1; int head = 0; };
 Pool g_pool[2];                            // the two buffers' present filling (the near tiles', the far ones'), how full they are
 int g_nFar = 0;                            // triangles far off
-int g_nv = 0, g_nDug = 0, g_nAll = 0;      // of this picture
+int g_nv = 0, g_nDug = 0, g_nAll = 0, g_nHole = 0;   // of this picture; g_nHole: of the dug ones those with a hole, the others are flat so far off
 bool g_open = false;                       // it has holes
 float g_vp[4][4], g_cam[3], g_near = kNear, g_farEnd = kFar, g_half = kHalf, g_quarter = kQuarter;
+float g_zoom = 1;   // Photo Mode: how much farther the ruts keep their depth and their points. By size in the picture, not by distance (user 2026-12-29: "loses depth when i zoom in/out of photo mode")
 float g_sun[3] = {}, g_shade = 0;          // to the sun (world), how much its shadows count
 
 bool Make(IDirect3DDevice9* d) {
@@ -581,7 +627,7 @@ bool Make(IDirect3DDevice9* d) {
     if (FAILED(d->CreateVertexBuffer(kMaxV * sizeof(Vert), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &g_vb, nullptr)) ||
         FAILED(d->CreateVertexBuffer(kMaxV * sizeof(Vert), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &g_vbFar, nullptr)) ||
         FAILED(d->CreateIndexBuffer(kMaxI * 4, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, D3DFMT_INDEX32, D3DPOOL_DEFAULT, &g_ib, nullptr)) || FAILED(d->CreateVertexDeclaration(k, &g_decl)) ||
-        FAILED(d->CreateVertexShader(kVsRut, &g_vs)) || FAILED(d->CreatePixelShader(kPsRutNone, &g_psNone)) || FAILED(d->CreatePixelShader(kPsRut, &g_ps)) || FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_sb))) {
+        FAILED(d->CreateVertexShader(kVsRut, &g_vs)) || FAILED(d->CreateVertexShader(kVsRutZ, &g_vsZ)) || FAILED(d->CreatePixelShader(kPsRutNone, &g_psNone)) || FAILED(d->CreatePixelShader(kPsRut, &g_ps)) || FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_sb))) {
         RutsRelease();
         g_fail = true;
         Log("ruts: not on this graphics card");
@@ -590,17 +636,42 @@ bool Make(IDirect3DDevice9* d) {
     return true;
 }
 
-// a tile's triangles
-void Shape(Tile& t, int lod) {
-    const Timed timed(kTShape);
+// How dark a rut h inches deep is drawn (VS_Rut: how much of it there is, times the sky it has lost), and how deep one is that is drawn that dark. Far off
+// one point stands for many: from their mean depth a narrow or shallow rut came out next to nothing, for its darkness goes by the depth twice over
+// (user 2026-12-29: "the ruts sometimes disappear on far and on high speed").
+float Much(float h) { return std::clamp(-h * 1.6f - 0.08f, 0.0f, 1.0f); }
+float Darkness(float h) { return Much(h) * (1 - std::exp(std::min(h, 0.0f) * 0.34f)); }
+float DepthOf(float dark) {
+    constexpr int n = 256;
+    constexpr float kStep = 12.0f / n;
+    static float k[n + 1] = {-1};
+    if (k[0] < 0) for (int i = 0; i <= n; ++i) k[i] = Darkness(-i * kStep);
+    if (dark <= 0) return 0;
+    const int i = (int)(std::upper_bound(k, k + n + 1, dark) - k);   // the first above it
+    if (i > n) return -12.0f;
+    return -(i - 1 + (dark - k[i - 1]) / std::max(k[i] - k[i - 1], 1e-6f)) * kStep;
+}
+
+// a tile's triangles. Several at a time, on the processor's other cores (jobs.h): it writes to its own tile only, and reads heights and grounds of those beside it.
+constexpr int kEdge = 6, kSide = kN + 2 + 2 * kEdge;
+struct FarPoint { float h, sx, sz, dark; int damp; };
+struct Bench {   // a thread's own room for it
+    float h[kSide][kSide], y[kSide][kSide], deep[kSide][kSide], soft[kSide][kSide], row[kSide][kSide], dk[kSide][kSide];
+    uint8_t st[kSide][kSide], damp[kSide][kSide];
+    int at[kSide][kSide], id[17][17];
+    FarPoint sum[17][17];
+    std::vector<uint16_t> beside;
+};
+Bench g_bench[kJobThreads];
+void Shape(Tile& t, int lod, Bench& own) {
     t.dirty = false;
     t.v.clear(); t.dug.clear(); t.all.clear();
     t.epoch = 0;
     t.lod = lod;
-    constexpr int B = 6, M = kN + 2 + 2 * B;         // points -B .. kN + 1 + B
-    static float h[M][M], y[M][M];
-    static uint8_t st[M][M], damp[M][M];
-    static int at[M][M];
+    constexpr int B = kEdge, M = kSide;         // points -B .. kN + 1 + B
+    auto &h = own.h, &y = own.y, &deep = own.deep, &soft = own.soft, &row = own.row, &dk = own.dk;
+    auto &st = own.st, &damp = own.damp;
+    auto& at = own.at;
     int side[3][3];
     for (int p = 0; p < 3; ++p) for (int q = 0; q < 3; ++q) side[p][q] = p == 1 && q == 1 ? -2 : Find(t.x + p - 1, t.z + q - 1, t.y0, false);
     for (int i = 0; i < M; ++i) for (int j = 0; j < M; ++j) {
@@ -610,12 +681,10 @@ void Shape(Tile& t, int lod) {
         at[i][j] = -1;
     }
     // where the soil ends (planks, the edge of what is known) the hole does too
-    static float deep[M][M], soft[M][M];
     // steep walls stand in teeth on a grid: a light filter over the points
     bool plain = true;
     for (int i = 0; i < M; ++i) for (int j = 0; j < M; ++j) plain = plain && st[i][j] == 1;
     if (plain) {
-        static float row[M][M];
         for (int i = 0; i < M; ++i) { row[i][0] = h[i][0]; row[i][M - 1] = h[i][M - 1]; for (int j = 1; j < M - 1; ++j) row[i][j] = (h[i][j - 1] + 2 * h[i][j] + h[i][j + 1]) * 0.25f; }
         for (int j = 0; j < M; ++j) { deep[0][j] = row[0][j]; deep[M - 1][j] = row[M - 1][j]; }
         for (int i = 1; i < M - 1; ++i) for (int j = 0; j < M; ++j) deep[i][j] = (row[i - 1][j] + 2 * row[i][j] + row[i + 1][j]) * 0.25f;
@@ -647,25 +716,27 @@ void Shape(Tile& t, int lod) {
     };
     if (lod) {   // far off: flat, each point stands for the ground round it
         const int s = 2 << (lod - 1), n = kN / s;
-        struct P { float h, sx, sz, dark; int damp; };
-        static P sum[17][17];
-        static float dk[M][M];
+        using P = FarPoint;
+        auto& sum = own.sum;
         for (int i = B - s; i <= B + kN + s; ++i) for (int j = B - s; j <= B + kN + s; ++j)
             if (i >= 0 && j >= 0 && i < M && j < M) dk[i][j] = deep[i][j] < -0.4f && i > 0 && j > 0 && i < M - 6 && j < M - 6 && i > 5 && j > 5 ? dark(i, j) : 0.0f;
         for (int a = 0; a <= n; ++a) for (int b = 0; b <= n; ++b) {
             P& q = sum[a][b];
             q = {};
-            float w = 0;
+            float w = 0, seen = 0;
+            const bool old = TestOld(kOldFarRuts);
             int m = 0, wet = 0;
             for (int p = 1 - s; p < s; ++p) for (int r = 1 - s; r < s; ++r) {
                 const int i = B + a * s + p, j = B + b * s + r;
                 const float k = (float)((s - std::abs(p)) * (s - std::abs(r)));
                 w += k;
-                q.h += k * std::min(deep[i][j], 0.0f);
-                q.sx += k * (deep[i + 1][j] - deep[i - 1][j]); q.sz += k * (deep[i][j + 1] - deep[i][j - 1]);
-                q.dark += k * dk[i][j];
+                const float u = old ? 1.0f : Much(deep[i][j]);
+                q.h += k * (old ? std::min(deep[i][j], 0.0f) : Darkness(deep[i][j]));
+                q.sx += k * u * (deep[i + 1][j] - deep[i - 1][j]); q.sz += k * u * (deep[i][j + 1] - deep[i][j - 1]);
+                q.dark += k * u * dk[i][j];
                 if (st[i][j] == 1) { ++m; wet += damp[i][j]; }
             }
+            if (!old) { q.h = DepthOf(q.h / w) * w; seen = std::max(Much(q.h / w), 0.02f); q.sx /= seen; q.sz /= seen; q.dark = std::min(q.dark / seen, w); }
             q.h /= w; q.sx /= w * 2 * kCell; q.sz /= w * 2 * kCell; q.dark /= w; q.damp = m ? wet / m : 160;
         }
         // the ground's height where no wheel has been near: from the level, close to what is known beside it
@@ -678,7 +749,7 @@ void Shape(Tile& t, int lod) {
                 if (std::max(std::abs(p), std::abs(q)) == r && i + p >= 0 && j + q >= 0 && i + p < M && j + q < M && st[i + p][j + q] == 1) { near_ = y[i + p][j + q]; any = true; }
             return any && Under(t, i - B, j - B, near_, 14, out) != nullptr;
         };
-        static int id[17][17];
+        auto& id = own.id;
         for (auto& r : id) std::fill(std::begin(r), std::end(r), -1);
         const auto point = [&](int a, int b) {
             if (id[a][b] == -1) {
@@ -708,7 +779,7 @@ void Shape(Tile& t, int lod) {
         }
         return (uint16_t)at[i][j];
     };
-    static std::vector<uint16_t> beside;
+    auto& beside = own.beside;
     beside.clear();
     for (int i = B; i < B + kN; ++i) for (int j = B; j < B + kN; ++j) {
         if (st[i][j] != 1 || st[i + 1][j] != 1 || st[i][j + 1] != 1 || st[i + 1][j + 1] != 1) continue;
@@ -723,6 +794,20 @@ void Shape(Tile& t, int lod) {
         list.insert(list.end(), k, k + 6);
     }
     t.all.assign(beside.begin(), beside.end());
+    t.low = 1e9f; t.high = -1e9f;
+    for (const Vert& p : t.v) { t.low = std::min(t.low, p.y + std::min(p.h, 0.0f)); t.high = std::max(t.high, p.y + std::max(p.h, 0.0f)); }
+}
+// Can any of it be in the picture? (g_vp is this picture's.) They are drawn nine times over.
+bool InView(const Tile& t) {
+    const float at[3] = {(t.x + 0.5f) * kTile, (t.low + t.high) * 0.5f, (t.z + 0.5f) * kTile};
+    const float dx = at[0] - g_cam[0], dy = at[1] - g_cam[1], dz = at[2] - g_cam[2], half = (t.high - t.low) * 0.5f;
+    const float r = std::sqrt(kTile * kTile * 0.5f + half * half) + 2 + 0.02f * std::sqrt(dx * dx + dy * dy + dz * dz);   // (they are moved a little towards the camera)
+    for (int k = 0; k < 5; ++k) {   // left, right, bottom, top, near
+        float n[4];
+        for (int i = 0; i < 4; ++i) n[i] = k == 4 ? g_vp[2][i] : g_vp[3][i] + (k & 1 ? -1.0f : 1.0f) * g_vp[k >> 1][i];
+        if (n[0] * at[0] + n[1] * at[1] + n[2] * at[2] + n[3] < -r * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])) return false;
+    }
+    return true;
 }
 
 // this picture's grooves in view, near and far
@@ -750,19 +835,21 @@ bool Upload(int which, const std::vector<Seen>& l, int points) {
 }
 bool Fill(const CamView& cv) {
     const Timed timed(kTFill);
-    g_nv = g_nDug = g_nAll = g_nFar = 0;
+    g_nv = g_nDug = g_nAll = g_nFar = g_nHole = 0;
     static unsigned frame = 0;
     ++frame;
     static std::vector<Seen> seen, list[2];
     seen.clear(); list[0].clear(); list[1].clear();
     const float k = 1.0f / std::sqrt(1 + cv.tanX * cv.tanX);
     int waiting = 0;
-    const bool photo = PhotoActive();
+    const bool photo = PhotoActive() || g_test.rutPhoto;
     const float farMost = photo ? kFarPhoto : kFar;
+    g_zoom = photo && !TestOld(kOldRutZoom) ? std::clamp(1.6f * 0.84f / std::max(cv.tanX, 0.05f), 1.6f, 8.0f) : 1.0f;
+    const float nearMost = kNear * g_zoom, halfMost = kHalf * g_zoom, quarterMost = std::min(kQuarter * g_zoom, farMost);
     const int room = g_test.rutCap ? g_test.rutCap : photo ? kMaxV : kRideV;
     for (size_t i = 0; i < g_tiles.size(); ++i) {
         const float dx = (g_pos[i].x + 0.5f) * kTile - cv.pos[0], dz = (g_pos[i].z + 0.5f) * kTile - cv.pos[2], d2 = dx * dx + dz * dz;
-        if ((i & 63) == (frame & 63) && d2 > 4 * kNear * kNear)   // all its points aren't kept there, nor any where it isn't seen
+        if ((i & 63) == (frame & 63) && d2 > 4 * nearMost * nearMost)   // all its points aren't kept there, nor any where it isn't seen
             if (Tile& t = *g_tiles[i]; !t.v.empty() && (!t.lod || d2 > (farMost + 400) * (farMost + 400))) { std::vector<Vert>().swap(t.v); std::vector<uint16_t>().swap(t.dug); std::vector<uint16_t>().swap(t.all); t.dirty = true; }
         if (d2 > (farMost + 70) * (farMost + 70)) continue;
         const float flat = dx * cv.fwd[0] + dz * cv.fwd[2];
@@ -777,8 +864,12 @@ bool Fill(const CamView& cv) {
     if (seen.empty()) return false;
     std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.z < b.z; });
     int all = 0, dug = 0, far_ = 0, v[2] = {}, shaped = 0, coarse = 0;
+    int allDrawn = 0, dugDrawn = 0;   // (the tiles out of the picture keep their place among the points, or the room for them would go to and fro)
     float end = farMost;
     const int most = waiting > 150 ? 48 : 10;
+    // first which ones need their triangles made anew, then those all at once
+    static std::vector<std::pair<Tile*, int>> jobs;
+    jobs.clear();
     for (size_t n = 0; n < seen.size(); ++n) {
         Tile& t = *seen[n].t;
         const float z = seen[n].z;
@@ -787,42 +878,88 @@ bool Fill(const CamView& cv) {
         const bool other = want != t.lod;
         if (!want) {
             // the near ones at once, further away one after the other
-            if ((t.dirty || other) && (z < 350 * 350 || other || t.v.empty() ? shaped < 24 : shaped < 5 && (n + frame) % 4 == 0)) { Shape(t, 0); ++shaped; }
-        } else if ((t.dirty || other) && coarse < most && (other || t.v.empty() || (n + frame) % 16 == 0)) { Shape(t, want); ++coarse; }
+            if ((t.dirty || other) && (z < 350 * 350 || other || t.v.empty() ? shaped < 24 : shaped < 5 && (n + frame) % 4 == 0)) { jobs.push_back({&t, 0}); ++shaped; }
+        } else if ((t.dirty || other) && coarse < most && (other || t.v.empty() || (n + frame) % 16 == 0)) { jobs.push_back({&t, want}); ++coarse; }
+    }
+    {
+        const Timed shaping(kTShape);
+        DepthOf(0);   // its table, before several ask for it
+        const float sunWas = g_sun[0];
+        if (TestOld(kCheckJobs)) g_sun[0] *= 1 + (frame % 997) * 1e-5f;   // another sun for every picture: one value in six shows a different rounding
+        const auto one = [&](int i, int w) { Shape(*jobs[i].first, jobs[i].second, g_bench[w]); };
+        if (TestOld(kOldJobs)) for (int i = 0; i < (int)jobs.size(); ++i) one(i, 0);
+        else Jobs((int)jobs.size(), one);
+        if (TestOld(kCheckJobs)) {   // the same again on one thread: is it the same?
+            static int tiles = 0, wrong = 0, near_ = 0, count = 0;
+            static float most = 0;
+            static DWORD told = 0;
+            for (const auto& [t, lod] : jobs) {
+                const auto v = t->v; const auto dug = t->dug, all2 = t->all;
+                Shape(*t, lod, g_bench[0]);
+                ++tiles;
+                if (v.size() != t->v.size()) ++count;
+                else for (size_t q = 0; q < v.size(); ++q) for (int e = 0; e < 7; ++e) most = std::max(most, std::fabs((&v[q].x)[e] - (&t->v[q].x)[e]));
+                const int before = wrong;
+                wrong += v.size() != t->v.size() || std::memcmp(v.data(), t->v.data(), v.size() * sizeof(Vert)) || dug != t->dug || all2 != t->all;
+                if (!lod) near_ += wrong - before;
+            }
+            if (GetTickCount() - told > 5000) { told = GetTickCount(); Log("ruts check: %d tiles shaped by the helpers, %d not the same as on one thread (%d of them near ones, %d with another number of points), at most %.7f apart", tiles, wrong, near_, count, most); }
+        }
+        g_sun[0] = sunWas;
+    }
+    for (size_t n = 0; n < seen.size(); ++n) {
+        Tile& t = *seen[n].t;
+        const float z = seen[n].z;
         if (t.v.empty()) continue;
         // no room for all: from here on fewer points, never a gap with more behind it (user 2026-12-28)
         const auto fits = [&] { return v[t.lod ? 1 : 0] + (int)t.v.size() <= room && all + dug + far_ + (int)(t.all.size() + t.dug.size()) <= kMaxI; };
-        if (!t.lod && !fits()) { g_half = std::min(g_half, std::max(std::sqrt(z), 300.0f)); Shape(t, 1); }
-        if (t.lod == 1 && !fits()) { g_quarter = std::min(g_quarter, std::max(std::sqrt(z), 600.0f)); Shape(t, 2); }
+        if (!t.lod && !fits()) { g_half = std::min(g_half, std::max(std::sqrt(z), 300.0f)); Shape(t, 1, g_bench[0]); }
+        if (t.lod == 1 && !fits()) { g_quarter = std::min(g_quarter, std::max(std::sqrt(z), 600.0f)); Shape(t, 2, g_bench[0]); }
         if (!fits()) { end = std::max(std::sqrt(z) - 70, 400.0f); break; }
         if (t.v.empty()) continue;
         const int w = t.lod ? 1 : 0;
         v[w] += (int)t.v.size();
-        list[w].push_back(seen[n]);
-        if (w) far_ += (int)t.all.size(); else { all += (int)t.all.size(); dug += (int)t.dug.size(); }
+        if (w) { far_ += (int)t.all.size(); list[1].push_back(seen[n]); continue; }
+        all += (int)t.all.size(); dug += (int)t.dug.size();
+        if (!TestOld(kOldRuts) && !InView(t)) continue;
+        allDrawn += (int)t.all.size(); dugDrawn += (int)t.dug.size();
+        list[0].push_back(seen[n]);
     }
     // flat, or gone, before the last one, and not from one picture to the next
-    if (v[0] < room * 0.8f) g_half = std::min(g_half + 8, kHalf);
-    if (v[1] < room * 0.8f) g_quarter = std::min(g_quarter + 16, kQuarter);
-    g_near = std::min({g_half - 100, g_near + 4, kNear});
+    if (v[0] < room * 0.8f) g_half = std::min(g_half + (photo ? 60 * g_zoom : 8.0f), halfMost);
+    if (v[1] < room * 0.8f) g_quarter = std::min(g_quarter + (photo ? 120 * g_zoom : 16.0f), quarterMost);
+    g_near = std::min({g_half - 100, g_near + (photo ? 40 * g_zoom : 4.0f), nearMost});
     g_farEnd = std::min({end, g_farEnd + (photo ? 400 : 20), farMost});
+    all = allDrawn; dug = dugDrawn;
     if (!all && !dug && !far_) return false;
     if (!Upload(0, list[0], v[0]) || !Upload(1, list[1], v[1])) return false;
     uint32_t* pi = nullptr;
     if (FAILED(g_ib->Lock(0, (all + dug + far_) * 4, (void**)&pi, D3DLOCK_DISCARD))) return false;
     uint32_t *a = pi, *b = pi + dug, *c = pi + dug + all;
     const auto copy = [](uint32_t* __restrict to, const std::vector<uint16_t>& from, int base) { const uint16_t* __restrict p = from.data(); const int n = (int)from.size(); for (int i = 0; i < n; ++i) to[i] = (uint32_t)(p[i] + base); return to + n; };
-    for (const Seen& s : list[0]) { a = copy(a, s.t->dug, s.t->base); b = copy(b, s.t->all, s.t->base); }
+    int hole = 0;
+    for (const Seen& s : list[0]) {
+        a = copy(a, s.t->dug, s.t->base); b = copy(b, s.t->all, s.t->base);
+        const float dx = (s.t->x + 0.5f) * kTile - cv.pos[0], dz = (s.t->z + 0.5f) * kTile - cv.pos[2], reach = g_near + kTile * 0.71f + 12;
+        if (dx * dx + dz * dz < reach * reach || TestOld(kOldRuts)) hole = (int)(a - pi);
+    }
     for (const Seen& s : list[1]) c = copy(c, s.t->all, s.t->base);
     g_ib->Unlock();
-    if (static DWORD told = 0; g_test.on && g_test.rutLog && GetTickCount() - told > 2000) { told = GetTickCount(); Log("ruts use: %d + %d points of %d, holes to %.0f in, seen to %.0f in, %d tiles in view", v[0], v[1], room, g_near, g_farEnd, (int)seen.size()); }
-    g_nv = g_pool[0].head; g_nDug = dug / 3; g_nAll = (dug + all) / 3; g_nFar = far_ / 3;
+    static float nearLeast = 1e9f, farLeast = 1e9f;   // since the last line in the log
+    static int lateMost = 0;
+    nearLeast = std::min(nearLeast, g_near); farLeast = std::min(farLeast, g_farEnd); lateMost = std::max(lateMost, waiting);
+    if (static DWORD told = 0; GetTickCount() - told > (g_test.on && g_test.rutLog ? 2000u : 30000u)) {
+        told = GetTickCount();
+        Log("ruts use: %d tiles (%d given up), %d in view (at most %d not ready), %d + %d points of %d, holes to %.0f in (least %.0f), seen to %.0f in (least %.0f)", (int)g_tiles.size(), g_gone, (int)seen.size(), lateMost, v[0], v[1], room, g_near, nearLeast, g_farEnd, farLeast);
+        nearLeast = farLeast = 1e9f; lateMost = 0;
+    }
+    g_nv = g_pool[0].head; g_nDug = dug / 3; g_nAll = (dug + all) / 3; g_nFar = far_ / 3; g_nHole = hole / 3;
     return true;
 }
 using Draw_t = RiderMaskDraw;
 Draw_t g_draw = nullptr;
 struct Step { DWORD func, ref, mask, write, pass, z, zwrite; float bias, deep; };
-void Do(IDirect3DDevice9* d, const Step& s, bool all = false, bool heaps = false) {   // heaps: only the soil beside the grooves
+void Do(IDirect3DDevice9* d, const Step& s, bool all = false, bool heaps = false, bool hole = false) {   // heaps: only the soil beside the grooves; hole: only where they are not flat
     d->SetRenderState(D3DRS_STENCILFUNC, s.func);
     d->SetRenderState(D3DRS_STENCILREF, s.ref);
     d->SetRenderState(D3DRS_STENCILMASK, s.mask);
@@ -831,10 +968,10 @@ void Do(IDirect3DDevice9* d, const Step& s, bool all = false, bool heaps = false
     d->SetRenderState(D3DRS_ZFUNC, s.z);
     d->SetRenderState(D3DRS_ZWRITEENABLE, s.zwrite);
     d->SetRenderState(D3DRS_DEPTHBIAS, *(const DWORD*)&s.bias);
-    const float k[4] = {s.deep, g_near, 1 / 350.0f, s.bias == -2e-5f ? 0.004f : 0.0f};   // the grid's points lie on the level's triangles, its squares not quite: a little towards the camera
+    const float k[4] = {s.deep, g_near, 1 / (350.0f * g_zoom), s.bias == -2e-5f ? 0.004f : 0.0f};   // the grid's points lie on the level's triangles, its squares not quite: a little towards the camera
     d->SetVertexShaderConstantF(4, k, 1);
     const int from = heaps ? g_nDug : 0;
-    if (const int n = (all ? g_nAll : g_nDug) - from; n > 0) {
+    if (const int n = (all ? g_nAll : hole ? g_nHole : g_nDug) - from; n > 0) {
         if (g_draw) g_draw(d, D3DPT_TRIANGLELIST, 0, 0, g_nv, from * 3, n);
         else d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, g_nv, from * 3, n);
     }
@@ -854,7 +991,7 @@ void States(IDirect3DDevice9* d) {
     d->SetStreamSource(0, g_vb, 0, sizeof(Vert));
     d->SetStreamSourceFreq(0, 1);
     d->SetIndices(g_ib);
-    d->SetVertexShader(g_vs);
+    d->SetVertexShader(TestOld(kOldRuts) ? g_vs : g_vsZ);
     d->SetPixelShader(g_psNone);
     d->SetVertexShaderConstantF(0, &g_vp[0][0], 4);
     const float cam[4] = {g_cam[0], g_cam[1], g_cam[2], g_farEnd};
@@ -868,6 +1005,12 @@ void Open(IDirect3DDevice9* d) {
     if (g_test.on && g_test.rutLog) {
         static DWORD at = 0; static int n = 0;
         ++n;
+        ++g_abN[TestOld(kOldJobs | kOldWave)];
+        if (static DWORD told = GetTickCount(); g_test.cpuAB && GetTickCount() - told > 12000) {
+            told = GetTickCount();
+            for (int m = 1; m >= 0; --m) Log("ruts ab %s: %d pictures, ms each: bikes %.3f, opening %.3f, of that shapes %.3f", m ? "old" : "new", g_abN[m], g_ab[m][kTBike] / std::max(g_abN[m], 1), g_ab[m][kTOpen] / std::max(g_abN[m], 1), g_ab[m][kTShape] / std::max(g_abN[m], 1));
+            std::memset(g_ab, 0, sizeof g_ab); g_abN[0] = g_abN[1] = 0;
+        }
         if (const DWORD t = GetTickCount(); t - at > 5000) {
             if (at) Log("ruts cost: ms a frame: bikes %.3f, opening %.3f (of that shapes %.3f, buffers with them %.3f), lid %.3f, light %.3f | %d + %d + %d far triangles, %d + %d points, %d tiles", g_ms[kTBike] / n, g_ms[kTOpen] / n, g_ms[kTShape] / n, g_ms[kTFill] / n, g_ms[kTLid] / n, g_ms[kTLight] / n, g_nDug, g_nAll, g_nFar, g_nv, g_pool[1].head, (int)g_tiles.size());
             at = t; n = 0;
@@ -877,18 +1020,19 @@ void Open(IDirect3DDevice9* d) {
     g_open = false;
     CamView cv;
     if (!RutsOn() || !CameraView(cv) || !RiderMaskOwn(d, g_draw)) return;
-    g_shownAt = GetTickCount();
+    g_shownAt = GetTickCount(); ++g_shownN;
     if (!g_tiles.empty()) Meshes();   // the level may have gone without a wheel turning since: its triangles with it
-    if (!Make(d) || !Fill(cv)) return;
+    if (!Make(d)) return;
     D3DMATRIX v, p;
     if (FAILED(d->GetTransform(D3DTS_VIEW, &v)) || FAILED(d->GetTransform(D3DTS_PROJECTION, &p))) return;
     for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) { g_vp[j][i] = 0; for (int k = 0; k < 4; ++k) g_vp[j][i] += v.m[i][k] * p.m[k][j]; }
     std::copy(cv.pos, cv.pos + 3, g_cam);
+    if (!Fill(cv)) return;
     g_sb->Capture();
     States(d);
     Do(d, {D3DCMP_ALWAYS, 0x80, 0xFF, 0x80, kSet, D3DCMP_LESSEQUAL, FALSE, -2e-5f, 0});   // where the ground is seen
-    Do(d, {D3DCMP_EQUAL, 0x80, 0x80, 0, kKeep, D3DCMP_ALWAYS, TRUE, 0, 1});              // there the groove, whatever part of it
-    Do(d, {D3DCMP_EQUAL, 0x80, 0x80, 0, kKeep, D3DCMP_LESSEQUAL, TRUE, 0, 1});           // ... and then what of it is nearest
+    Do(d, {D3DCMP_EQUAL, 0x80, 0x80, 0, kKeep, D3DCMP_ALWAYS, TRUE, 0, 1}, false, false, true);   // there the groove, whatever part of it
+    Do(d, {D3DCMP_EQUAL, 0x80, 0x80, 0, kKeep, D3DCMP_LESS, TRUE, 0, 1}, false, false, true);     // ... and then what of it is nearest
     g_sb->Apply();
     g_open = true;
     ProfMark(d, "ruts open");
@@ -899,10 +1043,11 @@ void Lid(IDirect3DDevice9* d) {
     if (!g_open || !RiderMaskOwn(d, g_draw)) return;
     g_sb->Capture();
     States(d);
-    Do(d, {D3DCMP_EQUAL, 0xC1, 0x81, 0x40, kSet, D3DCMP_LESS, FALSE, 0, 0});             // riders under it
-    Do(d, {D3DCMP_EQUAL, 0xC1, 0xC1, 0, kKeep, D3DCMP_ALWAYS, TRUE, -16e-5f, 0});        // a little nearer there: what is laid over the ground stays off them
-    Do(d, {D3DCMP_EQUAL, 0x80, 0x81, 0, kKeep, D3DCMP_LESS, TRUE, 1e-5f, 0});
-    Do(d, {D3DCMP_ALWAYS, 0, 0xFF, 0x40, kSet, D3DCMP_ALWAYS, FALSE, 0, 0});
+    Do(d, {D3DCMP_EQUAL, 0xC1, 0x81, 0x40, kSet, D3DCMP_LESS, FALSE, 0, 0}, false, false, true);        // riders under it
+    Do(d, {D3DCMP_EQUAL, 0xC1, 0xC1, 0, kKeep, D3DCMP_ALWAYS, TRUE, -16e-5f, 0}, false, false, true);   // a little nearer there: what is laid over the ground stays off them
+    Do(d, {D3DCMP_EQUAL, 0x80, 0x81, 0, kKeep, D3DCMP_LESS, TRUE, 1e-5f, 0}, false, false, true);
+    // (0x40 stays, on riders' pixels only: whoever reads it later asks for none of them)
+    if (TestOld(kOldRuts)) Do(d, {D3DCMP_ALWAYS, 0, 0xFF, 0x40, kSet, D3DCMP_ALWAYS, FALSE, 0, 0});
     g_sb->Apply();
     ProfMark(d, "ruts lid");
 }
@@ -940,6 +1085,29 @@ void InstallRuts() {
     Log("ruts: installed (%s)", g_cfg.ruts ? "on" : "off");
 }
 
+// The player's last steps (user 2026-12-29: "the unpause stumble on rut bug still happens"): written down only when a fall comes right after a pause.
+struct RideStep { DWORD t; float dt, speed, y, vy, press[2], change[2], spring[2], down[2], rut[2]; int air, contact[2]; bool hit[2], on, gap; };
+static RideStep g_step[96];
+static unsigned g_stepN = 0;
+static DWORD g_gapAt = 0;
+void RutsFell(int cause) {
+    const DWORD now = GetTickCount();
+    static int told = 0;
+    if (told >= 40) return;
+    ++told;
+    const bool after = g_gapAt && now - g_gapAt < 4000;
+    { const RideStep& s = g_step[(g_stepN + 95) % 96]; Log("fall: cause %d, speed %.1f, air %d, down %.1f %.1f%s", cause, s.speed, s.air, s.down[0], s.down[1], after ? ", soon after a pause:" : ""); }
+    if (!after) return;
+    unsigned from = g_stepN > 96 ? g_stepN - 96 : 0;
+    for (unsigned i = from; i < g_stepN; ++i) if (g_step[i % 96].gap) { from = std::max(from, i > 4 ? i - 4 : 0u); break; }
+    for (unsigned i = from; i < g_stepN; ++i) {
+        if (i >= from + 24 && i + 14 < g_stepN) continue;   // the first ones after the pause, and the last ones
+        const RideStep& s = g_step[i % 96];
+        Log("  %s%+5ld ms dt %.4f speed %.1f y %.3f vy %+.2f air %d on %d | rear hit %d contact %d press %.3f change %+.3f spring %.3f rut %.1f down %.1f | front %d %d %.3f %+.3f %.3f %.1f %.1f", s.gap ? "PAUSE " : "", (long)(s.t - g_gapAt), s.dt, s.speed, s.y, s.vy, s.air, s.on,
+            s.hit[0], s.contact[0], s.press[0], s.change[0], s.spring[0], s.rut[0], s.down[0], s.hit[1], s.contact[1], s.press[1], s.change[1], s.spring[1], s.rut[1], s.down[1]);
+    }
+}
+
 void RutsBike(uintptr_t bp, float (&back)[2]) {
     back[0] = back[1] = 0;
     const Timed timed(kTBike);
@@ -949,19 +1117,31 @@ void RutsBike(uintptr_t bp, float (&back)[2]) {
     static DWORD last = 0, resumed = 0;   // after a pause the first steps can come before the first picture
     static bool was = false;
     if (now - last > 250) resumed = was ? now : now - 1000;
+    if (g_test.on && g_test.rutStall && now - last > 250) { resumed = now - 450; g_shownAt = now - 1000; }
     last = now;
-    const bool on = RutsOn() && (now - g_shownAt < 400 || now - resumed < 400);   // (the race behind the start menu too)
+    // Counted in steps, not in time (user 2026-12-29: "the unpause stumble on rut bug still happens"): after a pause the game takes a few steps, then waits for the menu to go.
+    // 400 ms of the clock ran out in there, the ruts counted as gone for a step or two, and the ground came up under both wheels.
+    Wheel& rear = WheelOf(bp, 0);
+    if (rear.pic != g_shownN) { rear.pic = g_shownN; rear.blind = 0; } else if (rear.blind < 1000) ++rear.blind;
+    const bool on = RutsOn() && (TestOld(kOldRutPause) ? now - g_shownAt < 400 || now - resumed < 400 : g_shownN && rear.blind < 24);   // (the race behind the start menu too)
     was = on;
     static const int kAt[2] = {0x174, 0x29C};   // rear, front
     const float dt = std::clamp(Of<float>(bp, 0x4C4), 0.0f, 0.1f), steps = std::clamp(dt * 60, 0.5f, 3.0f), speed = std::fabs(Of<float>(bp, 0x598));
     const bool gas = Of<int>(bp, 0xAD0) != 0, brake = Of<int>(bp, 0xAD8) != 0;
     if (on) Meshes();
     if (static DWORD since = 0; g_test.on && g_test.grounds && on && g_known) { if (!since) since = now; else if (now - since > 4000) { Grounds(); g_test.grounds = false; } }
+    static RideStep none;
+    RideStep& note = BikeLocalPlayer(bp) == 0 ? g_step[g_stepN++ % 96] : none;
+    note = {now, Of<float>(bp, 0x4C4), speed, Of<float>(bp, 0xC), Of<float>(bp, 0x1C)};
+    note.air = Of<int>(bp, 0xA28); note.on = on;
     for (int w = 0; w < 2; ++w) {
         const uintptr_t W = bp + kAt[w];
         Wheel& s = WheelOf(bp, w);
+        note.hit[w] = Of<uint8_t>(W, 0x120) != 0; note.contact[w] = Of<int>(W, 0xBC); note.press[w] = Of<float>(W, 0xCC); note.change[w] = Of<float>(W, 0xD0); note.spring[w] = Of<float>(W, 0xC8); note.down[w] = s.down;
         const bool gap = now - s.t > 250;   // a pause: it still stands as deep, or the spring throws the bike up
-        if (gap) s.on = s.touched = false;
+        // A pause is no gap in the rut (user 2026-12-29: "the unpause stumble on rut bug still happens"). The wheel goes on digging from where it stood: with its
+        // pass begun anew a strip of the old ground was left standing right under it, twice, because the game takes a step or two and then waits for the menu to go.
+        if (gap) { if (TestOld(kOldRutPause)) s.on = s.touched = false; note.gap = true; if (&note != &none) g_gapAt = now; }
         s.t = now;
         if (Of<int>(bp, 0xA28) > 0) s.air = true;
         if (!Of<uint8_t>(W, 0x120)) { s.on = s.touched = false; continue; }
@@ -974,8 +1154,9 @@ void RutsBike(uintptr_t bp, float (&back)[2]) {
             if (gap && w == 0) told = 24;
             if (told > 0) { --told; Log("ruts pause: %s%s dt %.4f speed %.1f gone %.1f in | press %.4f change %.4f spring %.4f | down %.2f | air %d contact %d", w ? "front" : "rear", gap ? " (first)" : "", Of<float>(bp, 0x4C4), speed, gone, press, Of<float>(W, 0xD0), Of<float>(W, 0xC8), s.down, Of<int>(bp, 0xA28), Of<int>(W, 0xBC)); }
         }
-        if (gone > 90) s.on = false;
-        if (gone > 400 || (gap && gone > 12 + speed * 39.37f * dt * 2)) s.down = 0;   // put elsewhere (a fast bike goes 12 in a step: after a pause the ground was suddenly back under it and threw the rider off)
+        const bool elsewhere = gone > 400 || (gap && gone > 12 + speed * 39.37f * dt * 2);
+        if (gone > 90 || elsewhere) s.on = s.touched = false;
+        if (elsewhere) s.down = 0;   // put elsewhere (a fast bike goes 12 in a step: after a pause the ground was suddenly back under it and threw the rider off)
         const bool touch = Of<int>(W, 0xBC) <= 0 || press - s.down * 0.0254f > 0.1f;   // (the game drops the contact for moments on bumps, the spring still pressed: ruts had gaps)
         const int terrain = Of<uint16_t>(W, 0xF2);
         float most = on && n[1] > 0.5f && !Of<uint32_t>(W, 0xF8) ? MostOf(terrain) : 0;
@@ -993,7 +1174,10 @@ void RutsBike(uintptr_t bp, float (&back)[2]) {
             const float lean = std::clamp(-(hx * wz - hz * wx) / (hl * wl) * 2.5f, -1.0f, 1.0f);
             if (s.on && gone > 0.05f) {
                 // a pass: every point under the wheel gets the same, however fast it goes by
-                Wear(s.at, g, most * (0.29f + 0.18f * slide + 0.12f * spin + 0.08f * lock) * (0.6f + 0.4f * pace) * load * share, deepest, terrain, std::isfinite(lean) ? lean : 0.0f);
+                Wear(s.at, g, most * (0.29f + 0.18f * slide + 0.12f * spin + 0.08f * lock) * (0.6f + 0.4f * pace) * load * share * (g_test.on ? g_test.rutDeep : 1.0f), deepest, terrain, std::isfinite(lean) ? lean : 0.0f);
+                LitterCrush(s.at, g);
+                // (the player's come down out of the air: dirt.cpp)
+                if (float dug[3]; w == 0 && speed > 2 && BikeLocalPlayer(bp) < 0 && RutsGround(g, dug)) { const float behind[3] = {-hx / hl, 0, -hz / hl}; LitterSpray(g, behind, speed, 0.25f + 0.5f * slide + 0.4f * spin, dt, dug); }
             }
             if (w == 0 && gas && speed < 3) Wear(g, g, most * 0.60f * dt * (1 - speed / 3), most, terrain);   // spinning on the spot
             if (!s.touched && s.on && s.air && Of<int>(bp, 0xA28) > -60) if (const float hit = std::min(std::fabs(Of<float>(bp, 0xAF8)) / 7.0f, 1.0f); hit > 0.15f) { s.air = false; Wear(g, g, most * 0.22f * hit, most, terrain); }   // landing, once each
@@ -1002,9 +1186,10 @@ void RutsBike(uintptr_t bp, float (&back)[2]) {
         s.on = true;
         std::copy(g, g + 3, s.at);
         float want = most > 0 ? At(g) * std::clamp((n[1] - 0.5f) * 5.0f, 0.0f, 1.0f) : 0.0f;
-        if (gap) want = s.down;
+        if (gap && TestOld(kOldRutPause)) want = s.down;
         if (g_test.on && g_test.rutSink >= 0) want = on ? g_test.rutSink : 0;
         const float before = s.down;
+        note.rut[w] = want;
         if (touch || press - Of<float>(W, 0xC8) > -0.15f) s.down += std::clamp(want - s.down, -0.60f * steps, 0.30f * steps);
         else s.down = want;
         if (std::fabs(s.down) < 1e-3f && std::fabs(before) < 1e-3f) { s.down = 0; continue; }   // (below 0: up on the soil beside a rut)
@@ -1014,6 +1199,23 @@ void RutsBike(uintptr_t bp, float (&back)[2]) {
         Of<float>(W, 0xD0) -= m;
         for (int i = 0; i < 3; ++i) { Of<float>(W, 0x54 + 4 * i) -= a[i] * m; Of<float>(W, 0x64 + 4 * i) -= a[i] * m; }
         back[w] = (s.down - before) * unit;
+        note.down[w] = s.down;
+    }
+    if (&note != &none && g_test.on && g_test.rutLog) {   // how even it goes on after a pause, against the second of riding before it
+        static unsigned gapN = 0;
+        if (note.gap) gapN = g_stepN;
+        if (gapN && g_stepN == gapN + 24 && g_stepN > 80) {
+            float d[2][2] = {}, v[2] = {};
+            int flat = 0;   // steps on which the ruts counted as gone
+            for (unsigned i = gapN - 3; i <= gapN + 21; ++i) flat += !g_step[i % 96].on;
+            for (int k = 0; k < 2; ++k) for (unsigned i = k ? gapN - 3 : gapN - 27; i < (k ? gapN + 21 : gapN - 3); ++i) {
+                const RideStep &a = g_step[i % 96], &b = g_step[(i + 1) % 96];
+                for (int w = 0; w < 2; ++w) d[k][w] = std::max(d[k][w], std::fabs(b.down[w] - a.down[w]));
+                v[k] = std::max(v[k], std::fabs(b.vy - a.vy));
+            }
+            Log("resume test: %s, speed %.1f, air %d, down %.1f %.1f | largest step of a wheel before %.2f %.2f, after %.2f %.2f in | of the bike's rise before %.2f, after %.2f m/s | ruts gone for %d steps", TestOld(kOldRutPause) ? "old" : "new", speed, note.air, note.down[0], note.down[1], d[0][0], d[0][1], d[1][0], d[1][1], v[0], v[1], flat);
+            gapN = 0;
+        }
     }
     if (g_test.on && g_test.rutLog && BikeLocalPlayer(bp) == 0) {
         static DWORD at = 0;
@@ -1044,7 +1246,7 @@ bool RutsDeepest(float (&at)[3], float& deep) {
     return deep > 0;
 }
 
-bool RutsLaid(const unsigned char* mesh) { return !g_laid.empty() && mesh && !g_test.noLaid && RutsOn() && g_laid.count(mesh); }
+bool RutsLaid(const unsigned char* mesh) { return !g_laid.empty() && mesh && !g_test.noLaid && RutsOn() && [&] { const auto i = g_laid.find(mesh); return i != g_laid.end() && !(i->second && TestOld(kOldRutZoom)); }(); }
 
 // tests: a rut worn right across the n-th nearest picture that lies on the ground
 bool RutsAcross(int n, float (&at)[3]) {
@@ -1052,7 +1254,7 @@ bool RutsAcross(int n, float (&at)[3]) {
     if (!CameraView(cv)) return false;
     Meshes();
     std::vector<std::pair<float, const uint8_t*>> l;
-    for (const uint8_t* m : g_laid) { const float* b = (const float*)(m + 4); l.push_back({std::hypot(b[0] - cv.pos[0], b[2] - cv.pos[2]), m}); }
+    for (const auto& [m, solid] : g_laid) { const float* b = (const float*)(m + 4); l.push_back({std::hypot(b[0] - cv.pos[0], b[2] - cv.pos[2]), m}); }
     std::sort(l.begin(), l.end());
     if (n < 0 || n >= (int)l.size()) return false;
     const Mesh q{l[n].second};
@@ -1091,14 +1293,24 @@ bool RutsGround(const float at[3], float (&rgb)[3]) {
     return true;
 }
 
+bool RutsFloor(const float at[3], float& y, float (&rgb)[3]) {
+    if (!g_known || GetTickCount() - g_looked > 200) return false;   // (the level may have gone)
+    const Mesh* on = GroundAt(at[0], at[1], at[2], 70, 40, y);
+    if (!on || !on->rgb) return false;
+    rgb[0] = (float)(on->rgb >> 16 & 255); rgb[1] = (float)(on->rgb >> 8 & 255); rgb[2] = (float)(on->rgb & 255);
+    return true;
+}
 float RutsDepth(const float at[3]) { return g_tiles.empty() ? 0 : At(at); }
 
-void RutsClear() {
+void RutsClear(const char* why) {
+    if (!g_tiles.empty()) Log("ruts: %d tiles gone (%s)", (int)g_tiles.size(), why);
+    LitterClear();
     g_meshes.clear();   // they may be gone
     g_laid.clear();
     g_known = false;
     if (g_tiles.empty()) return;
     g_tiles.clear();
+    g_gone = 0;
     g_pos.clear();
     g_at.clear();
     g_open = false;
@@ -1125,7 +1337,8 @@ void RutsLight(IDirect3DDevice9* d, IDirect3DSurface9* pic, IDirect3DSurface9* d
         Do(d, {D3DCMP_EQUAL, 0xC0, 0x81, 0x40, kSet, D3DCMP_LESSEQUAL, FALSE, -12e-5f, 0});
         // (piled up soil only from here on: earlier, the ground the game lays over the ground would be missing under it)
         Do(d, {D3DCMP_EQUAL, 0xC0, 0xC1, 0, kKeep, D3DCMP_ALWAYS, TRUE, 0, 2});
-        Do(d, {D3DCMP_EQUAL, 0xC0, 0xC1, 0, kKeep, D3DCMP_LESSEQUAL, TRUE, 0, 2});
+        Do(d, {D3DCMP_EQUAL, 0xC0, 0xC1, 0, kKeep, D3DCMP_LESS, TRUE, 0, 2});
+        d->SetVertexShader(g_vs);
         d->SetRenderState(D3DRS_CULLMODE, D3DCULL_CCW);   // the near wall's back, just behind its edge, drew a dark line along it
         Do(d, {D3DCMP_EQUAL, 0, 0x01, 0, kKeep, D3DCMP_LESSEQUAL, TRUE, -2e-5f, 2}, true, true);   // the soil piled up beside them stands above the ground and hides what is behind it
         // its colours: twice the product with the ground's own
@@ -1146,6 +1359,8 @@ void RutsLight(IDirect3DDevice9* d, IDirect3DSurface9* pic, IDirect3DSurface9* d
         d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
         d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
         Do(d, {D3DCMP_EQUAL, 0, 0x01, 0, kKeep, D3DCMP_LESSEQUAL, FALSE, -2e-5f, 2}, true);
+        ProfMark(d, "ruts light");
+        LitterDraw(d, cv, g_vp, sun[0], g_near, g_zoom);
     }
     g_sb->Apply();
     d->SetRenderTarget(0, rt);
@@ -1153,12 +1368,12 @@ void RutsLight(IDirect3DDevice9* d, IDirect3DSurface9* pic, IDirect3DSurface9* d
     d->SetViewport(&vp);
     if (rt) rt->Release();
     if (was) was->Release();
-    ProfMark(d, "ruts light");
 }
 
 void RutsRelease() {
+    LitterRelease();
     for (Pool& p : g_pool) { ++p.epoch; p.head = 0; }
-    for (IUnknown* p : {(IUnknown*)g_vb, (IUnknown*)g_vbFar, (IUnknown*)g_ib, (IUnknown*)g_decl, (IUnknown*)g_vs, (IUnknown*)g_psNone, (IUnknown*)g_ps, (IUnknown*)g_sb}) if (p) p->Release();
-    g_vb = g_vbFar = nullptr; g_ib = nullptr; g_decl = nullptr; g_vs = nullptr; g_psNone = g_ps = nullptr; g_sb = nullptr; g_dev = nullptr;
+    for (IUnknown* p : {(IUnknown*)g_vb, (IUnknown*)g_vbFar, (IUnknown*)g_ib, (IUnknown*)g_decl, (IUnknown*)g_vs, (IUnknown*)g_vsZ, (IUnknown*)g_psNone, (IUnknown*)g_ps, (IUnknown*)g_sb}) if (p) p->Release();
+    g_vb = g_vbFar = nullptr; g_ib = nullptr; g_decl = nullptr; g_vs = g_vsZ = nullptr; g_psNone = g_ps = nullptr; g_sb = nullptr; g_dev = nullptr;
     g_open = false;
 }

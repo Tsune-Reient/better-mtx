@@ -35,6 +35,8 @@
 #include "dirt.h"
 #include "lighting.h"
 #include "log.h"
+#include "net_riders.h"
+#include "terrain.h"
 #include "pads.h"
 #include "patches.h"
 #include "photo_engine.h"
@@ -90,8 +92,8 @@ const Def kDefs[O_COUNT] = {
     {"pm_exposure", 21, 10},    // -2..2 EV
     {"pm_contrast", 21, 10},    // 50..150 %
     {"pm_saturation", 21, 10},  // 0..200 %
-    {"pm_vignette", 11, 0},     // the race vignette's sides: 5 = the ride's (strength n x 0.09)
-    {"pm_top_shade", 11, 0},    // the race vignette's top shade: 5 = the ride's (n x 0.11)
+    {"pm_vignette", 11, 0},     // the race vignette's sides: 5 = the ride's (strength n x 0.11)
+    {"pm_top_shade", 11, 0},    // the race vignette's top shade: 5 = the ride's (n x 0.134)
     {"pm_grain", 11, 0},
     {"pm_letterbox", 2, 0},
     {"pm_bg_blur", 11, 0},     // background blur: the panning smear without the bike's speed
@@ -181,6 +183,10 @@ bool g_backLatch = false;      // the Back press that showed the page again isn'
 // passed on to the menu, which would leave). The menu gets no d-pad meanwhile; after 6 s it cancels by itself.
 bool g_resetAsk = false;
 float g_resetAskT = 0;
+// A network game can't be paused: photo mode there goes on with the ride (user 2026-12-29: "a photo mode but while the game is moving"). The orbit camera
+// goes with the rider, the free one stands where it is put; no poses (the riding animation goes on).
+bool g_live = false;
+float g_liveGone = 0;           // how long the page has been gone (the host began a race: every menu closes)
 int g_releaseFrames = 0;
 DWORD g_releasedAt = 0;
 void HoldInput() { g_releaseFrames = 8; g_releasedAt = GetTickCount(); if (g_test.on && g_test.stuck) KeysTestDown(VK_MENU); }
@@ -289,7 +295,7 @@ struct AnimSave {
 
 uint8_t* RiderAnimComp(uint8_t** objOut = nullptr) {
     uint8_t* skate = *(uint8_t**)0x6D2C28;
-    uint8_t* obj = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+    uint8_t* obj = skate ? PlayerRider() : nullptr;
     if (objOut) *objOut = obj;
     if (!obj) return nullptr;
     static const uint32_t kAnimation = Crc("animation");
@@ -387,7 +393,7 @@ PromptStyle Style() {
 }
 
 void Enter() {
-    if (!EngineGamePaused() && !g_testRun) { Log("photo mode: the game isn't paused, not started"); return; }
+    if (!EngineGamePaused() && !g_testRun && !NetGame()) { Log("photo mode: the game isn't paused, not started"); return; }
     if (!CameraRead(g_start)) { Log("photo mode: no camera to start from"); return; }
     if (!g_valInit) {
         for (int s = 0; s < O_COUNT; ++s) { g_val[s] = kDefs[s].def; g_key[s] = Crc(kDefs[s].name); }
@@ -431,13 +437,16 @@ void Enter() {
     for (int vk = 0; vk < 256; ++vk) g_prevKeys[vk] = KeyHeld(vk);
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_last);
-    EngineFreezeTime(true);
+    g_live = NetGame() && !EngineGamePaused();
+    g_liveGone = 0;
+    if (!g_live) EngineFreezeTime(true);
     CameraSetOverride(&g_pose);
     // head camera: the game hides the rider's body for it; show it while the photo camera flies around
     g_rideIndex = CameraRideIndex();
     if (g_rideIndex == 0) CameraSetRideIndex(1);
     g_active = true;
     const float sp = std::sqrt(g_vel[0] * g_vel[0] + g_vel[1] * g_vel[1] + g_vel[2] * g_vel[2]);
+    if (g_live) Log("photo mode: a network game, the ride goes on");
     Log("photo mode: on (camera at %.0f %.0f %.0f, field of view %.0f; rider %s; bike speed %s %.0f in/s)", g_pose.pos[0],
         g_pose.pos[1], g_pose.pos[2], g_pose.hfov, g_nearRider ? "near" : "not near, orbiting a point ahead",
         g_haveVel ? "" : "unknown", sp);
@@ -447,7 +456,7 @@ void Leave() {
     PoseShow(0);
     RiderBody(false);
     g_resetAsk = false;
-    g_active = false;
+    g_active = g_live = false;
     g_page = -1;
     CameraSetOverride(nullptr);
     EngineFreezeTime(false);
@@ -457,6 +466,34 @@ void Leave() {
     g_testRun = false;
     g_debugDepth = false;
     Log("photo mode: off");
+}
+
+// The ride goes on. False: over (the page or the rider is gone).
+bool LiveStep(float dt) {
+    g_liveGone = NetMenuOpen() ? 0 : g_liveGone + dt;
+    float r[3];
+    if (!NetGame() || g_liveGone > 2 || !CameraRiderPos(r)) { Log("photo mode: the menu closed under it, ending"); return false; }
+    return true;
+}
+// The camera's centre goes with the rider, once the game has moved him for this picture (before that he would tremble in it).
+void LiveFollow() {
+    static double was = 0;
+    const float dt = std::clamp((float)(CameraGameClock() - was), 0.0f, 0.1f);
+    was = CameraGameClock();
+    float r[3];
+    if (!g_nearRider || !CameraRiderPos(r)) return;
+    const float to[3] = {r[0], r[1] + 35.0f, r[2]};
+    float step[3];
+    for (int i = 0; i < 3; ++i) step[i] = to[i] - g_target[i];
+    const bool jump = std::fabs(step[0]) + std::fabs(step[1]) + std::fabs(step[2]) > 400;   // put back on the track
+    for (int i = 0; i < 3; ++i) {
+        g_target[i] = to[i];
+        g_start.pos[i] += step[i];   // Reset goes back to the place beside the rider, not to where that was
+        if (dt > 0.001f) g_vel[i] = jump ? 0 : g_vel[i] + (step[i] / dt - g_vel[i]) * std::min(dt * 10, 1.0f);
+    }
+    g_haveVel = true;
+    if (g_val[O_Mode] == 0) OrbitApply();
+    CameraSetOverride(&g_pose);
 }
 
 void SwitchPage(int dir) {
@@ -923,8 +960,8 @@ PhotoFxParams Params(float aspect) {
     p.exposure = std::pow(2.0f, (g_val[O_Exposure] - 10) * 0.2f);
     p.contrast = 1.0f + (g_val[O_Contrast] - 10) * 0.05f;
     p.saturation = g_val[O_Saturation] * 0.1f;
-    p.vignette = g_val[O_Vignette] * 0.09f;
-    p.topShade = g_val[O_TopShade] * 0.11f;
+    p.vignette = g_val[O_Vignette] * 0.11f;
+    p.topShade = std::min(g_val[O_TopShade] * 0.134f, 1.0f);
     p.grain = g_val[O_Grain] * 0.1f;
     FilterMatrix(g_val[O_Filter], p.matrix);
     if (g_val[O_Letterbox] && aspect < 2.39f) p.letterbox = 0.5f * (1.0f - aspect / 2.39f);   // 2.39:1
@@ -1015,7 +1052,7 @@ PhotoFxParams Params(float aspect) {
 bool __cdecl MTXE_PhotoMode(void* /*params*/, void* /*script*/) {
     if (g_active) return true;
     CamPose tmp;
-    if (!g_testRun && !EngineGamePaused()) { Log("photo mode: the game isn't paused, not started"); return false; }
+    if (!g_testRun && !EngineGamePaused() && !NetGame()) { Log("photo mode: the game isn't paused, not started"); return false; }
     if (!CameraRead(tmp)) { Log("photo mode: no camera to start from"); return false; }
     if (!g_valInit) {
         for (int s = 0; s < O_COUNT; ++s) { g_val[s] = kDefs[s].def; g_key[s] = Crc(kDefs[s].name); }
@@ -1048,6 +1085,7 @@ bool __cdecl MTXE_PhotoSet(void* params, void* /*script*/) {
     int v = 0;
     if (o < 0 || !GetInteger(params, nullptr, kValue, &v, 0)) return true;
     v = std::clamp(v, 0, kDefs[o].count - 1);
+    if (o == O_Pose && g_live) v = 0;
     const int was = g_val[o];
     g_val[o] = v;
     if (o == O_Zoom) g_fov = 10.0f + v * 5.0f;
@@ -1094,15 +1132,20 @@ bool __cdecl MTXE_PhotoPage(void* params, void* /*script*/) {
     return true;
 }
 
+void TestCrashLog() { static PVOID veh = AddVectoredExceptionHandler(1, &TestCrashVeh); (void)veh; }
+
 // ---- frame hooks ------------------------------------------------------------------------------------------
 bool PhotoActive() { return g_active; }
+void TestPhotoFly(float away) { if (g_active) { g_val[O_Mode] = 1; g_pose.pos[0] += away; g_pose.pos[1] += away / 4; CameraSetOverride(&g_pose); } }   // tests: do=...FN
+void PhotoFollow() { if (g_active && g_live) LiveFollow(); }
+bool PhotoFrozen() { return g_active && !g_live; }
 bool PhotoHidesGameUi() { return g_active && (g_hidden || (g_captureFrame && !g_captureUi)); }
 // After leaving, the game gets no input until every button and key is let go and a few frames have passed.
 bool PhotoBlocksInput() { return g_active || g_enterPending || g_releaseFrames > 0; }
 
 uint32_t PhotoMenuPad() {
     if (g_testRun && g_active) return g_testPad;
-    if (!g_active || g_hidden || g_page < 0 || !KeysFront()) return 0;
+    if (!g_active || g_hidden || g_page < 0 || !(KeysFront() || g_test.on)) return 0;
     if (g_resetAsk) { g_backLatch = true; return 0; }   // the reset question has the buttons
     PadState s = Pad();
     uint32_t m = 0;
@@ -1143,6 +1186,7 @@ void PhotoTick() {
     g_last = now;
     dt = std::clamp(dt, 0.0f, 0.1f);
     if (g_exitPending) { Leave(); HoldInput(); return; }
+    if (g_live && !LiveStep(dt)) { Leave(); HoldInput(); return; }
     if (!g_testRun || g_test.photoAt <= 0) Input(dt);
     else if (g_val[O_Mode] == 0) OrbitApply();
     if (g_flash > 0) g_flash = std::max(0.0f, g_flash - dt * 3.0f);
@@ -1198,6 +1242,7 @@ void PhotoBeforeUi(IDirect3DDevice9* dev) {
         if (d.Height) aspect = (float)d.Width / d.Height;
     }
     PhotoFxParams p = Params(aspect);
+    p.punch = GameContrast();
     p.exposure *= GameExposure();   // Game Brightness and Exposure add up in stops, in one pass
     if (!PhotoFxApply(dev, p, false)) BrightnessBlend(dev, std::clamp(p.exposure, 0.0f, 2.0f));
     PhotoWatermark wm;

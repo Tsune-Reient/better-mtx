@@ -14,6 +14,7 @@
 #include "config.h"
 #include "discord.h"
 #include "log.h"
+#include "net_riders.h"
 #include "mapper_scan.h"
 #include "pads.h"
 #include "patches.h"
@@ -86,7 +87,7 @@ void MapperPoll() {
     // a menu that has been open for a moment, and no other box
     static const void* menu = nullptr;
     static DWORD since = 0;
-    const void* m = EngineGamePaused() || GameInFrontEnd() || GameInPaddock() ? Element("current_menu") : nullptr;
+    const void* m = EngineGamePaused() || GameInFrontEnd() || GameInPaddock() || NetMenuOpen() ? Element("current_menu") : nullptr;
     if (m != menu) { menu = m; since = GetTickCount(); }
     if (!m || GetTickCount() - since < 1500) return;
     if (Element("motox_system_error_backdrop") || Element("dialog_box_anchor")) { since = GetTickCount(); return; }

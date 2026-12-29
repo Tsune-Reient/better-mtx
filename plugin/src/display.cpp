@@ -628,7 +628,9 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* dev, const RECT* src, co
     }
     return hr;
 }
+extern "C" volatile int g_bmtxInPresent = 0;   // for cpupair (tests)
 HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty) {
+    struct In { In() { g_bmtxInPresent = 1; } ~In() { g_bmtxInPresent = 0; } } in;
     // fullscreen: only while the mouse is used in a menu
     const int64_t m0 = PerfNow();
     if ((g_mode != Mode::Fullscreen || MouseInMenu()) && g_hwnd) PumpBeforePresent();

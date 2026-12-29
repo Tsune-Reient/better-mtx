@@ -7,3 +7,4 @@ void VignetteFrame(bool photo);
 void VignetteBeforeUi(IDirect3DDevice9* dev);
 // The kind chosen (0 off, 1 sides, 2 top, 3 both): photo mode's Vignette / Top Shade presets
 int VignetteChosen();
+bool InLevel();   // riding in a level, its cutscenes and pause menu included

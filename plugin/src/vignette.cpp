@@ -27,6 +27,9 @@ int g_kind = 0;            // the last one drawn, kept while fading out after it
 bool g_inLevel = false;    // ridden since the level began (no loading screen or front end since)
 }  // namespace
 
+// Riding in a level, its cutscenes and its pause menu included.
+bool InLevel() { return g_inLevel; }
+
 int VignetteChosen() { return TestOff(kOffVig) ? 0 : std::clamp(g_test.on && g_test.vignette >= 0 ? g_test.vignette : g_cfg.vignette, 0, 3); }
 
 static void Step(float& sides, float& top) {
@@ -47,8 +50,8 @@ static void Step(float& sides, float& top) {
     if (kind > 0) g_kind = kind;
     if (g_fade <= 0 || PhotoActive() || !g_kind) return;
     const float e = g_fade * g_fade * (3 - 2 * g_fade);
-    sides = (g_kind & 1) ? 0.45f * e : 0.0f;
-    top = (g_kind & 2) ? 0.55f * e : 0.0f;
+    sides = (g_kind & 1) ? 0.55f * e : 0.0f;   // (0.45 and 0.55 until 1.6; user 2026-12-29: "somewhat strengthen vignette and top shade")
+    top = (g_kind & 2) ? 0.67f * e : 0.0f;
 }
 static float g_sides = 0, g_top = 0;
 void VignetteFrame(bool photo) {

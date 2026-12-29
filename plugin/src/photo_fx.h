@@ -8,6 +8,7 @@
 // Photo mode filters (photo_fx.cpp): one post-process over the 3D picture, before the game's 2D drawing.
 struct PhotoFxParams {
     float exposure = 1.0f;         // factor (2^stops), Expose() in photo.hlsl
+    float punch = 0.0f;            // the game's own Contrast setting, Punch() in photo.hlsl
     float contrast = 1.0f;
     float saturation = 1.0f;
     float vignette = 0.0f;         // 0..1, the race vignette's curve (darker towards the corners)
@@ -89,10 +90,10 @@ struct RideBlurParams {
 bool PhotoFxSceneBegin(IDirect3DDevice9* dev);
 // The game brightness (factor, 1 = none) for the redirect's last pass to multiply in; false (and nothing kept) if the
 // world isn't redirected this frame, so the caller blends it itself.
-bool PhotoFxDeferBrightness(float factor);
+bool PhotoFxDeferBrightness(float factor, float punch = 0);
 // The game brightness on the bound target when the world wasn't redirected (anti-aliasing): a copy, then one pass. False if
 // it couldn't (nothing drawn).
-bool PhotoFxExpose(IDirect3DDevice9* dev, float factor);
+bool PhotoFxExpose(IDirect3DDevice9* dev, float factor, float punch = 0);
 void PhotoFxSceneEnd(IDirect3DDevice9* dev);
 // The particle layer (1.5.1): a particle draw between Begin and End goes into its own see-through texture, against the
 // world's depth, and is laid over the picture after the streaks. additive: the draw adds light (blend ONE). Begin is false when
@@ -140,5 +141,8 @@ bool PhotoFxVignetteDone();
 void PhotoFxVignette(IDirect3DDevice9* d, float sides, float top);
 // First person's glass (lens.cpp): fringe at the corners (uv), n specks of xy uv, z radius, w cover.
 void PhotoFxLens(IDirect3DDevice9* d, float fringe, const float* specks, int n);
+// Drops on the camera (rain_lens.cpp): where (uv), radius (picture heights), how many times as long, the way it runs (y down), cover, a random number.
+struct RainDrop { float x, y, r, longer, dx, dy, a, seed; };
+void PhotoFxRain(IDirect3DDevice9* d, const RainDrop* drops, int n);
 // marks (background tests, may be null): two timestamp queries issued after the shrink and after the streaks.
 bool PhotoFxRideBlur(IDirect3DDevice9* dev, const RideBlurParams& p, IDirect3DQuery9* const* marks = nullptr);

@@ -17,6 +17,9 @@ struct TerrainSample {
 };
 
 void InstallTerrainHook();
+// Player 1's rider, or null. The game keeps it at [0x6D2C28]+0x4D8, but clears that whenever a rider comes or goes and fills it again only now and then: for
+// the host of a network game it stayed empty from the first player who joined (2026-12-29). Game thread.
+unsigned char* PlayerRider();
 // Local player (0 = player 1, 1 = player 2) whose bike physics object this is, -1 = not a local player's bike.
 int BikeLocalPlayer(uintptr_t bp);
 // Returns the latest state and resets the accumulators (bump, slide, landing, ticks).

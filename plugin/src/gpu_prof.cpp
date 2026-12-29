@@ -18,12 +18,12 @@ struct Frame {
     IDirect3DQuery9 *dis = nullptr, *freq = nullptr, *q[kMarks] = {};
     const char* name[kMarks] = {};
     int n = 0;
-    bool pending = false;
+    bool pending = false, old = false;   // old: drawn the old way (cpuab)
 };
 Frame g_f[5];
 int g_at = 0;
 bool g_open = false;
-std::map<std::string, std::vector<float>> g_ms;
+std::map<std::string, std::vector<float>> g_ms, g_was;   // g_was: the old way's
 DWORD g_told = 0;
 
 void Issue(IDirect3DDevice9* d, Frame& f, const char* name) {
@@ -46,7 +46,7 @@ void Read() {
         std::map<std::string, float> sum;
         for (int i = 1; i < f.n; ++i) if (t[i] >= t[i - 1]) sum[f.name[i]] += (float)((double)(t[i] - t[i - 1]) * 1000.0 / (double)hz);
         if (f.n > 1) sum["~ whole frame"] = (float)((double)(t[f.n - 1] - t[0]) * 1000.0 / (double)hz);
-        for (auto& [k, v] : sum) g_ms[k].push_back(v);
+        for (auto& [k, v] : sum) (f.old ? g_was : g_ms)[k].push_back(v);
     }
 }
 }  // namespace
@@ -59,6 +59,7 @@ void ProfMark(IDirect3DDevice9* d, const char* name) {
         if (f.pending) return;
         if (!f.dis && (FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &f.dis)) || FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &f.freq)))) { g_test.prof = 0; return; }
         f.n = 0;
+        f.old = g_test.old || (g_test.offAB && g_test.off);
         f.dis->Issue(D3DISSUE_BEGIN);
         g_open = true;
     }
@@ -87,12 +88,17 @@ void ProfFrame(IDirect3DDevice9* d) {
         if (k[0] != '~') all += q;
         char b[160];
         sprintf_s(b, "%-44s %.3f ms (middle %.3f, %d times)", k.c_str(), q, x[x.size() / 2], (int)x.size());
+        if (auto& y = g_was[k]; y.size() >= 10) {
+            std::sort(y.begin(), y.end());
+            sprintf_s(b, "%-30s %.3f ms (middle %.3f) | the old way %.3f (%.3f) | saved %.3f (%.3f)", k.c_str(), q, x[x.size() / 2], y[y.size() / 4], y[y.size() / 2], y[y.size() / 4] - q, y[y.size() / 2] - x[x.size() / 2]);
+        }
         v.back().second = b;
     }
     std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     Log("prof: ---- %.2f ms in all", all);
     for (const auto& e : v) Log("prof: %s", e.second.c_str());
     g_ms.clear();
+    g_was.clear();
 }
 void ProfRelease() {
     for (Frame& f : g_f) {

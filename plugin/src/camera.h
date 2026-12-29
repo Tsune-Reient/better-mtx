@@ -32,6 +32,8 @@ bool CameraRiderVelocity(float v[3]);
 // The view camera as rendered: position, right / up / forward, tan(half horizontal field of view).
 struct CamView { float pos[3], right[3], up[3], fwd[3], tanX; };
 bool CameraView(CamView& out);
+// The one the last picture was drawn with, our own changes in it (CameraView has them only while the world is drawn).
+bool CameraDrawn(CamView& out);
 // Extra parts of the blur's rider mask (photo mode's Motion Blur and the Speed Blur; user 2026-12-21: the rider beside
 // you ghosted, and an oval of ground under the bike never blurred). View space of cv:
 //   ground: xyz world up, w the camera's height above the ground under player 1's bike, so dot(xyz, p) + w = a
@@ -46,6 +48,8 @@ int CameraRiderObjects(void** out, int max);
 // The other riders' bikes in a race: place, in the air, what the rear wheel is on (TERRAIN_* - 10000; dirt if it can't be told).
 struct OtherRider { const void* id; float pos[3]; bool air; int terrain; float rear[3]; };   // rear: where its rear wheel stands
 int CameraOthers(OtherRider* out, int max);
+struct ListedBike { unsigned char *bike, *rider; };   // the game's own objects
+int CameraOtherRiders(ListedBike* out, int max);       // everybody but player 1, in a race or a network game
 void CameraRiderMask(const CamView& cv, float aspect, RiderMask& m);
 // Horizontal forward / right directions of a pose (for moving the free camera).
 void CameraBasis(const CamPose& p, float fwd[3], float right[3]);

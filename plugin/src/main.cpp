@@ -165,7 +165,7 @@ static bool AnotherGameRunning() {
 
 static void Init(HMODULE self) {
     TestRead();
-    if ((uintptr_t)GetModuleHandleA(nullptr) == 0x400000 && AnotherGameRunning()) TerminateProcess(GetCurrentProcess(), 0);
+    if ((uintptr_t)GetModuleHandleA(nullptr) == 0x400000 && !(g_test.on && g_test.net) && AnotherGameRunning()) TerminateProcess(GetCurrentProcess(), 0);
     char path[MAX_PATH];
     GetModuleFileNameA(self, path, MAX_PATH);
     std::string dir = path;
@@ -189,6 +189,7 @@ static void Init(HMODULE self) {
         DiscordStart();
     }
     WatchdogStart();
+    TestNet();
     TestStart();
 
     void* orig = nullptr;

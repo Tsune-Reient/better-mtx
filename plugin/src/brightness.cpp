@@ -24,8 +24,11 @@
 #include <vector>
 
 #include "config.h"
+#include "display.h"
 #include "lens.h"
+#include "rain_lens.h"
 #include "log.h"
+#include "net_riders.h"
 #include "settings_menu.h"
 #include "discord.h"
 #include "keys.h"
@@ -800,6 +803,11 @@ float GameExposure() {
     return v == 100 ? 1.0f : std::pow(2.0f, (v - 100) / 50.0f);
 }
 
+float GameContrast() {
+    if (TestOff(kOffPunch)) return 0;
+    return std::clamp(g_test.on && g_test.contrast >= 0 ? g_test.contrast : g_cfg.contrast, 0, 10) * 0.078f;   // (more would cut off the brightest parts)
+}
+
 // test load=N: the loading screen of the test ride and, later, the HUD, just before they are shown
 void BrightnessTestPresent(IDirect3DDevice9* dev) {
     const bool load = g_loadDrew;
@@ -876,15 +884,15 @@ void BrightnessBlend(IDirect3DDevice9* dev, float f) {
 namespace {
 
 void WorldPass() {
-    const float e = GameExposure();
+    const float e = GameExposure(), k = GameContrast();
     PhotoFxDeferBrightness(1.0f);
-    if (e == 1.0f || *(volatile uint8_t*)0x7656E4) return;   // unchanged, or device lost
+    if ((e == 1.0f && k <= 0) || *(volatile uint8_t*)0x7656E4) return;   // unchanged, or device lost
     auto* dev = *(IDirect3DDevice9**)0x79CC4C;
     if (!dev || PhotoActive()) return;   // photo mode: in its own exposure (PhotoBeforeUi)
     // The redirect (Speed Blur, Smooth Edges, or this alone): its last pass exposes (saves a full-screen read and write: user
     // 2026-12-21 "frame dips" on a Radeon 610M)
-    if (PhotoFxDeferBrightness(e)) return;
-    if (!PhotoFxExpose(dev, e)) BrightnessBlend(dev, e);   // anti-aliasing on (no redirect); no shaders
+    if (PhotoFxDeferBrightness(e, k)) return;
+    if (!PhotoFxExpose(dev, e, k)) BrightnessBlend(dev, e);   // anti-aliasing on (no redirect); no shaders
 }
 
 void __cdecl DrawAllHook() {
@@ -910,10 +918,10 @@ void __cdecl DrawAllHook() {
     if (dev) PhotoFxSceneEnd(dev);   // Speed Blur's redirect over without a blur: the picture to the game's target
     LightingTimerMark(4);
     ProfMark(dev, "(rest of blur and edges)");
-    if (dev && !photo && !*(volatile uint8_t*)0x7656E4) { PerfScope ps(kPerfBlur); VignetteBeforeUi(dev); LensFrame(dev); }   // race vignette
+    if (dev && !photo && !*(volatile uint8_t*)0x7656E4) { PerfScope ps(kPerfBlur); VignetteBeforeUi(dev); LensFrame(dev); RainLensFrame(dev); }   // race vignette
     ProfMark(dev, "vignette, lens");
     if (dev && !photo) RideBlurTestShot(dev);
-    g_menuBox = EngineGamePaused() || ScreenElement(0x3B56E746u)   // dialog_box_anchor
+    g_menuBox = EngineGamePaused() || NetMenuOpen() || ScreenElement(0x3B56E746u)   // dialog_box_anchor
                 || ScreenElement(0xE9EDB4DBu)                              // comp_leader_board_anchor: the freestyle results between runs
                 || (ScreenElement(0xD8BBE1A9u) && !ScreenElement(0x09125508u));   // generic_menu_anchor (pages between races) without motox_hud_anchor
     g_popBox = ScreenElement(0x09E2BAE9u) || ScreenElement(0x050407DEu);   // goal_complete, GoalFail

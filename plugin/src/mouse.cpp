@@ -25,6 +25,7 @@
 #include "display.h"
 #include "keys.h"
 #include "log.h"
+#include "net_riders.h"
 #include "mapper.h"
 #include "pads.h"
 #include "patches.h"
@@ -152,17 +153,17 @@ void TestDoStep() {
         CamPose c;
         float yaw = 0, pitch = 0;
         orbiting = false;
-        if (std::sscanf(arg, "%f:%f:%f:%f:%f", &c.pos[0], &c.pos[1], &c.pos[2], &yaw, &pitch) >= 4) { c.yaw = yaw / 57.29578f; c.pitch = pitch / 57.29578f; c.hfov = 72; CameraSetOverride(&c); }
+        if (std::sscanf(arg, "%f:%f:%f:%f:%f:%f", &c.pos[0], &c.pos[1], &c.pos[2], &yaw, &pitch, &(c.hfov = 72)) >= 4) { c.yaw = yaw / 57.29578f; c.pitch = pitch / 57.29578f; CameraSetOverride(&c); }
         else CameraSetOverride(nullptr);
     }
     if (float at[3], deep; k == 'D' && RutsDeepest(at, deep)) {   // D YAW:DISTANCE:HEIGHT: the deepest rut from there
         CamPose c;
         float yaw = 0, away = 80, up = 40;
         orbiting = false;
-        std::sscanf(arg, "%f:%f:%f", &yaw, &away, &up);
+        std::sscanf(arg, "%f:%f:%f:%f", &yaw, &away, &up, &(c.hfov = 72));
         yaw /= 57.29578f;
         c.pos[0] = at[0] + std::sin(yaw) * away; c.pos[1] = at[1] + up; c.pos[2] = at[2] - std::cos(yaw) * away;
-        c.yaw = yaw; c.pitch = -std::atan2(up, away); c.hfov = 72;
+        c.yaw = yaw; c.pitch = -std::atan2(up, away);
         CameraSetOverride(&c);
         Log("ruts test: deepest %.2f in at %.0f %.0f %.0f", deep, at[0], at[1], at[2]);
     }
@@ -180,10 +181,15 @@ void TestDoStep() {
         }
     }
     if (k == 'c') CameraSetRideIndex(std::atoi(arg));
+    if (k == 'z') g_test.rutPhoto = std::atoi(arg) != 0;
     if (k == 'q') g_test.guardStep = std::atoi(arg);   // qN: the 60 fps guard held at that step
     if (k == 'm') g_test.mud = (float)std::atof(arg);
     if (k == 's') g_test.surface = std::atoi(arg);
+    if (k == 'k') g_test.contrast = std::atoi(arg);
+    if (k == 'h') g_test.fps = std::atoi(arg);
+    if (k == 'F') TestPhotoFly((float)std::atof(arg));
     if (k == '#') g_test.off = std::strtoul(arg, nullptr, 0);
+    if (k == '@') g_test.old = std::strtoul(arg, nullptr, 0);
     Log("test do: %.1f %c %s", at, k, arg);
     p = end ? end + 1 : "";
 }
@@ -196,8 +202,8 @@ void TestMenuStep() {
         {0.0f, "mtxe_create_menu", nullptr}, {2.0f, nullptr, "Better MTX page"},
         {2.5f, "mtxe_create_menu_display", nullptr}, {4.0f, nullptr, "Display"},
         {4.5f, "mtxe_create_menu_advanced", nullptr}, {6.0f, nullptr, "Advanced Display"},
-        {6.5f, "mtxe_create_menu_effects", nullptr}, {8.0f, nullptr, "Effects"},
-        {8.5f, "mtxe_create_menu_triggers", nullptr}, {10.0f, nullptr, "Trigger Calibration, LT 0.3 RT 0.7"},
+        {6.5f, "mtxe_create_menu_effects", nullptr}, {8.4f, nullptr, "Effects"},
+        {8.8f, "mtxe_create_menu_triggers", nullptr}, {10.0f, nullptr, "Trigger Calibration, LT 0.3 RT 0.7"},
         {15.0f, "mtxe_create_menu_alerts", nullptr}, {16.5f, nullptr, "Alerts"},
         {17.0f, "mtxe_create_menu_lighting", nullptr}, {18.5f, nullptr, "Lighting"},
     };
@@ -210,17 +216,18 @@ void TestMenuStep() {
         if (step == 9) { g_test.holdLt = 0.3f; g_test.holdRt = 0.7f; }
     }
     // the mouse on that page: point at an item, change an option on both sides, wheel, right click
-    static const struct { float at; float u, v; int l, r; const char* what; } kMouse[] = {
+    static const struct { float at; float u, v; int l, r; const char* what; int row = 1; } kMouse[] = {
+        {7.0f, 0, 0, 0, 0, "Frame Rate", 5}, {7.7f, 0, 0, 2, 0, "left side of its option box: click", 5},
         {10.5f, 0, 0, 0, 0, "second item"}, {11.5f, 0, 0, 2, 0, "left side of its option box: click"},
         {12.5f, 0, 0, 1, 0, "right side of its option box: click"}, {13.5f, 0, 0, 0, 1, "right click"},
     };
     static int ms = 0;
-    if (ms < 4 && t >= kMouse[ms].at) {
+    if (ms < (int)std::size(kMouse) && t >= kMouse[ms].at) {
         const auto& m = kMouse[ms++];
         g_testMouse = true;
         uint8_t* menu = Find(Crc("current_menu"));
         uint8_t* item = menu ? Child(menu) : nullptr;
-        if (item && Next(item)) item = Next(item);
+        for (int i = 0; i < m.row && item && Next(item); ++i) item = Next(item);
         if (item) {
             Box b = Own(Child(item)), o;   // its label
             for (uint8_t* g = Child(item); g; g = Next(g))
@@ -670,7 +677,7 @@ void MousePoll() {
     const bool lClick = l != lWas, rClick = r != rWas;
     lWas = l; rWas = r;
     uint8_t* menu = nullptr;
-    if (valid && !photo && (EngineGamePaused() || GameInFrontEnd() || GameInPaddock())) menu = Find(Crc(MapperOpen() ? "mtxe_mapper_vmenu" : "current_menu"));
+    if (valid && !photo && (EngineGamePaused() || GameInFrontEnd() || GameInPaddock() || NetMenuOpen())) menu = Find(Crc(MapperOpen() ? "mtxe_mapper_vmenu" : "current_menu"));
     g_inMenu = menu != nullptr;
     if (!menu) { g_visible = false; g_menu = nullptr; g_presses.clear(); g_now = 0; last = p; return; }
     if (menu != g_menu) { g_menu = menu; g_menuSince = GetTickCount(); g_selected = g_refused = 0; g_presses.clear(); }

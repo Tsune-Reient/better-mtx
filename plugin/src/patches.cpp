@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "log.h"
+#include "net_riders.h"
 #include "pads.h"
 #include "audio_hook.h"
 #include "bikecolor.h"
@@ -27,6 +28,8 @@
 #include "units.h"
 #include "mouse.h"
 #include "intro.h"
+#include "ps2_movie.h"
+#include "world_draw.h"
 #include "psp_music.h"
 #include "brightness.h"
 #include "display.h"
@@ -34,6 +37,7 @@
 #include "keys.h"
 #include "konami.h"
 #include "dirt.h"
+#include "rain_lens.h"
 #include "ruts.h"
 #include "test.h"
 #include "photo_mode.h"
@@ -364,7 +368,7 @@ void PadUpdate(uint8_t* self, void* edx, int arg) {
 }
 void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
     PadUpdate(self, edx, arg);
-    if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); EngineSoundTick(); }
+    if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); EngineSoundTick(); NetRidersTick(); }
 }
 // ---- console button prompts ------------------------------------------------------------------
 // Glyph (as a hex-digit char) for a controller button. Both fonts: 0 Y/Triangle, 1 X/Square, 2 B/Circle,
@@ -565,11 +569,13 @@ void ApplyGamePatches() {
     if (!(g_test.skip & 0x4)) InstallBikeColorHook();
     if (!(g_test.skip & 0x8)) InstallTerrainHook();
     if (!(g_test.skip & 0x100)) InstallWater();
-    if (!(g_test.skip & 0x8)) InstallRuts();
+    if (!(g_test.skip & 0x8)) { InstallRuts(); InstallRainLens(); }
+    if (!(g_test.skip & 0x2000)) InstallWorldDraw();
     if (!(g_test.skip & 0x10)) InstallThrottleHook();
     if (!(g_test.skip & 0x20)) InstallUnits();
     if (!(g_test.skip & 0x40)) InstallIntroHook();
     if (!(g_test.skip & 0x80)) InstallPspMusic();
+    if (!(g_test.skip & 0x80)) InstallPs2Movies();
     if (!(g_test.skip & 0x100)) InstallBrightness();
     if (!(g_test.skip & 0x200)) InstallDisplayMode();
     if (!(g_test.skip & 0x400)) InstallCamera();        // photo mode's free camera, Field of View, more ride cameras

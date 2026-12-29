@@ -13,6 +13,7 @@
 #include "discord.h"
 #include "lens.h"
 #include "lighting.h"
+#include "litter.h"
 #include "log.h"
 #include "photo_engine.h"
 #include "photo_fx.h"
@@ -34,7 +35,7 @@ struct Grain {
     float floor[3];   // the ground under it: its height is [0] + [1] x + [2] z (x, z from where it was thrown)
     float from[2];
     uint8_t puff, shape, rgb[3], down;
-    bool seen, water, smoke;   // rgb is already the picture's colour; a drop; exhaust
+    bool seen, water, smoke, mine;   // rgb is already the picture's colour; a drop; exhaust; the player's
 };
 constexpr int kClods = 1400, kPuffs = 170;   // the most at once (the puffs are what costs the graphics card)
 Grain g_g[kClods + kPuffs];
@@ -187,6 +188,7 @@ void Clod(const Soil& s, const float at[3], const float dir[3], const float side
     const Tint c = TintOf(b.terrain, s.rgb, Rnd() < 0.25f ? Rnd(0.72f, 0.88f) : Rnd(0.92f, 1.22f));
     std::copy(c.rgb, c.rgb + 3, g->rgb);
     g->seen = c.seen;
+    g->mine = b.share >= 1;
     ++g_made;
 }
 void Puff(const Soil& s, const float at[3], const float dir[3], const float side[3], const Bike& b, float power, float grow = 1) {
@@ -383,6 +385,7 @@ void Throw(Thrower& t, const Bike& b, float dt) {
 }
 
 Thrower g_me, g_them[8];
+float g_dug[3] = {};   // the colour of the ground under the player's wheels, or of the last one known
 // the mud on the bikes: the player's, and the others' nearby
 struct Caked { const void* id = nullptr; float at[3] = {}; DirtMuck m; };
 Caked g_cakedMe, g_caked[8];
@@ -469,6 +472,7 @@ void EmitMine(const D3DMATRIX& w, float dt) {
     g_landings = s.landings;
     std::copy(b.rear, b.rear + 3, g_look.rear); std::copy(b.back, b.back + 3, g_look.back); std::copy(b.side, b.side + 3, g_look.side);
     g_look.terrain = b.terrain; g_look.on = !b.air && !g_me.wet;
+    if (float c[3]; RutsGround(b.rear, c)) std::copy(c, c + 3, g_dug);
     Throw(g_me, b, dt);
     {   // the silencer's end, wherever this bike has it
         float pipe[2][3];
@@ -551,9 +555,10 @@ void Move(float dt) {
             if (g.water && g.p[1] < y) { g.life = 0; continue; }   // back in: gone (taken out by the next look at it)
             if (g.p[1] < y + 0.3f && g.p[1] > y - 24) {
                 g.p[1] = y + 0.3f;
+                if (g.down == 1 && g.mine && g_dug[0] + g_dug[1] + g_dug[2] > 0) { g.down = 2; LitterLand(g.p, g.size0, g_dug); }   // some stay
                 if (!g.down) { g.v[1] *= -0.28f; g.v[0] *= 0.45f; g.v[2] *= 0.45f; }
                 else { g.v[0] = g.v[1] = g.v[2] = g.spin = 0; }
-                g.down = 1;
+                g.down = std::max<uint8_t>(g.down, 1);
             }
         }
         ++i;
@@ -583,8 +588,8 @@ void DirtFrame(IDirect3DDevice9* d) {
     ran = GetTickCount();
     static float was[3] = {};
     if (GameInFrontEnd() || GameInPaddock()) {   // the menus' scenes: clean at once (user 2026-12-27: "after a race, the mud mechanic still is persistent while it should have been reset")
-        if (!away) { away = true; CakeClean(); RutsClear(); if (g_test.on) Log("dirt test: clean bikes (menus)"); }
-    } else if (D3DMATRIX w, v, p; LightingBike(w, v, p) && !PhotoActive()) {
+        if (!away) { away = true; CakeClean(); RutsClear("the menus"); if (g_test.on) Log("dirt test: clean bikes (menus)"); }
+    } else if (D3DMATRIX w, v, p; LightingBike(w, v, p) && !PhotoFrozen()) {
         // from one picture to the next somewhere else, out of a menu: a race started again (without one: put back on the track after a fall)
         static DWORD menu = 0;
         if (GameMenuOpen()) menu = GetTickCount() | 1;
@@ -595,6 +600,7 @@ void DirtFrame(IDirect3DDevice9* d) {
         const float far_ = std::fabs(w._41 - g_cakedMe.at[0]) + std::fabs(w._42 - g_cakedMe.at[1]) + std::fabs(w._43 - g_cakedMe.at[2]);
         static int phase = -1;
         const int phaseNow = GameRacePhase();
+        const int phaseWas = phase;
         bool again = phaseNow < phase;   // the race's laps begin anew
         bool fresh = away || now != level || again || (gap && far_ > 900);   // the ruts': not after a fall
         // the flight over the track before a race: in the first lap that is all there is to tell a new start by
@@ -614,17 +620,17 @@ void DirtFrame(IDirect3DDevice9* d) {
             if (g_test.on) Log("dirt test: clean bikes (front end %d, level %08X -> %08X, gap %d, %.0f away)", away, level, now, gap, far_);
             TracksClear(); LightingGroundReset(); CakeClean();
         }
-        if (fresh) RutsClear();
+        if (fresh) RutsClear(away ? "out of the menus" : now != level ? "another track" : phaseNow < phaseWas ? "the race begun again" : gap && far_ > 900 ? "put elsewhere" : "a flight over the track");
         level = now;
         away = gap = false;
     }
-    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); if (!d || !DirtOn()) RutsClear(); g_n = g_puffs = g_smoke = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
+    if (!d || !DirtOn() || GameInFrontEnd()) { TracksClear(); if (!d || !DirtOn()) RutsClear("switched off"); g_n = g_puffs = g_smoke = 0; g_landings = -1; g_me = {}; for (Thrower& t : g_them) t = {}; return; }
     D3DMATRIX world, view, proj;
     CamView cv;
     const bool bike = LightingBike(world, view, proj);
     const bool seen = CameraView(cv);
     static float cam[3], camV[3];                  // the camera's own way: clods streak by how they cross the picture
-    if (!EngineGamePaused() && !PhotoActive()) {   // paused and in photo mode they hang in the air
+    if (!EngineGamePaused() && !PhotoFrozen()) {   // paused and in photo mode they hang in the air
         Move(dt);
         if (bike) EmitMine(world, dt);
         if (bike && seen) EmitTheirs(cv, dt);

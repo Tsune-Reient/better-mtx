@@ -171,10 +171,11 @@ void GuardFrame(double ms) {
     last = now;
     if (g_still && g_gCleanSince > 0) g_gCleanSince += ms / 1000;   // standing is easy: it says nothing for the step up
     ++g_gN;
-    g_gMiss += ms > 25.0;
-    g_gSum += std::min(ms, 34.0);   // (a lone stall is no slow game)
+    const double full60 = 1000.0 / 60, frame = PerfFrameMs(), k = frame / full60;   // (longer with [Display] FrameRate: more room for everything)
+    g_gMiss += ms > (k > 1.1 ? frame + 16 : 25.0);
+    g_gSum += std::min(ms, 34.0 + frame - full60);   // (a lone stall is no slow game)
     if (g_gN < 120) return;
-    const double mean = g_gSum / g_gN;
+    const double mean = g_gSum / g_gN - (frame - full60);
     // In a window a picture doesn't wait for the next refresh: too much work makes every one of them 20 ms, and none is "late" (user's log
     // 2026-12-27: 47 fps for 80 s with everything on, and nothing happened here).
     if (mean > 17.4) g_gMiss = std::max(g_gMiss, 5);
@@ -201,7 +202,7 @@ void GuardFrame(double ms) {
     g_gBadRun = g_gMiss > 12 ? g_gBadRun + 1 : 0;
     if (g_gUpTrying && !g_gBadRun && !g_still && ++g_gHeld >= 30) { g_gUpTrying = false; g_gUpWait[std::min(g_step + 1, kLastStep)] = 15; }   // it held for a minute: back to the short wait
     const bool slow = PerfGameSlow();
-    const bool spare = gpu > 0 && gpu < (slow ? kGpuFull : kGpuRoom) && !full;   // something else was slow: no failed try
+    const bool spare = gpu > 0 && gpu < (slow ? kGpuFull : kGpuRoom) * k && !full;   // something else was slow: no failed try
     if (g_gUpTrying && g_gBadRun >= 1 && !spare) {   // the step up didn't hold: wait longer next time
         g_gUpTrying = false;
         g_step = std::min(g_step + 1, kLastStep);
@@ -413,7 +414,8 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     // 1.6 (user 2026-12-26: "adjustable motion blur, with current being the max"): 1-10, 10 = that Medium. Exposure
     // time and longest streak go down together, so a lower step is the same picture with shorter streaks.
     const float amount = std::min(level, 10) * 0.1f;
-    const float shutter = amount / 80, maxLen = 0.11f * amount, boost = 2.5f;
+    // with FrameRate at 24 or 30 a film camera's: open for half the time a picture stays up (1/48, 1/60)
+    const float shutter = amount * std::max(1 / 80.0f, (float)PerfFrameMs() / 2000), maxLen = 0.11f * amount, boost = 2.5f;
     RideBlurParams p;
     D3DVIEWPORT9 vp{};
     dev->GetViewport(&vp);

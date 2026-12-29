@@ -36,17 +36,25 @@
 #include <cmath>
 #include <cstring>
 
+#include "camera.h"
 #include "config.h"
 #include "discord.h"
 #include "lighting.h"
 #include "log.h"
+#include "net_riders.h"
+#include "photo_engine.h"
+#include "photo_mode.h"
 #include "precise_wait.h"
+#include "terrain.h"
 #include "test.h"
+#include "vignette.h"
 
 namespace {
 
 int64_t g_freq = 1;
 bool g_limiterOn = false;
+int g_steps = 1;                     // 1/60 s steps the last picture took ([Display] FrameRate; 1 at 60)
+bool g_canFollow = false;
 
 std::atomic<DWORD> g_gameThread{0};
 // per frame (game thread)
@@ -128,7 +136,7 @@ void Sweep() {
     }
 }
 void FollowScreen(int64_t present) {
-    if (!g_follow || !g_refresh) return;
+    if (!(g_follow || (g_canFollow && g_steps > 1)) || !g_refresh) return;
     if (g_test.on && g_test.phase >= 0) g_aim = g_test.phase;
     if (g_test.on && g_test.sweep) Sweep();
     if (++g_phaseAge > 60) {   // once a second: refreshes run on evenly
@@ -151,6 +159,56 @@ void FollowScreen(int64_t present) {
 volatile int64_t& Scheduled() { return *(volatile int64_t*)0x735490; }
 int64_t Period() { return *(volatile int64_t*)0x735488; }
 
+// ---- [Display] FrameRate ----
+// User 2026-12-29: "lets also add a frame limiter between 24/30/60 so users can choose betwen making it look cinematic". The game counts time in
+// 1/60 s steps and takes several at once when it runs late (its limiter's esi, averaged over four pictures for the step length [0x7353F0]): here it
+// takes two each time for 30, and two and three in turns for 24, as films are shown on a 60 Hz screen. Physics goes on in 1/60 s steps of its own.
+// Only while riding: menus, the pause menu and Photo Mode are easier to use at 60.
+int CapChosen() {
+    const int v = g_test.on && g_test.fps ? g_test.fps : g_cfg.frameRate;
+    return v < 60 && InLevel() && !EngineGamePaused() && !NetMenuOpen() && !PhotoActive() ? v : 60;
+}
+int __cdecl CapSteps() {   // how many steps this picture takes, waited for; 0: the game's own limiter
+    static bool three = false;
+    static int was = 60;
+    if (TestOld(kOldBurn)) for (const int64_t t = PerfNow(); PerfNow() - t < g_freq / 500;) {}
+    const int cap = g_test.on && g_test.cost ? 60 : CapChosen();
+    if (cap != was) { Log("frame rate: %d", cap); was = cap; }
+    const int64_t period = Period();
+    if (cap >= 60 || period <= 0) { g_steps = 1; return 0; }
+    three = cap < 30 && !three;
+    int n = three ? 3 : 2;
+    const int64_t t0 = PerfNow();
+    if (g_vblank) Scheduled() -= (int64_t)(std::clamp(g_phase * 0.4, -0.1, 0.1) * g_freq / 1000.0);
+    const int64_t target = Scheduled() + n * period, rem = target - t0;
+    if (rem > 4 * period) Scheduled() = t0 - n * period;   // (a schedule far ahead: never)
+    else if (rem > 0) PreciseWaitUntil(target);
+    else if (const int64_t gone = (t0 - Scheduled()) / period; gone > 8) Scheduled() = t0 - n * period;   // a stall: that time never was, as in the game's own
+    else n = std::max(n, (int)gone);
+    g_limitFrame += PerfNow() - t0;
+    g_steps = n;
+    return n;
+}
+__declspec(naked) void CapEntry() {   // instead of 0x56BBC0: its own beginning, or straight to where it moves on by esi steps
+    __asm {
+        call CapSteps
+        test eax, eax
+        jnz capped
+        mov eax, 0x56BBC0
+        jmp eax
+    capped:
+        sub esp, 0x10
+        push ebx
+        push ebp
+        push esi
+        push edi
+        mov esi, eax
+        mov ebp, dword ptr ds:[0x73548C]
+        mov eax, 0x56BC81
+        jmp eax
+    }
+}
+
 // Replaces call [Sleep] at 0x56BC75; ms = the game's own (truncated) wait.
 void __stdcall LimiterWait(DWORD ms) {
     if (g_test.on && (g_test.cost & 4) == 0 && g_test.cost) return;
@@ -164,6 +222,31 @@ void __stdcall LimiterWait(DWORD ms) {
         PreciseWaitUntil(target);
     }
     g_limitFrame += PerfNow() - t0;
+}
+
+// test option cpuab: the old way and the new one in turns, within one ride
+struct Turn { int n = 0; double work = 0, own = 0, frame = 0, present = 0; std::vector<float> each; };
+void OldAndNew(double work, double own, double frame, double present) {
+    static Turn t[2];
+    static DWORD at = 0, told = 0;
+    static int skip = 0;
+    if (!PlayerRiding()) return;
+    const DWORD now = GetTickCount();
+    if (!at) at = told = now;
+    static bool old = false;
+    if (now - at > (g_test.prof ? 300u : 1500u)) {   // (the card's time: in short turns, or the place decides)
+        at = now; old = !old; g_test.old = old ? g_test.cpuAB : 0; if (g_test.offAB) g_test.off = old ? g_test.offAB : 0; skip = 10; }
+    if (skip > 0) { --skip; return; }
+    Turn& q = t[old ? 0 : 1];
+    ++q.n; q.work += work; q.own += own; q.frame += frame; q.present += present; q.each.push_back((float)work);
+    if (now - told < 12000 || !t[0].n || !t[1].n) return;
+    told = now;
+    for (int i = 0; i < 2; ++i) {
+        std::vector<float> v = t[i].each;
+        std::sort(v.begin(), v.end());
+        const double n = t[i].n;
+        Log("cpu test %s: %d frames, processor %.2f ms a frame (middle %.2f, a tenth over %.2f), of that Better MTX's passes %.2f, Present %.2f, frame %.2f ms", i ? "new" : "old", t[i].n, t[i].work / n, v[v.size() / 2], v[v.size() * 9 / 10], t[i].own / n, t[i].present / n, t[i].frame / n);
+    }
 }
 
 void Report(int64_t now) {
@@ -188,6 +271,7 @@ void Report(int64_t now) {
         const double k = std::max(g_w.over18, 1);
         Log("late test: the game's work a frame: middle %.1f ms, a tenth over %.1f, 2 %% over %.1f | the %d late frames on the average: game %.1f, present %.1f, wait %.1f", v[v.size() / 2], v[v.size() * 9 / 10], v[v.size() * 98 / 100], g_w.over18, Ms(g_w.lGame) / k, Ms(g_w.lPresent) / k, Ms(g_w.lLimit) / k);
     }
+    if (g_test.on) { static double was = 0; static int64_t at = 0; if (at) Log("clock test: the game went on by %.2f s in %.2f s", CameraGameClock() - was, Ms(now - at) / 1000); was = CameraGameClock(); at = now; }
     g_w = Window{};
     g_w.start = now;
 }
@@ -226,7 +310,8 @@ void PerfSetDisplay(bool vsync, unsigned hz, bool exclusive) {
     if (DwmTiming() && SUCCEEDED(DwmTiming()(nullptr, &ti)) && ti.qpcRefreshPeriod > 0 && ti.qpcRefreshPeriod < (UINT64)g_freq / 20)
         g_refresh = (int64_t)ti.qpcRefreshPeriod;
     else g_refresh = hz ? g_freq / hz : 0;
-    g_follow = g_limiterOn && !vsync && !exclusive && hz >= 59 && hz <= 61;
+    g_canFollow = g_limiterOn && hz >= 59 && hz <= 61;
+    g_follow = g_canFollow && !vsync && !exclusive;
     g_phaseAge = 1000;
     static HANDLE watch = nullptr;
     if (g_follow && !watch) {
@@ -257,8 +342,10 @@ void PerfPresent(int64_t begin, int64_t end) {
         w.ownMax = std::max(w.ownMax, own);
         for (int s = 0; s < kPerfSections; ++s) w.secMax[s] = std::max(w.secMax[s], g_own[s]);
         w.audioMax = std::max(w.audioMax, g_audioFrame);
-        if (Ms(frame) > 18.0) ++w.over18;
-        if (Ms(frame) > 34.0) ++w.over34;
+        const double more = (g_steps - 1) * 1000.0 / 60;   // (FrameRate)
+        if (Ms(frame) > 18.0 + more) ++w.over18;
+        if (Ms(frame) > 34.0 + more) ++w.over34;
+        if (g_test.on && (g_test.cpuAB || g_test.offAB)) OldAndNew(Ms(game + own), Ms(own), Ms(frame), Ms(g_prevPresent));
         if (g_test.on) {
             w.games.push_back((float)Ms(game + own));
             if (Ms(frame) > 18.0) { w.lGame += game + own; w.lPresent += g_prevPresent; w.lLimit += g_limitFrame; }
@@ -275,11 +362,12 @@ void PerfPresent(int64_t begin, int64_t end) {
             g_cardWait += (std::min(Ms(end - g_handed), 50.0) - g_cardWait) / 60;
             if (g_refresh && g_prevHanded) {
                 const double d = (double)(g_handed - g_prevHanded) / g_refresh;
-                w.handLate += d > 1.25; w.handEarly += d < 0.75;
+                w.handLate += d > g_steps + 0.25; w.handEarly += d < g_steps - 0.25;
             }
         }
         if (g_refresh && g_prevEnd) {
-            const int64_t r = (end - g_prevEnd + g_refresh / 2) / g_refresh;   // refreshes since the last Present
+            int64_t r = (end - g_prevEnd + g_refresh / 2) / g_refresh;   // refreshes since the last Present
+            if (g_canFollow) r = std::max<int64_t>(r - (g_steps - 1), 0);
             if (r == 0) ++w.doubled;
             else if (r >= 2 && r <= 4) { ++w.stutters; w.extraRefreshes += (int)r - 1; }
             else if (r > 4) ++w.hitches;
@@ -305,7 +393,12 @@ void PerfPresent(int64_t begin, int64_t end) {
 // pictures went out whenever they were done, on a card the desktop uses too. Now they wait for the same moment in every frame; what
 // takes longer goes out at once and has two thirds of a refresh left before it would be seen late.
 int64_t PerfHandOver() {
-    if (!g_follow || (g_test.on && (g_test.noSlot || g_test.cost))) return 0;
+    if (g_test.on && (g_test.noSlot || g_test.cost)) return 0;
+    if (g_steps > 1) {   // FrameRate: always as long after the picture's own beginning, or 24 and 30 would not look even; with vsync too
+        const int64_t period = Period(), at = Scheduled() + (int64_t)(period * (1 + kSlot)), rem = at - PerfNow();
+        return period > 0 && rem > 0 && rem < 2 * period ? at : 0;
+    }
+    if (!g_follow) return 0;
     const int64_t period = Period(), at = Scheduled() + (int64_t)(period * (g_test.on && g_test.slot > 0 ? g_test.slot : kSlot)), rem = at - PerfNow();
     return period > 0 && rem > 0 && rem < period ? at : 0;
 }
@@ -315,7 +408,8 @@ int64_t PerfHandOver() {
 bool PerfCardFull() { return g_follow && g_cardWait > 3.0 && !PerfGameSlow(); }
 // The game's own work alone takes longer than a frame has: eight riders in a race, 17 to 21 ms in the background tests of 2026-12-28, where the
 // 60 fps guard took one effect after another away and not one of them made it faster.
-bool PerfGameSlow() { return g_work > 16.5; }
+bool PerfGameSlow() { return g_work > PerfFrameMs() - 0.17; }
+double PerfFrameMs() { return g_steps < 2 ? 1000.0 / 60 : CapChosen() < 30 ? 1000.0 / 24 : 1000.0 / 30; }
 void PerfHandedOver(int64_t t, int64_t pump) { g_handed = t; g_pump = pump; }
 
 void InstallFrameLimiter() {
@@ -334,5 +428,8 @@ void InstallFrameLimiter() {
     else timeBeginPeriod(1);   // older Windows: 1 ms Sleep, then the spin
     Patch(0x56BC75, 0xE8, (void*)&LimiterWait, 6);
     g_limiterOn = true;
+    const uint8_t limiterCall[] = {0xE8, 0xAF, 0x90, 0x14, 0x00};   // 0x422B0C: call 0x56BBC0
+    if (std::memcmp((void*)0x422B0C, limiterCall, sizeof limiterCall)) Log("frame rate: unexpected bytes, always 60");
+    else Patch(0x422B0C, 0xE8, (void*)&CapEntry, 5);
     Log("frame limiter: precise wait (%s)", probe ? "high-resolution timer" : "1 ms Sleep");
 }

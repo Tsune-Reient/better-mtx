@@ -63,11 +63,14 @@ namespace {
 IDirect3DDevice9* g_dev = nullptr;
 IDirect3DVertexShader9 *g_vs = nullptr, *g_vsLamp = nullptr;
 IDirect3DPixelShader9* g_psLamp = nullptr;
+IDirect3DVertexShader9* g_vsRain = nullptr;
+IDirect3DPixelShader9* g_psRain = nullptr;
 IDirect3DPixelShader9 *g_psDown = nullptr, *g_psBlur = nullptr, *g_psFinal = nullptr, *g_psAccum = nullptr, *g_psRadial = nullptr,
                       *g_psPan = nullptr, *g_psLogo = nullptr, *g_psRideVel = nullptr, *g_psVelSoft = nullptr, *g_psLitStreak = nullptr,
                       *g_psRideComposite = nullptr, *g_psRideMip0 = nullptr, *g_psFxaa = nullptr, *g_psPanVel = nullptr, *g_psRideKeep = nullptr,
                       *g_psVignette = nullptr, *g_psRelight = nullptr,
                       *g_psRayMask = nullptr, *g_psRayBlur = nullptr, *g_psRayAdd = nullptr, *g_psSunProbe = nullptr;
+float g_punch = 0;       // ... and its contrast (Punch in photo.hlsl)
 float g_bright = 1.0f;   // the game brightness the redirect's last pass multiplies in (PhotoFxDeferBrightness)
 IDirect3DTexture9* g_logoTex[2] = {};   // watermark logos (managed, with mipmaps)
 bool g_logoFail[2] = {};
@@ -95,6 +98,9 @@ Rt g_scene, g_scene2, g_halfA, g_halfB, g_ghost, g_ghost2;
 // copied into its mip levels (a level can't be read while another level of the same texture is drawn to)
 Rt g_airSoft;
 Rt g_air;                               // fog and floodlight beams, half the light layer's size (PS_Air*)
+Rt g_rainSrc;                           // the picture, small: what the drops on the camera show
+Rt g_dustCover, g_rideMarks;            // where the last pass has dirt or edges of light to look for (PS_VelMarks)
+IDirect3DPixelShader9 *g_psDustCover = nullptr, *g_psVelMarks = nullptr;
 Rt g_litStreak[2], g_rideVel, g_rideVelSoft, g_rideMask, g_rideMipTmp[4];
 IDirect3DTexture9* g_rideMip = nullptr;   // the soft copy: half size and 4 smaller levels, premultiplied by the mask
 UINT g_rideMipW = 0, g_rideMipH = 0;
@@ -288,7 +294,7 @@ void MoodConstants(IDirect3DDevice9* d, float leaf) {
     }
     k[0][3] = g_look.lift;
     k[2][3] = (leaf < 0 ? 0.30f : 0.16f) * leaf;
-    const float o[4] = {g_look.colour, 0.42f * (1 - z), 0, 0};
+    const float o[4] = {g_look.colour, 0.42f * (1 - z), g_punch, 0};
     d->SetPixelShaderConstantF(37, &k[0][0], 3);
     d->SetPixelShaderConstantF(42, o, 1);
 }
@@ -407,7 +413,7 @@ struct Saved {
 }  // namespace
 
 bool PhotoFxParams::any() const {
-    return exposure != 1.0f || contrast != 1.0f || saturation != 1.0f || vignette > 0 || topShade > 0 || grain > 0 ||
+    return exposure != 1.0f || punch > 0 || contrast != 1.0f || saturation != 1.0f || vignette > 0 || topShade > 0 || grain > 0 ||
            (focusMode && focusAmount > 0) || ghost > 0 || speedBlur > 0 || pan || letterbox > 0 || frame > 0 || debugDepth ||
            matrix[0][0] != 1 || matrix[1][1] != 1 ||
            matrix[2][2] != 1 || matrix[0][1] != 0 || matrix[0][2] != 0 || matrix[1][0] != 0 || matrix[1][2] != 0 ||
@@ -509,10 +515,11 @@ void PhotoFxRelease() {
     Rel(g_rideGameRt);
     g_rideVel.Release(); g_rideVelSoft.Release(); g_litStreak[0].Release(); g_litStreak[1].Release(); g_air.Release(); g_airSoft.Release(); g_rideMask.Release(); for (Rt& r : g_rideMipTmp) r.Release(); Rel(g_rideMip); g_rideMipW = g_rideMipH = 0;
     g_dust.Release(); g_dustUsed = false; Rel(g_dustRt);
+    g_dustCover.Release(); g_rideMarks.Release(); Rel(g_psDustCover); Rel(g_psVelMarks);
     g_rideScene.Release(); Rel(g_rideSb); Rel(g_psRideVel); Rel(g_psVelSoft); Rel(g_psLitStreak); Rel(g_psRideComposite); Rel(g_psRideMip0); Rel(g_psFxaa); Rel(g_psPanVel); Rel(g_psRideKeep); Rel(g_psVignette); Rel(g_psRelight); g_lit.Release();
     g_shift.Release(); g_rayA.Release(); g_rayB.Release();
     for (Probe& p : g_probes) { p.rt.Release(); Rel(p.sys); p.age = -1; }
-    Rel(g_psWaterMirror); g_mirror[0].Release(); g_mirror[1].Release(); Rel(g_vsWater); Rel(g_vsTrack); Rel(g_psWater); Rel(g_psTrack); Rel(g_psWake); Rel(g_psHaze); for (auto& q : g_psAir) Rel(q); Rel(g_psHazeAir); Rel(g_psAirSoft); Rel(g_psArena); Rel(g_psLampMask); Rel(g_psGlowAdd); Rel(g_vsLamp); Rel(g_psLamp); Rel(g_psDepthProbe); Rel(g_psLens); Rel(g_psSpeck); Rel(g_psAo); Rel(g_psAoBlur); Rel(g_psAoDepth); g_aoZ.Release(); Rel(g_psRelightAo); Rel(g_psDapple); Rel(g_psSunlit); Rel(g_psSunFirst); Rel(g_psSunEdge); Rel(g_psSunlitAll); Rel(g_psSunRider); g_small.Release(); for (auto& q : g_sunFirst) q.Release(); SunMapRelease(); Rel(g_gaps); Rel(g_leaves); g_ao[0].Release(); g_ao[1].Release(); Rel(g_trackDecl); Rel(g_wave); WaterRelease();
+    Rel(g_psWaterMirror); g_mirror[0].Release(); g_mirror[1].Release(); Rel(g_vsWater); Rel(g_vsTrack); Rel(g_psWater); Rel(g_psTrack); Rel(g_psWake); Rel(g_psHaze); for (auto& q : g_psAir) Rel(q); Rel(g_psHazeAir); Rel(g_psAirSoft); Rel(g_psArena); Rel(g_psLampMask); Rel(g_psGlowAdd); Rel(g_vsLamp); Rel(g_psLamp); Rel(g_vsRain); Rel(g_psRain); g_rainSrc.Release(); Rel(g_psDepthProbe); Rel(g_psLens); Rel(g_psSpeck); Rel(g_psAo); Rel(g_psAoBlur); Rel(g_psAoDepth); g_aoZ.Release(); Rel(g_psRelightAo); Rel(g_psDapple); Rel(g_psSunlit); Rel(g_psSunFirst); Rel(g_psSunEdge); Rel(g_psSunlitAll); Rel(g_psSunRider); g_small.Release(); for (auto& q : g_sunFirst) q.Release(); SunMapRelease(); Rel(g_gaps); Rel(g_leaves); g_ao[0].Release(); g_ao[1].Release(); Rel(g_trackDecl); Rel(g_wave); WaterRelease();
     Rel(g_psRayMask); Rel(g_psRayBlur); Rel(g_psRayAdd); Rel(g_psSunProbe);
     LightingRelease(); DirtRelease(); SunRelease(); RutsRelease();
     Rel(g_sys);
@@ -680,7 +687,7 @@ bool PhotoFxApply(IDirect3DDevice9* d, const PhotoFxParams& p, bool capture) {
             {p.focusDist, p.focusRange, p.nearZ, p.farZ},
             {p.grain, (float)(g_frame % 97) * 1.37f, aspect, 0.0f},
             {p.focusRadius, 0.22f, p.letterbox, debug ? 1.0f : 0.0f},
-            {p.frame, p.topShade, 0, 0}};
+            {p.frame, p.topShade, p.punch, 0}};
         d->SetPixelShaderConstantF(0, &c[0][0], 9);
         d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);   // the game's destination alpha stays
         d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);   // sharp pixels: no blend, no write
@@ -824,9 +831,10 @@ bool PhotoFxSceneBegin(IDirect3DDevice9* d) {
     return true;
 }
 
-bool PhotoFxDeferBrightness(float factor) {
-    if (factor == 1.0f || !g_rideGameRt) { g_bright = 1.0f; return false; }
+bool PhotoFxDeferBrightness(float factor, float punch) {
+    if ((factor == 1.0f && punch <= 0) || !g_rideGameRt) { g_bright = 1.0f; g_punch = 0; return false; }
     g_bright = factor;
+    g_punch = punch;
     return true;
 }
 
@@ -850,6 +858,7 @@ bool SceneRestore(IDirect3DDevice9* d, bool copy) {
         if (g_bright != 1.0f) BrightnessBlend(d, g_bright);   // deferred, not drawn yet
     }
     g_bright = 1.0f;
+    g_punch = 0;
     Rel(g_rideGameRt);
     return ours;
 }
@@ -885,7 +894,7 @@ void PhotoFxSceneEnd(IDirect3DDevice9* d) {
     d->GetRenderTarget(0, &cur);
     const bool ours = cur == g_rideScene.surf;
     if (cur) cur->Release();
-    if (!ours || (!edges && g_bright == 1.0f && !g_dustUsed && !g_litUsed && !g_look.level) || !Shaders(d) ||
+    if (!ours || (!edges && g_bright == 1.0f && g_punch <= 0 && !g_dustUsed && !g_litUsed && !g_look.level) || !Shaders(d) ||
         (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
         if (!g_rideSb) g_rideSb = nullptr;
         SceneRestore(d, true);
@@ -917,6 +926,7 @@ void PhotoFxSceneEnd(IDirect3DDevice9* d) {
         Pass(d, g_rideGameRt, rd.Width, rd.Height, edges ? g_psFxaa : g_psRideKeep);
         RiderStencilEnd(d, ds);
     }
+    g_punch = 0;
     g_vigDone = true;
     SbApply(g_rideSb);
     d->SetRenderTarget(0, g_rideGameRt);
@@ -1124,6 +1134,7 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, float 
             d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCALPHA);
             d->SetRenderState(D3DRS_COLORWRITEENABLE, 0x7);
         }
+        // (the hidden parts left out by a depth test before the shader: no quicker, measured 2026-12-29)
         d->SetVertexShader(g_vsWater);
         d->SetPixelShader(full ? g_psWater : g_psWaterMirror);
         for (const WaterMesh& m : water) {
@@ -1139,6 +1150,7 @@ void OnGround(IDirect3DDevice9* d, const RelightParams& p, const Rt& pic, float 
             d->DrawIndexedPrimitive(D3DPT_TRIANGLESTRIP, 0, 0, m.verts, m.start, m.prims);
         }
         }
+        ProfMark(d, "water");
         const TrackVertex* fv = nullptr;
         if (const int fn = WakeBuild(p.view, WaterClock(), fv)) {
             d->SetVertexDeclaration(g_trackDecl);
@@ -1820,7 +1832,7 @@ void PhotoFxDirtDraw(IDirect3DDevice9* d, const DirtVertex* v, int tris, IDirect
     SbApply(g_rideSb);
 }
 
-bool PhotoFxExpose(IDirect3DDevice9* d, float factor) {
+bool PhotoFxExpose(IDirect3DDevice9* d, float factor, float punch) {
     if (!d || g_rideGameRt || !Shaders(d) ||
         (!g_rideSb && (FAILED(d->CreateStateBlock(D3DSBT_ALL, &g_rideSb)) || !g_rideSb))) {
         if (!g_rideSb) g_rideSb = nullptr;
@@ -1839,7 +1851,9 @@ bool PhotoFxExpose(IDirect3DDevice9* d, float factor) {
         Sampler(d, 0, g_scene.tex);
         Sampler(d, 1, nullptr);
         const float br[4] = {factor, 0, 0, 0};
+        g_punch = punch;
         PictureConstants(d, br, false, rd.Width, rd.Height);
+        g_punch = 0;
         Pass(d, rt, rd.Width, rd.Height, g_psRideKeep);
         SbApply(g_rideSb);
         d->SetRenderTarget(0, rt);
@@ -1932,6 +1946,54 @@ void PhotoFxLens(IDirect3DDevice9* d, float fringe, const float* specks, int n) 
     SbApply(g_rideSb);
     d->SetRenderTarget(0, rt);
     rt->Release();
+}
+
+// Each drop is a small lens: the picture upside down and small in it, darker towards its rim.
+void PhotoFxRain(IDirect3DDevice9* d, const RainDrop* drops, int n) {
+    static IDirect3DDevice9* failed = nullptr;
+    if (n <= 0 || failed == d || g_rideGameRt || !StateBlock(d)) return;
+    if ((!g_vsRain && FAILED(d->CreateVertexShader(kVsRain, &g_vsRain))) || (!g_psRain && FAILED(d->CreatePixelShader(kPsRain, &g_psRain)))) { failed = d; return; }
+    IDirect3DSurface9* rt = nullptr;
+    if (FAILED(d->GetRenderTarget(0, &rt)) || !rt) return;
+    D3DSURFACE_DESC rd{};
+    rt->GetDesc(&rd);
+    // (a drop shows a third of the picture on a few pixels: a small copy is all it needs)
+    const bool ok = rd.MultiSampleType == D3DMULTISAMPLE_NONE && g_rainSrc.Make(d, std::max(rd.Width / 4, 1u), std::max(rd.Height / 4, 1u), rd.Format) && SUCCEEDED(d->StretchRect(rt, nullptr, g_rainSrc.surf, nullptr, D3DTEXF_LINEAR));
+    if (!ok) { rt->Release(); return; }
+    struct V { float p[3], q[4], c[4]; };
+    static V v[256 * 6];
+    const float aspect = (float)rd.Width / rd.Height;
+    int k = 0;
+    for (int i = 0; i < std::min(n, 256); ++i) {
+        const RainDrop& o = drops[i];
+        V e[4];
+        for (int j = 0; j < 4; ++j) {
+            const float a = j & 1 ? 1.08f : -1.08f, b = j & 2 ? 1.08f : -1.08f, l = a * o.r * o.longer, s = b * o.r;
+            const float x = o.x + (o.dx * l - o.dy * s) / aspect, y = o.y + o.dy * l + o.dx * s;
+            e[j] = {{x * 2 - 1, 1 - y * 2, 0}, {a, b, o.a, o.seed}, {x, y, o.dx, o.dy}};
+            e[j].c[0] = o.x; e[j].c[1] = o.y; e[j].p[2] = std::min((o.longer - 1) * 0.6f, 1.0f);
+        }
+        for (int j : {0, 1, 2, 2, 1, 3}) v[k++] = e[j];
+    }
+    SbCapture(g_rideSb);
+    BaseStates(d);
+    d->SetRenderTarget(0, rt);
+    const D3DVIEWPORT9 vp{0, 0, rd.Width, rd.Height, 0.0f, 1.0f};
+    d->SetViewport(&vp);
+    Sampler(d, 0, g_rainSrc.tex);
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } b[] = {{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SEPARATEALPHABLENDENABLE, FALSE}, {D3DRS_BLENDOP, D3DBLENDOP_ADD},
+        {D3DRS_SRCBLEND, D3DBLEND_SRCALPHA}, {D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA}, {D3DRS_COLORWRITEENABLE, 0x7}, {D3DRS_CULLMODE, D3DCULL_NONE}};
+    for (const auto& e : b) d->SetRenderState(e.s, e.v);
+    const float c0[4] = {aspect, 0, 0, 0};
+    d->SetPixelShaderConstantF(0, c0, 1);
+    d->SetFVF(D3DFVF_XYZ | D3DFVF_TEX2 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1));
+    d->SetVertexShader(g_vsRain);
+    d->SetPixelShader(g_psRain);
+    d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)k / 3, v, sizeof(V));
+    SbApply(g_rideSb);
+    d->SetRenderTarget(0, rt);
+    rt->Release();
+    ProfMark(d, "rain on the camera");
 }
 
 bool PhotoFxSmoothEdges() {
@@ -2042,7 +2104,7 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
         D3DVIEWPORT9 vp{0, 0, W, H, 0.0f, 1.0f};
         d->SetViewport(&vp);
         const D3DRECT cr{box.left, box.top, box.right, box.bottom};
-        d->Clear(1, &cr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);
+        d->Clear(1, &cr, D3DCLEAR_TARGET, 0xFFFFFFFF, 1.0f, 0);   // (the whole of it instead: no quicker, measured 2026-12-29)
         d->SetRenderState(D3DRS_STENCILENABLE, TRUE);
         d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
         d->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALPHA);
@@ -2128,10 +2190,25 @@ bool Streaks(IDirect3DDevice9* d, IDirect3DTexture9* src, IDirect3DSurface9* out
         Sampler(d, 5, g_litUsed && g_relief ? g_shift.tex : nullptr);
         g_litUsed = false;
         Sampler(d, 3, g_dustUsed ? g_dust.tex : nullptr);   // linear: the smear samples between pixels
-        g_dustUsed = false;
         d->SetPixelShaderConstantF(23, fx, 1);
         const bool vig = g_picture && !PhotoActive();
         PictureConstants(d, br, !PhotoActive() && g_picture, W, H, vig);
+        if (static bool fail = false; soft && div <= 4 && !fail && !PhotoActive() && !TestOld(kOldMarks) && LightFormat(d) == D3DFMT_A16B16G16R16F) {
+            fail = (!g_psDustCover && FAILED(d->CreatePixelShader(kPsDustCover, &g_psDustCover))) || (!g_psVelMarks && FAILED(d->CreatePixelShader(kPsVelMarks, &g_psVelMarks))) ||
+                   !g_dustCover.Make(d, vw, vh, D3DFMT_A8R8G8B8) || !g_rideMarks.Make(d, vw, vh, D3DFMT_A16B16G16R16F);
+            if (!fail) {
+                if (g_dustUsed) {
+                    Sampler(d, 0, g_dust.tex);
+                    Pass(d, g_dustCover.surf, vw, vh, g_psDustCover);
+                }
+                Sampler(d, 0, g_rideVelSoft.tex);
+                Sampler(d, 1, g_dustUsed ? g_dustCover.tex : nullptr);
+                Pass(d, g_rideMarks.surf, vw, vh, g_psVelMarks);
+                Sampler(d, 0, src);
+                Sampler(d, 1, g_rideMarks.tex);
+            }
+        }
+        g_dustUsed = false;
         if (mask) {
             d->SetRenderState(D3DRS_STENCILENABLE, TRUE);
             d->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_NOTEQUAL);
@@ -2217,6 +2294,7 @@ bool PhotoFxRideBlur(IDirect3DDevice9* d, const RideBlurParams& p, IDirect3DQuer
             if (g_bright != 1.0f) BrightnessBlend(d, g_bright);   // deferred, not drawn yet
         }
         g_bright = 1.0f;
+        g_punch = 0;
         Rel(g_rideGameRt);
     } else {
         d->SetRenderTarget(0, rt);

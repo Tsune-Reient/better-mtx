@@ -33,6 +33,12 @@ struct TestMode {
     int rutCap = 0;       // rutcap=N: room for only N points of grooves (what doesn't fit?)
     bool feel = false;    // feel: what the vibration works from, every 4 ms, into BetterMTX-feel.csv (for haptics_test)
     bool noLaid = false;  // nolaid: painted shadows write their depth over the ruts, as before
+    float laps = 1;       // laps=N: that many times as many clods stay on the ground
+    float rain = -1;      // rain=F: how hard it rains onto the camera (1: as in the Bayou), wherever it is
+    bool jobsRound = false; // jobsround: the helper threads round as Windows starts them, not as the game does
+    bool rutStall = false; // rutstall: every pause ends with the menu taking its time (400 ms without a picture between the first steps)
+    float rutDeep = 1;     // rutdeep=F: ruts dug F times as fast
+    int fps = 0;           // fps=24/30/60: [Display] FrameRate; do=...hN
     bool rutLog = false;  // rutlog: the player's wheels and ruts twice a second
     float holdRt = 0;     // right trigger held by the virtual controller (0..1; gas), set by tests
     DWORD startUntil = 0; // GetTickCount: Start held until then (a tap), set by tests
@@ -43,6 +49,7 @@ struct TestMode {
     int blurShots = 2;    // bshots=N: that many, 2 s apart
     int softShadows = -1;      // shadows=N: Soft Shadows 0..2 instead of the ini's (shadows.cpp)
     bool shadowAB = false;     // shadowab: Soft Shadows Softer / off by second (blur photos 1 s apart: one of each)
+    int contrast = -1;         // contrast=N: Contrast 0-10 instead of the ini's (brightness.cpp)
     int vignette = -1;         // vig=N: Vignette 0-3 instead of the ini's (vignette.cpp)
     int lighting = -1;         // light=N: Realistic Lighting 0 / 1 instead of the ini's (lighting.cpp)
     bool lightAB = false;      // lightab: Realistic Lighting on / off every 2 s (GPU times of both in the log)
@@ -60,7 +67,7 @@ struct TestMode {
     bool fs = false;           // fs: the test ride is a freestyle run at Nixon, with photos and the HUD's pieces in the log
     int menuAt = 0;            // menu=N: N s in (main menu), the Better MTX pages and the mouse on them, with photos (mouse.cpp)
     const char* shot = nullptr;   // a photo of the next frame shown, menus included
-    char script[640] = {};        // do=40S/42u/43a/44.5p/46!mtxe_test_place: from the start, seconds and a key each (S Start, u d l r, a accept, b back, y, x, G / g gas on / off, fF gas, jF brake, tF steering), p a photo with the UI's pieces in the log, !name a script, oA:D:H orbit camera, vX:Y:Z:YAW:PITCH fixed camera, cN ride camera, mF mud, sN Surface Detail, #N effects off, kOff* (mouse.cpp)
+    char script[640] = {};        // do=40S/42u/43a/44.5p/46!mtxe_test_place: from the start, seconds and a key each (S Start, u d l r, a accept, b back, y, x, G / g gas on / off, fF gas, jF brake, tF steering), p a photo with the UI's pieces in the log, !name a script, oA:D:H orbit camera, vX:Y:Z:YAW:PITCH fixed camera, cN ride camera, mF mud, sN Surface Detail, kN Contrast, #N effects off, kOff*, @N parts done the old way, kOld* (mouse.cpp)
     int stuck = 0;                 // stuck=1: Alt counts as held when Photo Mode is left; 2: and nothing is done about it (as before 2026-12-28)
     float mud = -1;               // mud=0..1: that much mud on the bikes
     float fast = 1;               // fast=F: the speedometer shows F times the speed
@@ -78,7 +85,7 @@ struct TestMode {
     bool hardVel = false;      // hardvel: the streaks' motion field as before 2026-12-27 (photo_fx.cpp)
     int fog = -1;              // fog=N: Ground Fog 0 / 1 instead of the ini's (fog.cpp)
     int sun = -1;              // sun=N: Sun Rays 0 / 1 instead of the ini's (sun.cpp)
-    int cost = 0;              // cost=1: no 60 fps limit, bike parked, the effects off in turns, frame and GPU time of each in the log (lighting.cpp); cost=2: riding; +4: at 60 fps by the limiter, no vsync (the clocks a real ride has)
+    int cost = 0;              // cost=1: no 60 fps limit, bike parked, the effects off in turns, frame and GPU time of each in the log (lighting.cpp); cost=2: riding; +32: each effect only against "all on" just before and after it; +4: at 60 fps by the limiter, no vsync (the clocks a real ride has)
     int camMotion = -1;        // cammotion=N: the ride camera's own motion 0..10 instead of the ini's
     int eyes = 0;              // eyes=N: the first-person camera N inches in front of the bike's middle
     bool renderWindow = false; // drawwin: [Display] RenderSize as the player has it (tests: full)
@@ -125,14 +132,27 @@ struct TestMode {
     bool riders = false;       // riders: with mouse=N, the mouse on Select Rider, Select Bike and Select Level instead
     int skip = 0;              // skip=0xN: hook groups left out, bits in InstallPatches' order (which one causes a crash?)
     int bright = 0;            // bright=N: Game Brightness N % instead of the ini's
+    bool rutPhoto = false;     // do=...z1: the ruts drawn as in Photo Mode (z0: as in a ride)
+    unsigned old = 0;          // old=N: these parts of the processor's work done as before 2026-12-29 (kOld*)
+    bool over = false;         // over: how many pixels of the picture each kind of world draw shades (world_draw.cpp)
+    unsigned offAB = 0;        // offab=N: as cpuab, but these effects (kOff*) off ("old" in the log) and on in turns
+    unsigned cpuAB = 0;        // cpuab=N: they are, and are not, in turns of 3 s while riding; the log says what each costs (perf.cpp)
+    bool net = false;          // net: one of two test copies in a LAN game with each other (plugin\test\nettest.ps1): both may run, and their traffic stays inside this PC
+    bool netHost = false;      // nethost: with net, a session the player's own game on this PC finds in its LAN list; whatever comes from elsewhere is dropped
+    bool follow = false;       // follow: rides along with the nearest other player of the session, round them when they stand (net_riders.cpp)
+    bool netLog = false;       // netlog: every rider of the session, twice a second (net_riders.cpp)
     bool keyPrompts = false;   // keys: keyboard key names instead of controller icons (ButtonPrompts=keyboard, not saved)
 };
 extern TestMode g_test;
-enum : unsigned { kOffWater = 1, kOffLight = 2, kOffTracks = 4, kOffRays = 8, kOffDirt = 16, kOffEdges = 32, kOffBlur = 64, kOffGloss = 128, kOffLooks = 256, kOffRelief = 512, kOffAo = 1024, kOffSurface = 2048, kOffPockets = 4096, kOffFog = 8192, kOffArena = 16384, kOffVig = 32768, kOffShadow = 65536, kOffClods = 131072, kOffFilter = 262144, kOffShade = 524288, kOffLeaves = 1048576, kOffRider = 2097152, kOffTrees = 4194304, kOffDeep = 8388608, kOffRuts = 16777216 };
+enum : unsigned { kOffWater = 1, kOffLight = 2, kOffTracks = 4, kOffRays = 8, kOffDirt = 16, kOffEdges = 32, kOffBlur = 64, kOffGloss = 128, kOffLooks = 256, kOffRelief = 512, kOffAo = 1024, kOffSurface = 2048, kOffPockets = 4096, kOffFog = 8192, kOffArena = 16384, kOffVig = 32768, kOffShadow = 65536, kOffClods = 131072, kOffFilter = 262144, kOffShade = 524288, kOffLeaves = 1048576, kOffRider = 2097152, kOffTrees = 4194304, kOffDeep = 8388608, kOffRuts = 16777216, kOffClodsLaid = 1u << 25, kOffDrops = 1u << 26, kOffPunch = 1u << 27 };
 inline bool TestOff(unsigned what) { return g_test.on && (g_test.off & what); }
+enum : unsigned { kOldRiders = 1, kOldMaterial = 2, kOldFetch = 4, kOldRuts = 8, kOldShadows = 16, kOldHalf = 64, kOldMarks = 128, kCheckShadows = 256, kOldFarRuts = 512, kOldRutZoom = 1024, kOldRutPause = 2048, kOldBurn = 4096, kOldJobs = 8192, kOldWave = 16384, kCheckJobs = 32768 };   // kOldBurn: 2 ms of the processor wasted a frame (is it what holds the game back?)   // kCheckShadows: none left out, but told if one that would have been is seen
+inline bool TestOld(unsigned what) { return g_test.on && (g_test.old & what); }
 
 void TestPhotoFolder();                           // the tests' photos go to BetterMTX-test-photos in the game folder
 void TestRead();                                  // first thing at load (before the log opens)
+void TestCrashLog();                              // the first crashes' addresses and stack go into the log (photo_mode.cpp)
+void TestNet();                                   // option net: sockets only on 127.0.0.1
 void TestStart();                                 // after the patches: quit timer, sound mute
 bool TestPad(int player, PadState& s);            // test mode: the virtual controller's state
 void TestTracePad(unsigned char* pad);            // player 1's pad packet, every frame (game thread)

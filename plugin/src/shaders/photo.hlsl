@@ -64,7 +64,7 @@ float4 cFocus : register(c4);   // x mode (0 none, 1 around a point, 2 by depth)
 float4 cFocus2 : register(c5);  // x focus distance (depth units), y in-focus range, z near, w far
 float4 cMisc : register(c6);    // x grain 0..1, y random seed, z aspect (w/h), w motion blur ghost weight 0..1
 float4 cFocus3 : register(c7);  // x in-focus radius (screen heights), y fade width, z letterbox bar height (uv), w debug
-float4 cFrame : register(c8);   // x white frame width (picture heights), 0 none; y top shade 0..1
+float4 cFrame : register(c8);   // x white frame width (picture heights), 0 none; y top shade 0..1; z the game's Contrast
 
 float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 
@@ -98,6 +98,7 @@ float4 PS_Final(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
 
     // colour: exposure, filter matrix, contrast around mid grey, saturation
     c = Expose(c, cGrade.x);
+    if (cFrame.z > 0.0) c = c + saturate(c) * (1.0 - saturate(c)) * (saturate(c) - 0.36) * (2.0 * cFrame.z);   // Punch()
     c = float3(dot(c, cMatR.xyz) + cMatR.w, dot(c, cMatG.xyz) + cMatG.w, dot(c, cMatB.xyz) + cMatB.w);
     c = (c - 0.5) * cGrade.y + 0.5;
     c = lerp(Luma(c).xxx, c, cGrade.z);
@@ -372,13 +373,16 @@ float4 cMood2 : register(c29);   // w 0: as it is
 float4 cMoodA : register(c37);   // rgb the tint in full light, with the contrast; w the dark parts
 float4 cMoodB : register(c38);   // rgb how much more of it in the shade
 float4 cMoodG : register(c39);   // rgb the leaves' green; w how much more or less colour they have
-float4 cMoodO : register(c42);   // x the colour, y what the contrast adds
+float4 cMoodO : register(c42);   // x the colour, y what the contrast adds, z Punch
 // Expose() with the parts that only go by the brightness worked out once: x the brightness, y from where it eases (never: 1e9), z 1 / (e - 0.5), w s - 1
 float4 cExpo : register(c40);
 float3 ExposeC(float3 c) {
     float m = max(c.r, max(c.g, c.b)), x = m * cExpo.x, y = x - 0.5;
     return c * (x > cExpo.y ? (0.5 + y / (1.0 + cExpo.w * saturate(y * cExpo.z))) / m : cExpo.x);
 }
+// Contrast ([Display] Contrast; user 2026-12-29: "increase the contrast for the visuals of the game globally like the one on the latest photo"): darker
+// below 0.36 (about the middle of most tracks), brighter above. Black stays black and white white, nothing is cut off (k up to 0.78). k 0: as it is
+float3 Punch(float3 c, float k) { return c + c * (1.0 - c) * (c - 0.36) * (2.0 * k); }
 // The race vignette (vignette.cpp) within the last pass; 0 where it isn't wanted. The curves are PS_Vignette's.
 float4 cVigA : register(c43);    // x sides, y top, zw from the middle out (uv -> 1 in a corner)
 float3 Vig(float3 c, float2 uv) {
@@ -409,14 +413,14 @@ float3 RideOut(float3 c, float2 uv, float2 vpos) {
         float4 d = tex2Dlod(sDust, float4(uv, 0, 0));
         c = c * (1.0 - d.a) + d.rgb;
     }
-    return Fine(Vig(saturate(ExposeC(Mood(c))), uv), vpos);
+    return Fine(Vig(Punch(saturate(ExposeC(Mood(c))), cMoodO.z), uv), vpos);
 }
 // The same with the dirt lightly smeared along the streak m (uv; px its length in pixels): a third of what the ground gets,
 // at most kDustPx pixels (user 2026-12-22, on the unsmeared layer: "the dirt looks too sharp ... can we lightly smear them").
 // Three taps find out whether there is any dirt here; only then the other four.
 static const float kDustPart = 0.35, kDustPx = 26.0;
-float3 RideOutSmear(float3 c, float2 uv, float2 m, float px, float2 vpos) {
-    [branch] if (cRideBright.y > 0.5) {
+float3 RideOutSmear(float3 c, float2 uv, float2 m, float px, float2 vpos, float any) {   // any: 0 = PS_VelMarks found none here
+    [branch] if (cRideBright.y > 0.5 && any > 0.0) {
         float want = px * kDustPart;
         [branch] if (want < 1.5) {   // hardly any smear: one look instead of three
             float4 o = tex2Dlod(sDust, float4(uv, 0, 0));
@@ -433,7 +437,7 @@ float3 RideOutSmear(float3 c, float2 uv, float2 m, float px, float2 vpos) {
         }
         }
     }
-    return Fine(Vig(saturate(ExposeC(Mood(c))), uv), vpos);
+    return Fine(Vig(Punch(saturate(ExposeC(Mood(c))), cMoodO.z), uv), vpos);
 }
 float FxLuma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 // Far off, a leaf or a twig is smaller than a pixel and the game cuts them out hard: grains, stairs and lone dots (user 2026-12-27: "visible
@@ -495,8 +499,39 @@ float4 PS_LitStreak(float2 uv : TEXCOORD0) : COLOR {
     [unroll] for (int i = 0; i < 8; ++i) t += tex2Dlod(sSrc, float4(uv + m * ((i + 0.5) / 8.0 - 0.5), 0, 0));
     return t / 8.0;
 }
+// Where the last pass has something to look for (2026-12-29: three reads for dirt and two for the light's edges at every pixel were 0.55 ms of a Radeon
+// 610M, and most of the picture has neither). First, for each of the directions' small pixels, whether any dirt is on the 4 x 4 pixels it stands for...
+float4 PS_DustCover(float2 uv : TEXCOORD0) : COLOR {
+    float2 o = cFxaa.xy;
+    float4 s = tex2Dlod(sSrc, float4(uv - o, 0, 0)) + tex2Dlod(sSrc, float4(uv + float2(o.x, -o.y), 0, 0)) + tex2Dlod(sSrc, float4(uv + float2(-o.x, o.y), 0, 0)) + tex2Dlod(sSrc, float4(uv + o, 0, 0));
+    return dot(s, 1.0) > 0.0 ? 1.0 : 0.0;
+}
+// ... then next to the direction itself: z dirt along the way it is smeared, w the light changes from one of its pixels to the next.
+float4 PS_VelMarks(float2 uv : TEXCOORD0) : COLOR {
+    float2 m = tex2Dlod(sSrc, float4(uv, 0, 0)).xy;
+    float px = length(m * cRes.xy), dust = 0.0, edge = 0.0;
+    [branch] if (cRideBright.y > 0.5) {
+        float want = px * kDustPart;
+        dust = tex2Dlod(sRideMask, float4(uv, 0, 0)).r;
+        [branch] if (want >= 1.5) {
+            float2 st = m * (kDustPart * kDustPx / (kDustPx + want)) * (2.5 / 18.0);
+            [unroll] for (int i = 1; i < 4; ++i) dust += tex2Dlod(sRideMask, float4(uv + st * i, 0, 0)).r + tex2Dlod(sRideMask, float4(uv - st * i, 0, 0)).r;
+        }
+    }
+    [branch] if (cRideBright.w > 0.5 && !(cRideTaps.x < 5.0 && px * cSoft.w * cFxaa.y > 2.5)) {
+        float4 lo = tex2Dlod(sLight, float4(uv, 0, 0)), hi = lo;
+        [unroll] for (int j = 0; j < 8; ++j) {
+            int k = j < 4 ? j : j + 1;
+            float4 t = tex2Dlod(sLight, float4(uv + float2(k % 3 - 1, k / 3 - 1) * 1.1 * cRes.zw, 0, 0));
+            lo = min(lo, t); hi = max(hi, t);
+        }
+        edge = dot(hi - lo, 1.0) > 0.035 ? 1.0 : 0.0;
+    }
+    return float4(m, dust > 0.0 ? 1.0 : 0.0, edge);
+}
 float4 PS_RideComposite(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
-    float2 m = tex2Dlod(sRideVel, float4(uv, 0, 0)).xy;
+    float4 way = tex2Dlod(sRideVel, float4(uv, 0, 0));   // (without PS_VelMarks: zw 1, everything looked for)
+    float2 m = way.xy;
     float px = length(m * cRes.xy);            // streak length in pixels
     float a = saturate((px - 0.5) / 1.5);      // how much the streak replaces the sharp pixel
     if (cFxaa.w > 0.5) return float4(a, a, a, 1.0);   // background test: the streaks' cover
@@ -511,7 +546,9 @@ float4 PS_RideComposite(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
         float gap = px / cnt;
         float3 sum = 0;
         float w = 0;
-        [branch] if (gap <= 2.0 && FarOff(uv) < 0.45) {   // (far off: always the soft copy, single leaves drew rows of dots)
+        bool fine = false;
+        [branch] if (gap <= 2.0) fine = FarOff(uv) < 0.45;   // (far off: always the soft copy, single leaves drew rows of dots; its distance is only read where it counts)
+        [branch] if (fine) {
             [loop] for (float i = 0; i < cnt; ++i)
                 sum += tex2Dlod(sSrc, float4(uv + m * ((i + 0.5) / cnt - 0.5), 0, 0)).rgb;
             w = cnt;
@@ -529,11 +566,11 @@ float4 PS_RideComposite(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
     [branch] if (cRideBright.z > 0.5) {
         // on a long streak the light layer has been drawn out the same way (PS_LitStreak): no edges to look for in it
         float4 t;
-        [branch] if (cRideTaps.x < 5.0 && px * cSoft.w * cFxaa.y > 2.5) t = tex2Dlod(sLight, float4(uv, 0, 0));
+        [branch] if (cRideTaps.x < 5.0 && px * cSoft.w * cFxaa.y > 2.5 || way.w <= 0.0) t = tex2Dlod(sLight, float4(uv, 0, 0));
         else t = LightAt(uv);
         c = Relit(c, t);
     }
-    return float4(RideOutSmear(c, uv, m, px, vpos), 1.0);
+    return float4(RideOutSmear(c, uv, m, px, vpos, way.z), 1.0);
 }
 // ---- radial speed blur: streaks pointing away from the focus point, none inside its sharp area -----------
 float4 cRadial : register(c0);    // xy focus point (uv), z strength 0..1, w aspect (w/h)
@@ -1047,17 +1084,25 @@ float4 cRutCam : register(c5);
 struct RutOut { float4 pos : POSITION; float4 a : TEXCOORD0; float4 w : TEXCOORD1; float2 d : TEXCOORD2; };
 RutOut VS_Rut(float4 p : POSITION, float4 s : TEXCOORD0, float4 c : COLOR0) {   // s: how far it is up or down, its slopes along x and z, its wall's shadow; c.r: damp
     RutOut o;
-    float far = distance(p.xyz, cRutCam.xyz), k = saturate((cRutHow.y - far) * cRutHow.z), seen = saturate((cRutCam.w - far) * 0.0011);
+    float far = distance(p.xyz, cRutCam.xyz), k = saturate((cRutHow.y - far) * cRutHow.z), seen = saturate((cRutCam.w - far) * 0.0022);
     float4 w = float4(p.x, p.y + (min(s.x + 0.05, 0.0) * min(cRutHow.x, 1.0) + max(s.x - 0.05, 0.0) * saturate(cRutHow.x - 1.0)) * k, p.z, 1.0);
     w.xyz += (cRutCam.xyz - w.xyz) * cRutHow.w;
     o.pos = float4(dot(cRutVp[0], w), dot(cRutVp[1], w), dot(cRutVp[2], w), dot(cRutVp[3], w));
     // its light stays where the hole itself has gone flat (user 2026-12-28: "i cant see them from afar"). Dry ground's ruts are shallower, not paler: that took their depth away (user 2026-12-28).
-    float damp = (0.94 + 0.06 * c.r) * (1.0 + 0.45 * saturate(far * 0.0004 - 0.3));   // (a little stronger far off, where they are thin)
+    float damp = (0.94 + 0.06 * c.r) * (1.0 + 0.90 * saturate(far * cRutHow.z * 0.175 - 0.4));   // (stronger far off, where they are thin and the haze lies over them: user 2026-12-29)
     o.a = float4(saturate(abs(s.x) * 1.6 - 0.08) * seen, s.yz, (0.62 * (1.0 - exp(min(s.x, 0.0) * 0.34)) - saturate(s.x) * 0.12) * damp);   // worked out here: in the pixels its zeros stand in teeth
-    o.w = float4(w.xyz, saturate(abs(s.x) * 0.6) * (s.x > 0.0 ? 1.0 : 0.5) * saturate(1.6 - far * 0.0008));   // (clods only as far as they are larger than a pixel)
+    o.w = float4(w.xyz, saturate(abs(s.x) * 0.6) * (s.x > 0.0 ? 1.0 : 0.5) * saturate(1.6 - far * cRutHow.z * 0.28));   // (clods only as far as they are larger than a pixel)
     o.d = float2(s.w * damp, saturate(-s.x * 0.22) * c.r);
     return o;
-}float4 PS_RutNone(float4 a : TEXCOORD0) : COLOR { return 0.0; }
+}
+// only where it is: for the passes that write depth and stencil
+float4 VS_RutZ(float4 p : POSITION, float4 s : TEXCOORD0) : POSITION {
+    float far = distance(p.xyz, cRutCam.xyz), k = saturate((cRutHow.y - far) * cRutHow.z);
+    float4 w = float4(p.x, p.y + (min(s.x + 0.05, 0.0) * min(cRutHow.x, 1.0) + max(s.x - 0.05, 0.0) * saturate(cRutHow.x - 1.0)) * k, p.z, 1.0);
+    w.xyz += (cRutCam.xyz - w.xyz) * cRutHow.w;
+    return float4(dot(cRutVp[0], w), dot(cRutVp[1], w), dot(cRutVp[2], w), dot(cRutVp[3], w));
+}
+float4 PS_RutNone(float4 a : TEXCOORD0) : COLOR { return 0.0; }
 float4 cRutSun : register(c0);     // to the sun (world); w: how much its shadows count
 float RutNoise(float2 p) {
     float2 i = floor(p), f = p - i;
@@ -1078,6 +1123,30 @@ float4 PS_Rut(float4 a : TEXCOORD0, float4 w : TEXCOORD1, float2 d : TEXCOORD2) 
     lit = lit < 0.0 ? -0.80 * (1.0 - exp(lit / 0.80)) : min(lit, 0.60);
     float3 damp = lerp(1.0, float3(0.86, 0.80, 0.76), d.y);      // fresh soil from below is dark and damp
     return float4(0.5 * lerp(1.0, pow(max(1.0 + lit, 0.05), float3(0.90, 1.0, 1.10)) * damp, a.x), 1.0);
+}
+// Clods lying on the ground (litter.cpp), each a lump of 11 points: p its shape, w how far round; s: place and size, c: tint, a a random number; h: the rut or heap under it.
+float4 cLitCam : register(c5);     // xyz, w 1 / to how many times its size away one is seen
+float4 cLitSun : register(c6);
+struct LitterOut { float4 pos : POSITION; float3 c : TEXCOORD0; float4 at : TEXCOORD1; };
+LitterOut VS_Litter(float4 p : POSITION, float4 s : TEXCOORD0, float4 c : COLOR0, float h : TEXCOORD1) {
+    LitterOut o;
+    float far = distance(s.xyz, cLitCam.xyz), size = s.w * 0.58 * saturate(3.0 - 3.0 * far * cLitCam.w / s.w);
+    float a = c.a * 255.0, si, co;
+    sincos(a * 1.7, si, co);
+    float3 q = p.xyz * (1.0 + 0.20 * sin(p.w * 2.3 + a * 3.1)) * float3(1.0 + 0.28 * sin(a * 5.3), 0.80 + 0.22 * sin(a * 2.9), 1.0);
+    q = float3(q.x * co - q.z * si, q.y, q.x * si + q.z * co);
+    float3 N = normalize(q + float3(0.0, 0.12, 0.0));
+    float4 w = float4(s.xyz + q * size, 1.0);
+    w.y += h * saturate((cRutHow.x - far) * cRutHow.y);
+    o.pos = float4(dot(cRutVp[0], w), dot(cRutVp[1], w), dot(cRutVp[2], w), dot(cRutVp[3], w));
+    // as the ruts are lit; dark where it meets the ground
+    float lit = 1.14 + (dot(N, cLitSun.xyz) - cLitSun.y) * (0.35 + 0.45 * cLitSun.w) - 0.36 * saturate(0.35 - p.y);
+    o.c = 0.5 * clamp(lit, 0.48, 1.50) * c.rgb * (255.0 / 128.0);
+    o.at = float4(q * s.w * 1.3 + a, saturate(1.4 - far * cRutHow.y * 0.7));
+    return o;
+}
+float4 PS_Litter(float3 c : TEXCOORD0, float4 at : TEXCOORD1) : COLOR {   // crumbly
+    return float4(c * (1.0 + (RutNoise(at.xz + at.y * 0.7) * 0.45 + RutNoise(at.yx * 2.3 + at.z) * 0.30) * at.w), 1.0);
 }
 // The white water behind a wheel (tracks.cpp WakeBuild), on the water: foam in the middle that breaks up, and the two edges of the wave.
 float4 PS_Wake(float4 a : TEXCOORD0, float4 s : TEXCOORD1, float3 vp : TEXCOORD2, float2 vpos : VPOS) : COLOR {
@@ -1576,7 +1645,7 @@ float2 SunFacts(float2 uv, float soft, float lum) {   // lum: how bright the pic
             }
             o.x *= saturate((cShadeK.z - z) * 0.0004);
         }
-        [branch] if (cDapCol.w > 0.0 && lum < 0.806) {
+        [branch] if (cDapCol.w > 0.0 && lum < 0.806 && z < cDapAir.w) {
             float2 at = float2(dot(p.xyz, cDapA.xyz) + cDapA.w, dot(p.xyz, cDapB.xyz) + cDapB.w);
             o.y = tex2Dlod(sGaps, float4(at, 0, max(log2(z * 0.0010), soft) * step(cDapAir.z, 0.5) + cDapAir.z)).r * saturate((cDapAir.w - z) * 0.0004) * (1.0 - leafy);
         }
@@ -1755,4 +1824,29 @@ float4 PS_Speck(float2 uv : TEXCOORD0) : COLOR {
     float2 q = (uv - s.xy) * float2(cLens.y, 1.0) / max(s.z, 0.001);
     float qq = dot(q, q), r = qq * (1.0 + 0.35 * sin(q.x * 3.1 + s.z * 900.0) * sin(q.y * 2.7 + s.z * 500.0) + 0.5 * q.x * q.y / (qq + 0.01));   // never below 0: that covered half the picture
     return float4(lerp(1.0, float3(0.36, 0.29, 0.22), smoothstep(1.0, 0.1, r) * s.w), 1.0);
+}
+
+// ---- Rain on the camera (rain_lens.cpp): one drop. q: xy its own place (x along the way it runs), z cover, w a random number; c: its middle (uv), that way.
+struct RainOut { float4 pos : POSITION; float4 q : TEXCOORD0; float4 c : TEXCOORD1; float run : TEXCOORD2; };
+RainOut VS_Rain(float3 pos : POSITION, float4 q : TEXCOORD0, float4 c : TEXCOORD1) {
+    RainOut o;
+    o.pos = float4(pos.xy, 0.0, 1.0);
+    o.q = q; o.c = c; o.run = pos.z;
+    return o;
+}
+float4 PS_Rain(float4 q : TEXCOORD0, float4 c : TEXCOORD1, float run : TEXCOORD2) : COLOR {
+    // round when it hangs, a tear when it runs; never quite even
+    float2 p = float2(q.x, q.y / lerp(1.0, 0.42 + 0.58 * saturate(q.x * 0.5 + 0.5), run));
+    float rr = dot(p, p) * (1.0 + 0.16 * sin(p.x * 2.6 + q.w * 7.0) * sin(p.y * 2.2 + q.w * 3.0));
+    float soft = max(fwidth(rr) * 1.4, 0.16), a = saturate((1.0 - rr) / soft) * q.z;
+    clip(a - 0.004);
+    float2 n = c.zw * q.x + float2(-c.w, c.z) * p.y;                          // its slope, on the screen
+    float bulge = 0.35 + 0.65 * saturate(rr);
+    float2 uv = c.xy - n * bulge * float2(0.30 / cLens.x, 0.30);              // upside down and wide
+    float3 seen = tex2Dlod(sSrc, float4(clamp(uv, 0.004, 0.996), 0, 0)).rgb, round_ = tex2Dlod(sSrc, float4(c.xy, 0, 0)).rgb;
+    float rim = smoothstep(0.45, 1.0, rr);
+    seen *= 1.06 - 0.46 * rim * (0.65 - 0.35 * n.y);                          // darker to the rim, most at the top
+    float2 h = n - float2(-0.34, -0.42);
+    seen += (0.10 + 0.45 * dot(round_, 0.333)) * exp(-dot(h, h) * 22.0);      // the sky's light on it
+    return float4(seen, a * 0.94);
 }

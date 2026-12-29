@@ -17,10 +17,14 @@ bool __cdecl MTXE_PhotoKeyboard(void* params, void* script);   // keyboard promp
 bool __cdecl MTXE_PhotoPlayStation(void* params, void* script);   // PlayStation prompts?
 bool __cdecl MTXE_PhotoPage(void* params, void* script);       // page = the tab shown (0..2)
 
+void TestPhotoFly(float away);
 bool PhotoActive();
+bool PhotoFrozen();   // photo mode, and the world stands still in it (in a network game it goes on)
 // Photo mode's Rider: Hide: the player's rider and bike (and so their shadow) aren't drawn (rider_mask.cpp).
 // Game thread, once a frame before the world is drawn: input, camera.
 void PhotoTick();
+// The world is about to be drawn: in a network game the camera goes with the rider.
+void PhotoFollow();
 // Render thread (= game thread), from DrawAllHook: before the game's 2D drawing (filters) ...
 void PhotoBeforeUi(IDirect3DDevice9* dev);
 // ... and after it and the game's blur pass (the photo, the shutter flash).

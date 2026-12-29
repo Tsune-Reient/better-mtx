@@ -81,6 +81,8 @@ struct Config {
     std::string windowSize = "1080p";       // windowed: fit | 720p | 900p | 1080p | 1440p | 2160p | WxH (client size)
     int gameBrightness = 125;               // 50..150 % (1.5's default: 135 game, 110 UI)
     int uiBrightness = 110;
+    int frameRate = 60;                     // [Display] FrameRate: pictures a second while riding, 24, 30 or 60 (perf.cpp)
+    int contrast = 7;                       // [Display] Contrast: 0 the game's own .. 10 (brightness.cpp)
     int tracePad = 0;                       // [Debug] TracePad (hidden): log the game code reading gas / brake (test.cpp)
     bool flipPresent = true;                // [Display] FlipPresent: windows shown without a copy (flip.cpp)
     bool preciseFrameLimiter = true;        // [Display] PreciseFrameLimiter (hidden): exact 60 fps wait instead of Sleep
@@ -102,6 +104,7 @@ struct Config {
     bool sunRays = true;                    // [Display] SunRays (sun.cpp)
     bool extraDirt = true;                  // [Display] ExtraDirt (dirt.cpp)
     bool ruts = true;                       // [Display] Ruts (ruts.cpp), with ExtraDirt
+    bool rainOnCamera = true;               // [Display] RainOnCamera (rain_lens.cpp)
     int vignette = 3;                       // [Display] Vignette: 0 off, 1 sides, 2 top, 3 both, while riding (vignette.cpp)
 
     // Discord Rich Presence

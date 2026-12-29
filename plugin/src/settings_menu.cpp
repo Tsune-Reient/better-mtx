@@ -139,6 +139,8 @@ Opt g_opts[] = {
     {"surface_detail", 2, [] { return g_edit.surfaceDetail ? 1 : 0; }, [](int v) { g_edit.surfaceDetail = v != 0; }},
     {"sun_rays", 2, [] { return g_edit.sunRays ? 1 : 0; }, [](int v) { g_edit.sunRays = v != 0; }},
     {"ground_fog", 2, [] { return g_edit.groundFog ? 1 : 0; }, [](int v) { g_edit.groundFog = v != 0; }},
+    {"contrast", 11, [] { return std::clamp(g_edit.contrast, 0, 10); }, [](int v) { g_edit.contrast = v; }},
+    {"frame_rate", 3, [] { return g_edit.frameRate == 24 ? 0 : g_edit.frameRate == 30 ? 1 : 2; }, [](int v) { g_edit.frameRate = v == 0 ? 24 : v == 1 ? 30 : 60; }},
     {"extra_dirt", 2, [] { return g_edit.extraDirt ? 1 : 0; }, [](int v) { g_edit.extraDirt = v != 0; }},
     {"vignette", 4, [] { return std::clamp(g_edit.vignette, 0, 3); }, [](int v) { g_edit.vignette = v; }},
     // Vibration
@@ -193,7 +195,7 @@ static void LookNow() {
     auto set = [](auto& dst, const auto& src) { if (dst != src) { dst = src; g_lookChanged = true; } };
     set(c.realisticLighting, e.realisticLighting); set(c.surfaceDetail, e.surfaceDetail); set(c.sunRays, e.sunRays); set(c.groundFog, e.groundFog);
     set(c.extraDirt, e.extraDirt); set(c.vignette, e.vignette); set(c.softShadows, e.softShadows); set(c.smoothEdges, e.smoothEdges);
-    set(c.speedBlur, e.speedBlur); set(c.fovOffset, e.fovOffset);
+    set(c.contrast, e.contrast); set(c.frameRate, e.frameRate); set(c.speedBlur, e.speedBlur); set(c.fovOffset, e.fovOffset);
 }
 static void ResetEdit() {
     g_edit = g_cfg;
@@ -342,6 +344,8 @@ bool __cdecl MTXE_ApplySettings(void* /*params*/, void* /*script*/) {
     set(c.sunRays, e.sunRays);           // read live by sun.cpp
     set(c.groundFog, e.groundFog);       // read live by fog.cpp
     set(c.extraDirt, e.extraDirt);       // read live by dirt.cpp
+    set(c.contrast, e.contrast);         // read live by brightness.cpp
+    set(c.frameRate, e.frameRate);       // read live by perf.cpp
     set(c.vignette, e.vignette);         // read live by vignette.cpp
     // Vibration
     set(c.rumble, e.rumble); set(c.rumbleScale, e.rumbleScale);
