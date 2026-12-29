@@ -124,6 +124,11 @@ add_executable(padlist test/padlist.cpp)
 target_include_directories(padlist PRIVATE "${SDL3_ROOT}/include")
 target_link_libraries(padlist PRIVATE "${SDL3_ROOT}/lib/x86/SDL3.lib")
 
+option(BUILD_SUPERSAMPLING "Build the optional MTXSupersampling.asi companion" OFF)
+if(BUILD_SUPERSAMPLING)
+  add_subdirectory(supersampling)
+endif()
+
 # Optional local additions (not part of the project): plugin/local.cmake
 include("${CMAKE_SOURCE_DIR}/local.cmake" OPTIONAL)
 

@@ -498,6 +498,23 @@ docs/              design notes and the screenshots on this page
 release/           README.txt, LICENSES.txt and the uninstall .bat that go in the zip
 ```
 
+### Optional supersampling plugin
+
+`MTXSupersampling.asi` adds **Supersampling** to **Options → Better MTX Options → Display → Advanced → Effects**. Choose Off, 2x, 3x or 4x and restart. Each step multiplies both dimensions of the render size, so 4x draws up to 16 times as many pixels. Borderless is recommended. With supersampling active, **Sharpening** adjusts the entire downsampled picture, including the HUD, from Off to 100% in 10% steps without restarting.
+
+Build the companion alone with Python 3, CMake and a Win32 C++ toolchain:
+
+```powershell
+cmake -S plugin/supersampling -B plugin/build/supersampling-only -G "Visual Studio 18 2026" -A Win32
+cmake --build plugin/build/supersampling-only --config Release
+```
+
+Copy `plugin/build/supersampling-only/Release/MTXSupersampling.asi` next to `BetterMTX.asi`. Keep the existing ASI loader and widescreen fix. Remove just the companion to uninstall. The regular Better MTX build also supports `-DBUILD_SUPERSAMPLING=ON`. The companion uses the Effects layout from this checkout, D3DCompiler_47 and the Better MTX loading-bar gradient fix. It does not modify `qb.pre`.
+
+The plugin limits each dimension to the adapter's reported texture limit when available and to 16384 pixels. A failed scaled device creation retries at the original size, but later allocations can still exhaust video memory. To disable supersampling outside the game, set the `supersampling` DWORD to `1` under `HKCU\Software\Aspyr Media\MTX: MotoTrax\Settings`.
+
+**AI disclosure:** OpenAI's ChatGPT wrote the standalone supersampling and sharpening plugin and its build integration at the contributor's request.
+
 ### Building it
 
 <sub>In the wiki: <a href="https://github.com/steb-git/better-mtx/wiki/Building-from-Source">Building from Source</a> · <a href="https://github.com/steb-git/better-mtx/wiki/Adding-a-Menu-Option">Adding a Menu Option</a></sub>
