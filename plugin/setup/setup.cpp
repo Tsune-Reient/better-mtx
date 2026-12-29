@@ -449,11 +449,11 @@ bool ParsePre(const Bytes& b, uint16_t& ver, std::vector<PreEntry>& es) {
         uint32_t nlen = *(uint32_t*)&b[off + 8];
         e.crc = *(uint32_t*)&b[off + 12];
         off += 16;
-        if (off + nlen > b.size()) return false;
+        if (nlen > b.size() - off) return false;   // (not off + nlen: that can go round past 4 GB)
         e.name.assign((const char*)&b[off], strnlen((const char*)&b[off], nlen));
         off += nlen;
         uint32_t stored = e.csize ? e.csize : e.size;
-        if (off + stored > b.size()) return false;
+        if (stored > b.size() - off) return false;
         e.raw.assign(b.begin() + off, b.begin() + off + stored);
         off += (stored + 3) & ~3u;
         es.push_back(std::move(e));
