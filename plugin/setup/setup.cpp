@@ -412,7 +412,7 @@ Bytes Lzss(const uint8_t* src, size_t n, size_t outSize) {
     std::vector<uint8_t> ring(N, 0);
     int r = N - F;
     Bytes out;
-    out.reserve(outSize);
+    out.reserve(std::min(outSize, n * 9 + 18));   // two bytes give 18 at most, whatever size the file claims
     size_t i = 0;
     unsigned flags = 0;
     while (out.size() < outSize && i < n) {
