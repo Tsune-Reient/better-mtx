@@ -38,14 +38,22 @@ bool Ground(uint8_t* feeler, const float from[3], const float to[3]) {
 void Look(Known& k, uint8_t* feeler, const uint8_t* sent, const uint8_t* r, float dt) {
     const float *p = (const float*)(r + 0x40), *right = (const float*)(r + 0x60), *up = (const float*)(r + 0x70), *along = (const float*)(r + 0x80);
     const uintptr_t B = (uintptr_t)k.bike;
-    if (!std::isfinite(p[0] + p[1] + p[2] + along[0] + along[1] + along[2] + up[1])) return;
+    // Where they are comes over the network. Nonsense (not a number, miles away): in the air, touching nothing, until it makes sense again.
+    bool sane = true;
+    for (int i = 0; i < 3; ++i) sane &= std::fabs(p[i]) < 1e6f && std::fabs(right[i]) < 10 && std::fabs(up[i]) < 10 && std::fabs(along[i]) < 10;
+    if (!sane) {
+        k.moved = false;
+        Of<int>(B, 0xA28) = 1;
+        for (int W : {0x174, 0x29C}) { Of<uint8_t>(B + W, 0x120) = 0; Of<int>(B + W, 0xBC) = 1; }
+        return;
+    }
     const float gone = std::hypot(std::hypot(p[0] - k.pos[0], p[2] - k.pos[2]), p[1] - k.pos[1]);
     const bool jump = !k.moved || gone > 60 + 2500 * dt;   // new, or put elsewhere
     const float ease = std::min(dt * 12, 1.0f);
     for (int i = 0; i < 3; ++i) { const float v = jump ? 0 : (p[i] - k.pos[i]) / dt; k.vel[i] = jump ? 0 : k.vel[i] + (v - k.vel[i]) * ease; k.pos[i] = p[i]; }
     k.moved = true;
     k.speed = *(const float*)(sent + 0x598);   // speed, gas and brake come over the network
-    if (!std::isfinite(k.speed)) k.speed = 0;
+    if (!(std::fabs(k.speed) < 200)) k.speed = 0;
     const float slide = (k.vel[0] * right[0] + k.vel[1] * right[1] + k.vel[2] * right[2]) / kInch;
     Of<uint32_t>(B, 0) = 0x61D240;
     Of<const uint8_t*>(B, 0x170) = r;
