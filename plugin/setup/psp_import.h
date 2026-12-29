@@ -48,8 +48,9 @@ struct IsoImage {
         return size >= 17 * 2048;
     }
     bool Read(uint64_t off, uint32_t n, Bytes& out) const {
+        out.clear();
+        if (off > size || n > size - off || n > (256u << 20)) return false;   // before any memory is asked for: a damaged image can claim 4 GB
         out.resize(n);
-        if (off + n > size) return false;
         OVERLAPPED ov{};
         ov.Offset = (DWORD)off;
         ov.OffsetHigh = (DWORD)(off >> 32);
@@ -135,6 +136,7 @@ struct IsoImage {
                 if (l == 0) { i = (i / 2048 + 1) * 2048; continue; }
                 if (i + 33 > dir.size() || i + l > dir.size()) break;
                 const uint8_t nl = dir[i + 32];
+                if (i + 33 + nl > dir.size()) break;
                 std::string name((const char*)&dir[i + 33], nl);
                 name = name.substr(0, name.find(';'));
                 if (nl > 1 && !_stricmp(name.c_str(), part.c_str())) {
