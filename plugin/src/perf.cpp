@@ -370,6 +370,13 @@ void Patch(uintptr_t site, uint8_t op, void* fn, size_t len) {
 
 }  // namespace
 
+// The optional timing ASI (plugin/fps) may take over only our own limiter or the original game call.
+// Keep the riding-only 24/30 choice here, including pause, photo mode and network menus.
+extern "C" __declspec(dllexport) uintptr_t BetterMTXLimiter(int (__cdecl** choose)()) {
+    *choose = CapChosen;
+    return reinterpret_cast<uintptr_t>(&CapLimiter);
+}
+
 int64_t PerfNow() {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
@@ -513,7 +520,7 @@ void InstallFrameLimiter() {
     Patch(0x56BC75, 0xE8, (void*)&LimiterWait, 6);
     g_limiterOn = true;
     const uint8_t limiterCall[] = {0xE8, 0xAF, 0x90, 0x14, 0x00};   // 0x422B0C: call 0x56BBC0
-    if (std::memcmp((void*)0x422B0C, limiterCall, sizeof limiterCall)) Log("frame rate: unexpected bytes, always 60");
+    if (std::memcmp((void*)0x422B0C, limiterCall, sizeof limiterCall)) Log("frame rate: another limiter owns the call, leaving it alone");
     else Patch(0x422B0C, 0xE8, (void*)&CapLimiter, 5);
     Log("frame limiter: precise wait (%s)", probe ? "high-resolution timer" : "1 ms Sleep");
 }
