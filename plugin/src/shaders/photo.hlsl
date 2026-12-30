@@ -558,6 +558,23 @@ float4 PS_RideComposite(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
         float gap = px / cnt;
         float3 sum = 0;
         float w = 0;
+        [branch] if (cRideTaps.x < 6.5) {   // riding: up to 6 taps, written out (a loop's own work cost as much as its reads: 0.4 ms on a Radeon 610M)
+            float2 st = m / cnt, at = uv - m * 0.5 + st * 0.5;
+            float far1 = 0.0;
+            [branch] if (gap <= 2.0) far1 = FarOff(uv);   // (far off: always the soft copy, single leaves drew rows of dots; its distance is only read where it counts)
+            [branch] if (gap <= 2.0 && far1 < 0.45) {
+                sum = tex2Dlod(sSrc, float4(at, 0, 0)).rgb + tex2Dlod(sSrc, float4(at + st, 0, 0)).rgb + tex2Dlod(sSrc, float4(at + st * 2.0, 0, 0)).rgb * step(2.5, cnt) +
+                      tex2Dlod(sSrc, float4(at + st * 3.0, 0, 0)).rgb * step(3.5, cnt);
+                [branch] if (cnt > 4.5) sum += tex2Dlod(sSrc, float4(at + st * 4.0, 0, 0)).rgb + tex2Dlod(sSrc, float4(at + st * 5.0, 0, 0)).rgb * step(5.5, cnt);
+                w = cnt;
+            } else {
+                float lod = max(log2(gap) - 1.0, 0.0);   // level 0 is half size: one texel covers 2 pixels
+                float4 all4 = tex2Dlod(sRideMip, float4(at, 0, lod)) + tex2Dlod(sRideMip, float4(at + st, 0, lod)) + tex2Dlod(sRideMip, float4(at + st * 2.0, 0, lod)) * step(2.5, cnt) +
+                              tex2Dlod(sRideMip, float4(at + st * 3.0, 0, lod)) * step(3.5, cnt);
+                [branch] if (cnt > 4.5) all4 += tex2Dlod(sRideMip, float4(at + st * 4.0, 0, lod)) + tex2Dlod(sRideMip, float4(at + st * 5.0, 0, lod)) * step(5.5, cnt);
+                sum = all4.rgb; w = all4.a;
+            }
+        } else {   // photo mode: more taps, in a loop
         bool fine = false;
         [branch] if (gap <= 2.0) fine = FarOff(uv) < 0.45;   // (far off: always the soft copy, single leaves drew rows of dots; its distance is only read where it counts)
         [branch] if (fine) {
@@ -571,6 +588,7 @@ float4 PS_RideComposite(float2 uv : TEXCOORD0, float2 vpos : VPOS) : COLOR {
                 sum += t.rgb;
                 w += t.a;
             }
+        }
         }
         [branch] if (w > 0.02) c = lerp(c, sum / w, a);
         else { [branch] if (a >= 1.0) c = tex2Dlod(sSrc, float4(Relief(uv), 0, 0)).rgb; }
