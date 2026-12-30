@@ -95,6 +95,7 @@ void TestRead() {
         else if (!std::strncmp(p, "blur=", 5)) g_test.speedBlur = std::atoi(p + 5);
         else if (!std::strncmp(p, "bshot=", 6)) g_test.blurShotAt = std::atoi(p + 6);
         else if (!std::strncmp(p, "bshots=", 7)) g_test.blurShots = std::atoi(p + 7);
+        else if (!std::strncmp(p, "bgap=", 5)) g_test.blurGap = (float)std::atof(p + 5);
         else if (!std::strcmp(p, "spk")) g_test.speaker = true;
         else if (!std::strcmp(p, "net")) g_test.net = true;
         else if (!std::strcmp(p, "netlog")) g_test.netLog = true;

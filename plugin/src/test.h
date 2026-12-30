@@ -47,6 +47,7 @@ struct TestMode {
     bool blurAB = false;  // blurab: with ride=R, Speed Blur on from R+23 s to R+48 s, off before and after (A/B timing)
     int blurShotAt = 0;   // bshot=N: photos of the blurred game picture N and N+2 s in
     int blurShots = 2;    // bshots=N: that many, 2 s apart
+    float blurGap = 2;    // bgap=F: ... F s apart (0: pictures in a row)
     int softShadows = -1;      // shadows=N: Soft Shadows 0..2 instead of the ini's (shadows.cpp)
     bool shadowAB = false;     // shadowab: Soft Shadows Softer / off by second (blur photos 1 s apart: one of each)
     int contrast = -1;         // contrast=N: Contrast 0-10 instead of the ini's (brightness.cpp)

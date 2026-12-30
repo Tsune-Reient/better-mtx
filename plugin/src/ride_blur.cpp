@@ -551,7 +551,7 @@ void RideBlurTestShot(IDirect3DDevice9* dev) {
         static int shots = 0;
         static double lastShot = 0;
         const double t = (GetTickCount() - g_test.t0) / 1000.0;
-        if (shots < g_test.blurShots && t >= (shots ? lastShot + (g_test.shadowAB ? 1.0 : 2.0) : (double)g_test.blurShotAt)) {
+        if (shots < g_test.blurShots && t >= (shots ? lastShot + (g_test.shadowAB ? 1.0 : g_test.blurGap) : (double)g_test.blurShotAt)) {
             ++shots;
             lastShot = t;
             const float sp = std::sqrt(g_vel[0] * g_vel[0] + g_vel[1] * g_vel[1] + g_vel[2] * g_vel[2]);
