@@ -28,12 +28,15 @@
 #include <windows.h>
 #include <timeapi.h>
 #include <dwmapi.h>
+#include <winternl.h>
+#include <d3dkmthk.h>
 #pragma comment(lib, "dwmapi.lib")
 #include <intrin.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #include "camera.h"
@@ -77,10 +80,105 @@ struct Window {
     std::vector<float> games;
     int64_t wGame = 0, wPresent = 0, wLimit = 0, wOwn = 0, wAudio = 0;   // the worst frame's parts
     int slowLogged = 0;
+    double speed = 0, speedLeast = 1e9; int speedN = 0;   // the processor's, a sample a second
 } g_w;
 
 double Ms(int64_t t) { return t * 1000.0 / g_freq; }
 
+// ---- is it the graphics card that is slow, or the processor? ----
+// The timers inside a frame can't tell: when the processor is slow the card waits for it between two of their marks, and that reads like a card with
+// too much to do. User's PC 2026-12-30: the laptop's heat limiter (AGENTS.md) had the processor at 15 % of its speed a minute into a ride at the
+// Compound, 59 fps became 15, "the graphics card 19.8 ms", and the 60 fps guard took the ambient occlusion and the ground's grain away for nothing.
+// So: Windows' own account of how long the card ran this program's work (D3DKMTQueryStatistics: about 94 % of the time when it is the limit), ...
+struct CardRan { int64_t mine = -1; std::vector<int64_t> node; };   // 100 ns: this game's work on all of the cards' parts; each part's work for everybody
+CardRan CardRanNow() {
+    using Enum_t = NTSTATUS(APIENTRY*)(D3DKMT_ENUMADAPTERS2*);
+    using Close_t = NTSTATUS(APIENTRY*)(const D3DKMT_CLOSEADAPTER*);
+    using Query_t = NTSTATUS(APIENTRY*)(const D3DKMT_QUERYSTATISTICS*);
+    static const HMODULE gdi = GetModuleHandleA("gdi32.dll");
+    static const Enum_t list = gdi ? (Enum_t)GetProcAddress(gdi, "D3DKMTEnumAdapters2") : nullptr;
+    static const Close_t close = gdi ? (Close_t)GetProcAddress(gdi, "D3DKMTCloseAdapter") : nullptr;
+    static const Query_t query = gdi ? (Query_t)GetProcAddress(gdi, "D3DKMTQueryStatistics") : nullptr;
+    static const HANDLE me = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, GetCurrentProcessId());
+    struct Node { LUID card; UINT node; };
+    static std::vector<Node> nodes;
+    static bool listed = false;
+    CardRan r;
+    if (!list || !query || !me) return r;
+    if (!listed) {
+        listed = true;
+        D3DKMT_ENUMADAPTERS2 ea{};
+        if (list(&ea) || !ea.NumAdapters || ea.NumAdapters > 256) return r;   // (the first answer is how many there may be: 34 on a laptop with one)
+        std::vector<D3DKMT_ADAPTERINFO> ad(ea.NumAdapters);
+        ea.pAdapters = ad.data();
+        if (list(&ea)) return r;
+        for (UINT i = 0; i < ea.NumAdapters && i < ad.size() && nodes.size() < 64; ++i) {
+            D3DKMT_QUERYSTATISTICS q{};
+            q.Type = D3DKMT_QUERYSTATISTICS_ADAPTER;
+            q.AdapterLuid = ad[i].AdapterLuid;
+            if (!query(&q)) for (UINT k = 0; k < std::min<UINT>(q.QueryResult.AdapterInformation.NodeCount, 32); ++k) nodes.push_back({ad[i].AdapterLuid, k});
+            if (close) { const D3DKMT_CLOSEADAPTER c{ad[i].hAdapter}; close(&c); }
+        }
+    }
+    int64_t sum = 0;
+    bool any = false;
+    for (const Node& n : nodes) {
+        D3DKMT_QUERYSTATISTICS q{};
+        q.Type = D3DKMT_QUERYSTATISTICS_PROCESS_NODE;
+        q.AdapterLuid = n.card;
+        q.hProcess = me;
+        q.QueryProcessNode.NodeId = n.node;
+        if (!query(&q)) { sum += q.QueryResult.ProcessNodeInformation.RunningTime.QuadPart; any = true; }
+        q = D3DKMT_QUERYSTATISTICS{};
+        q.Type = D3DKMT_QUERYSTATISTICS_NODE;
+        q.AdapterLuid = n.card;
+        q.QueryNode.NodeId = n.node;
+        r.node.push_back(query(&q) ? -1 : q.QueryResult.NodeInformation.GlobalInformation.RunningTime.QuadPart);
+    }
+    if (any) r.mine = sum;
+    return r;
+}
+// Of the time since it was last asked: all = the busiest part of the card, for every program together (a window shares it with what Windows draws: a
+// card can be full with this game at 65 %); mine = for this game. -1: not known
+struct CardClock { CardRan was; int64_t at = 0; };
+struct CardBusy { float all = -1, mine = -1; };
+CardBusy CardShare(CardClock& c) {
+    CardRan ran = CardRanNow();
+    const int64_t now = PerfNow();
+    CardBusy b;
+    if (c.at && now > c.at) {
+        const double k = (double)g_freq / 1e7 / (double)(now - c.at);
+        if (ran.mine >= 0 && c.was.mine >= 0) b.mine = (float)((ran.mine - c.was.mine) * k);
+        if (ran.node.size() == c.was.node.size())
+            for (size_t i = 0; i < ran.node.size(); ++i) if (ran.node[i] >= 0 && c.was.node[i] >= 0) b.all = std::max(b.all, (float)((ran.node[i] - c.was.node[i]) * k));
+    }
+    c.was = std::move(ran);
+    c.at = now;
+    return b;
+}// ... and how fast the processor runs, of the fastest it has been seen at: the same small sum timed once a second, the quickest of three. (Windows
+// gives its heat limit only through the performance counters, far too heavy for a game.) For the log; the guard goes by the card.
+volatile uint32_t g_speedSink = 0;
+void SpeedSample() {
+    static int64_t at = 0;
+    static double best = 0;
+    const int64_t now = PerfNow();
+    if (now - at < g_freq) return;
+    at = now;
+    double t = 1e18;
+    for (int k = 0; k < 3; ++k) {
+        const int64_t a = PerfNow();
+        uint32_t s = (uint32_t)a | 1;
+        for (int i = 0; i < 8000; ++i) s = s * 1664525u + 1013904223u + (s >> 13);
+        g_speedSink = s;
+        t = std::min(t, (double)(PerfNow() - a));
+    }
+    if (t < 1) return;
+    if (best == 0 || t < best) best = t;
+    const double speed = best / t;
+    g_w.speed += speed;
+    g_w.speedLeast = std::min(g_w.speedLeast, speed);
+    ++g_w.speedN;
+}
 ULONG TimerResolution100ns() {
     using Q_t = LONG(NTAPI*)(PULONG, PULONG, PULONG);
     static Q_t q = (Q_t)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryTimerResolution");
@@ -233,16 +331,20 @@ void Report(int64_t now) {
     if (w.frames > 0) {
         const double secs = Ms(now - w.start) / 1000.0;
         const double n = w.frames;
+        static CardClock clock;
+        const CardBusy busy = CardShare(clock);
+        char card[96] = "graphics card: how busy is not known";
+        if (busy.all >= 0) sprintf_s(card, "graphics card busy %.0f %% of the time (with this game %.0f)", busy.all * 100.0, std::max(busy.mine, 0.0f) * 100.0);
         Log("frames (%.0f s): %.1f fps | on screen: %d stutters (%d extra refreshes), %d pictures never shown, %d hitches | "
             "frame time avg %.2f ms, worst %.1f ms, %d over 18 ms, %d over 34 ms | avg: "
             "present %.2f, limiter wait %.2f, Better MTX %.3f (max %.2f: ui %.2f, side fill %.2f, frame end %.2f [watchdog %.2f, F9 %.2f, world %.2f], speed blur %.2f, pad %.2f), "
             "sound lock wait %.3f (max %.2f) | Windows drew %d, missed %d | handed over: %d late, %d early, messages %.2f, Present itself %.2f (max %.1f), graphics card %.1f | worst: game %.1f, present %.1f, wait %.1f, Better MTX %.2f, sound %.2f | "
-            "timer %.1f ms",
+            "timer %.1f ms | %s, processor at %.0f %% of its best speed (least %.0f)",
             secs, n / secs, w.stutters, w.extraRefreshes, w.doubled, w.hitches,
             Ms(w.sum) / n, Ms(w.worst), w.over18, w.over34, Ms(w.present) / n, Ms(w.limit) / n,
             Ms(w.own) / n, Ms(w.ownMax), Ms(w.secMax[kPerfUi]), Ms(w.secMax[kPerfSideFill]), Ms(w.secMax[kPerfFrameEnd]),
             Ms(w.secMax[kPerfWatchdog]), Ms(w.secMax[kPerfF9]), Ms(w.secMax[kPerfWorld]), Ms(w.secMax[kPerfBlur]), Ms(w.secMax[kPerfPad]), Ms(w.audio) / n, Ms(w.audioMax), g_drawn.exchange(0), g_missed.exchange(0), w.handLate, w.handEarly, Ms(w.pump) / n, Ms(w.call) / n, Ms(w.callMax), LightingGpuPeek(), Ms(w.wGame), Ms(w.wPresent), Ms(w.wLimit),
-            Ms(w.wOwn), Ms(w.wAudio), TimerResolution100ns() / 10000.0);
+            Ms(w.wOwn), Ms(w.wAudio), TimerResolution100ns() / 10000.0, card, w.speedN ? 100.0 * w.speed / w.speedN : -1.0, w.speedN ? 100.0 * w.speedLeast : -1.0);
     }
     if (g_test.on && g_w.games.size() > 20) {
         std::vector<float>& v = g_w.games;
@@ -313,6 +415,7 @@ void PerfPresent(int64_t begin, int64_t end) {
         const int64_t frame = begin - g_prevBegin;
         const int64_t game = std::max<int64_t>(0, frame - g_prevPresent - g_limitFrame - own - g_audioFrame);
         ++w.frames;
+        SpeedSample();
         w.sum += frame;
         w.present += g_prevPresent;
         w.limit += g_limitFrame;
@@ -385,6 +488,8 @@ int64_t PerfHandOver() {
 // whatever the timers inside the frame say. They miss what Windows draws itself: on the user's PC 26 to 38 % of the card (a see-through
 // terminal, desktop widgets), 2026-12-27: 54 fps in a window with "7 ms a frame" timed.
 bool PerfCardFull() { return g_follow && g_cardWait > 3.0 && !PerfGameSlow(); }
+// The share of the time the card worked, for whatever program, since this was last asked (the 60 fps guard, every 120 frames); -1: not known
+float PerfCardBusy() { static CardClock c; return CardShare(c).all; }
 // The game's own work alone takes longer than a frame has: eight riders in a race, 17 to 21 ms in the background tests of 2026-12-28, where the
 // 60 fps guard took one effect after another away and not one of them made it faster.
 bool PerfGameSlow() { return g_work > PerfFrameMs() - 0.17; }

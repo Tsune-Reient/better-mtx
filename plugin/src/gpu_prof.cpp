@@ -17,12 +17,14 @@ constexpr int kMarks = 110;
 struct Frame {
     IDirect3DQuery9 *dis = nullptr, *freq = nullptr, *q[kMarks] = {};
     const char* name[kMarks] = {};
-    int n = 0;
+    int n = 0, no = 0;
     bool pending = false, old = false;   // old: drawn the old way (cpuab)
 };
 Frame g_f[5];
 int g_at = 0;
 bool g_open = false;
+int g_no = 0;
+struct Ends { int no = -1; UINT64 first = 0, last = 0, hz = 0; } g_ends[16];   // each frame's first and last mark: what lies between two frames (Present)
 std::map<std::string, std::vector<float>> g_ms, g_was;   // g_was: the old way's
 DWORD g_told = 0;
 
@@ -46,6 +48,11 @@ void Read() {
         std::map<std::string, float> sum;
         for (int i = 1; i < f.n; ++i) if (t[i] >= t[i - 1]) sum[f.name[i]] += (float)((double)(t[i] - t[i - 1]) * 1000.0 / (double)hz);
         if (f.n > 1) sum["~ whole frame"] = (float)((double)(t[f.n - 1] - t[0]) * 1000.0 / (double)hz);
+        if (f.n > 1) {
+            g_ends[f.no & 15] = {f.no, t[0], t[f.n - 1], hz};
+            const Ends& a = g_ends[(f.no - 1) & 15];
+            if (a.no == f.no - 1 && t[0] >= a.last) { sum["~ from a frame's end to the next one's start (Present)"] = (float)((double)(t[0] - a.last) * 1000.0 / (double)hz); sum["~ from a frame's start to the next one's"] = (float)((double)(t[0] - a.first) * 1000.0 / (double)hz); }
+        }
         for (auto& [k, v] : sum) (f.old ? g_was : g_ms)[k].push_back(v);
     }
 }
@@ -59,6 +66,7 @@ void ProfMark(IDirect3DDevice9* d, const char* name) {
         if (f.pending) return;
         if (!f.dis && (FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &f.dis)) || FAILED(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &f.freq)))) { g_test.prof = 0; return; }
         f.n = 0;
+        f.no = ++g_no;
         f.old = g_test.old || (g_test.offAB && g_test.off);
         f.dis->Issue(D3DISSUE_BEGIN);
         g_open = true;

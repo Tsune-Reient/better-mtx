@@ -148,6 +148,10 @@ bool g_lastBlur = false, g_still = false;   // the frame before: with streaks; s
 //   first step, which is hardly seen, goes by the late frames alone: the card's timers miss what the desktop takes (user's log 2026-12-27: 35 fps, "4.6 ms").
 // - Back up one step after 15 s at 60 fps; a try that fails is made again after 30, 60, then every 90 s.
 constexpr float kGpuRoom = 12.0f, kGpuFull = 15.5f;   // ms of the 16.7
+// - Nor while the card stands idle for part of every frame (PerfCardBusy under kCardWaits): then it waits
+//   for the processor, and its own timers count that wait as work. User's PC 2026-12-30: a minute into a ride the laptop's heat limiter had the processor
+//   at 15 % of its speed, 59 fps became 15, and the ambient occlusion and the grain went for nothing. Such windows count as clean for the way back up.
+constexpr float kCardWaits = 0.90f;   // (measured: 0.95 to 0.99 with the card as the limit, 0.86 to 0.91 as the limiter sets in, 0.36 to 0.68 with the processor at 15 to 37 %)
 double g_gSum = 0;
 int g_quality = 0;   // what the blur draws with: 0 all taps, 1 fewer (g_step >= 1)
 int g_gN = 0, g_gMiss = 0, g_gBadRun = 0;
@@ -167,7 +171,7 @@ void GuardFrame(double ms) {
     if (g_test.on && g_test.guardStep >= 0) { g_step = g_test.guardStep; g_quality = g_step >= 1; return; }
     const double now = Now();
     static double last = 0;
-    if (now - last > 1) { g_gCleanSince = 0; g_gN = g_gMiss = g_gBadRun = 0; g_gSum = 0; }   // a pause or a menu in between: it says nothing about the ride
+    if (now - last > 1) { g_gCleanSince = 0; g_gN = g_gMiss = g_gBadRun = 0; g_gSum = 0; PerfCardBusy(); }   // a pause or a menu in between: it says nothing about the ride
     last = now;
     if (g_still && g_gCleanSince > 0) g_gCleanSince += ms / 1000;   // standing is easy: it says nothing for the step up
     ++g_gN;
@@ -184,7 +188,14 @@ void GuardFrame(double ms) {
     g_gSum = 0;
     float gpu = g_test.on && g_test.lagMs ? 14.0f : LightingGpuMs();   // lag= plays a card near its limit
     const bool full = PerfCardFull();
-    if (g_gMiss <= 4) {
+    const float busy = g_test.on && g_test.lagMs ? 1.0f : PerfCardBusy();
+    const bool waits = busy >= 0 && busy < kCardWaits;
+    if (g_test.on) Log("guard test: step %d, %d of %d frames late, %.1f ms on the average, the card's timers %.1f ms, the card busy %.0f %% of the time", g_step, g_gMiss, g_gN, mean, gpu, busy * 100);
+    if (waits && g_gMiss > 12) {
+        static double told = -1e9;
+        if (now - told > 60) { told = now; Log("60 fps guard: %.0f %% of frames late (%.1f ms on the average), but the graphics card works only %.0f %% of the time: it waits for the processor, the effects stay", pct, mean, busy * 100); }
+    }
+    if (g_gMiss <= 4 || waits) {
         if (g_gCleanSince == 0) g_gCleanSince = now;
         float at[8][3];   // a race: not before the field has spread out
         const bool crowd = now - g_rideAt < 45 && CameraRiderPositions(at, 8) >= 5;
@@ -199,7 +210,7 @@ void GuardFrame(double ms) {
     } else {
         g_gCleanSince = 0;
     }
-    g_gBadRun = g_gMiss > 12 ? g_gBadRun + 1 : 0;
+    g_gBadRun = g_gMiss > 12 && !waits ? g_gBadRun + 1 : 0;
     if (g_gUpTrying && !g_gBadRun && !g_still && ++g_gHeld >= 30) { g_gUpTrying = false; g_gUpWait[std::min(g_step + 1, kLastStep)] = 15; }   // it held for a minute: back to the short wait
     const bool slow = PerfGameSlow();
     const bool spare = gpu > 0 && gpu < (slow ? kGpuFull : kGpuRoom) * k && !full;   // something else was slow: no failed try
