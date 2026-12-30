@@ -141,8 +141,7 @@ Opt g_opts[] = {
     {"ground_fog", 2, [] { return g_edit.groundFog ? 1 : 0; }, [](int v) { g_edit.groundFog = v != 0; }},
     {"contrast", 11, [] { return std::clamp(g_edit.contrast, 0, 10); }, [](int v) { g_edit.contrast = v; }},
     {"supersampling", 4, [] { return std::clamp(g_edit.supersampling, 1, 4) - 1; }, [](int v) { g_edit.supersampling = v + 1; }},
-    // only with supersampling: Off and not to be changed without it, and as it was once it is back
-    {"sharpening", 11, [] { return g_edit.supersampling > 1 ? std::clamp(g_edit.sharpening, 0, 10) : 0; }, [](int v) { if (g_edit.supersampling > 1) g_edit.sharpening = v; }},
+    {"sharpening", 11, [] { return std::clamp(g_edit.sharpening, 0, 10); }, [](int v) { g_edit.sharpening = v; }},
     {"frame_rate", 3, [] { return g_edit.frameRate == 24 ? 0 : g_edit.frameRate == 30 ? 1 : 2; }, [](int v) { g_edit.frameRate = v == 0 ? 24 : v == 1 ? 30 : 60; }},
     {"extra_dirt", 2, [] { return g_edit.extraDirt ? 1 : 0; }, [](int v) { g_edit.extraDirt = v != 0; }},
     {"vignette", 4, [] { return std::clamp(g_edit.vignette, 0, 3); }, [](int v) { g_edit.vignette = v; }},
@@ -192,7 +191,7 @@ Opt* Find(void* params) {
 // The picture's own settings show at once, while one goes through them (user 2026-12-28: "make the look settings (classic/better) load immediately upon
 // setting"); saved like all others when the page is left.
 static bool g_lookChanged = false;
-static bool g_pictureRows = false;   // Supersampling and Sharpening to be shown again
+static bool g_pictureRows = false;   // Supersampling to be shown again (the card refused a size)
 static void LookNow() {
     const Config& e = g_edit;
     Config& c = g_cfg;
@@ -252,7 +251,6 @@ bool __cdecl MTXE_SetOption(void* params, void* /*script*/) {
         if (o->key == kWinSizeKey) DisplaySetWindowSize(g_edit.windowSize);
         static const uint32_t kSuper = Crc("supersampling"), kSharp = Crc("sharpening");
         if (o->key == kSuper) DisplaySetSupersampling(g_edit.supersampling);
-        if (o->key == kSuper || (o->key == kSharp && g_edit.supersampling == 1)) g_pictureRows = true;
     }
     return true;
 }

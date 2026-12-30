@@ -84,7 +84,7 @@ struct Config {
     int frameRate = 60;                     // [Display] FrameRate: pictures a second while riding, 24, 30 or 60 (perf.cpp)
     int contrast = 7;                       // [Display] Contrast: 0 the game's own .. 10 (brightness.cpp)
     int supersampling = 1;                  // [Display] Supersampling: drawn at 1 (off) .. 4 times the size each way, and shrunk (display.cpp)
-    int sharpening = 0;                     // [Display] Sharpening: of that shrunk picture, 0 off .. 10 (sharpen.cpp)
+    int sharpening = 0;                     // [Display] Sharpening: of the finished picture, 0 off .. 10 (sharpen.cpp)
     int tracePad = 0;                       // [Debug] TracePad (hidden): log the game code reading gas / brake (test.cpp)
     bool flipPresent = true;                // [Display] FlipPresent: windows shown without a copy (flip.cpp)
     bool preciseFrameLimiter = true;        // [Display] PreciseFrameLimiter (hidden): exact 60 fps wait instead of Sleep

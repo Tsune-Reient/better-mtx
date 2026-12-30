@@ -357,7 +357,7 @@ static bool WriteIni(const Config& c = g_cfg) {
         "; Supersampling: the game is drawn at 2, 3 or 4 times the size each way and shrunk to the screen, for smoother edges and\n"
         "; finer detail. 1 = off. Needs a strong graphics card: 2 is 4 times as many pixels, 4 is 16 times. Fullscreen becomes borderless\n"
         "Supersampling=" + std::to_string(c.supersampling) + "\n"
-        "; Sharpening of the supersampled picture, 0-10 (0 = off; nothing without Supersampling)\n"
+        "; Sharpening of the picture, 0-10 (0 = off), with or without Supersampling\n"
         "Sharpening=" + std::to_string(c.sharpening) + "\n"
         "; Pictures a second while riding: 60, 30, or 24 as in films. The game runs at the same speed, and menus stay at 60\n"
         "FrameRate=" + std::to_string(c.frameRate) + "\n"

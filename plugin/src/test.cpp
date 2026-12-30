@@ -135,6 +135,7 @@ void TestRead() {
         else if (!std::strcmp(p, "oldsync")) g_test.oldSync = true;
         else if (!std::strncmp(p, "resetfail=", 10)) g_test.resetFail = std::atoi(p + 10);
         else if (!std::strcmp(p, "oldreset")) g_test.oldReset = true;
+        else if (!std::strncmp(p, "bars=", 5)) g_test.bars = std::atoi(p + 5);
         else if (!std::strcmp(p, "fakefs")) g_test.fakeFs = true;
         else if (!std::strcmp(p, "noflip")) g_test.noFlip = true;
         else if (!std::strcmp(p, "flipbad")) g_test.flipBad = true;

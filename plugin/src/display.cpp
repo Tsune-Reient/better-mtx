@@ -6,8 +6,9 @@
 //                its edges (the game's aspect ratio is kept), minimize and maximize buttons
 //   borderless = borderless window covering the whole monitor
 //   fullscreen = unchanged
-// A client area of another shape (maximized, a monitor of another aspect ratio) gets the picture centred with
-// black bars: Present (device vtable slot 17) is given a destination rectangle.
+// A window of another shape (maximized, a monitor of another aspect ratio) gets the picture centred with black bars: its client area is cut to
+// the picture (WM_NCCALCSIZE). Present is never given a place in the window: with more than one back buffer Windows refuses that
+// (D3DERR_INVALIDCALL), and nothing was shown at all (user 2026-12-30: "supersampling makes the display disappear").
 // The hooks are always installed, so the mode can change while the game runs (DisplaySetMode): windowed <->
 // borderless only moves the window; to or from fullscreen sets the game's device-lost flag [0x765558] and makes
 // TestCooperativeLevel (device vtable slot 3) report D3DERR_DEVICENOTRESET once. The game's handler (0x422890,
@@ -73,8 +74,6 @@ std::atomic<bool> g_forceReset{false};   // a mode change waits for the game's r
 Mode g_resetFrom = Mode::Fullscreen;     // mode before that change (back to it if the reset fails)
 std::string g_size = "fit";              // window size (DisplaySetWindowSize); game thread
 bool g_userSized = false;                // the window edges were dragged (saved when the drag ends)
-RECT g_dest{};                           // letterbox: where the picture went last frame (empty: whole client area)
-int g_barsAge = 0;
 // Leaving exclusive fullscreen: the first Reset to a window leaves the screen frozen on the last fullscreen frame and
 // the desktop unclickable until alt-tab (user's screen recording 2026-12-19). Alt-tab makes the game's WM_ACTIVATE
 // handler flag a lost device, and that second Reset (window to window) brings everything back: asked for here a few
@@ -215,16 +214,30 @@ void FrameSize(HWND hwnd, int& fw, int& fh) {
     fw = f.right - f.left; fh = f.bottom - f.top;
 }
 
-// Black bars around a letterboxed picture (GDI; Present only draws inside its destination rectangle).
-void PaintBars(const RECT& c, const RECT& d) {
-    HDC dc = GetDC(g_hwnd);
+// The client area is the picture's place: less the row below the screen (OneRowMore), and in the picture's shape.
+bool OneRowMore();
+void CutToPicture(RECT& c) {
+    const int cw = c.right - c.left, ch = c.bottom - c.top - (OneRowMore() ? 1 : 0);
+    if (cw < 2 || ch < 2 || !g_bbW || !g_bbH) return;
+    int w = cw, h = (int)std::lround(cw * (double)g_bbH / g_bbW);
+    if (h > ch) { h = ch; w = (int)std::lround(ch * (double)g_bbW / g_bbH); }
+    if (cw - w <= 1 && ch - h <= 1) { w = cw; h = ch; }
+    c.left += (cw - w) / 2; c.top += (ch - h) / 2;
+    c.right = c.left + w; c.bottom = c.top + h;
+}
+// Black between the window's frame and the picture.
+void PaintBars(HWND hwnd) {
+    RECT w, c, f{0, 0, 0, 0};
+    POINT o{0, 0};
+    if (!GetWindowRect(hwnd, &w) || !GetClientRect(hwnd, &c) || !ClientToScreen(hwnd, &o)) return;
+    AdjustWindowRectEx(&f, (DWORD)GetWindowLongA(hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongA(hwnd, GWL_EXSTYLE));
+    OffsetRect(&c, o.x - w.left, o.y - w.top);
+    const RECT in{-f.left, -f.top, w.right - w.left - f.right, w.bottom - w.top - f.bottom};
+    const RECT bars[4] = {{in.left, in.top, in.right, c.top}, {in.left, c.bottom, in.right, in.bottom}, {in.left, c.top, c.left, c.bottom}, {c.right, c.top, in.right, c.bottom}};
+    HDC dc = GetWindowDC(hwnd);
     if (!dc) return;
-    HBRUSH black = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    RECT bars[4] = {{0, 0, c.right, d.top}, {0, d.bottom, c.right, c.bottom}, {0, d.top, d.left, d.bottom},
-                    {d.right, d.top, c.right, d.bottom}};
-    for (const RECT& r : bars)
-        if (r.right > r.left && r.bottom > r.top) FillRect(dc, &r, black);
-    ReleaseDC(g_hwnd, dc);
+    for (const RECT& r : bars) if (r.right > r.left && r.bottom > r.top) FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    ReleaseDC(hwnd, dc);
 }
 
 // The game hides the cursor once (ShowCursor(FALSE) at 0x5B8E8F, its only call) and never reads the mouse. Windowed:
@@ -303,6 +316,18 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetCursor(pointer ? MousePointer() : nullptr);         // the game's class has no cursor
         return TRUE;
     }
+    if (inWindow && !FlipOn()) {
+        if (msg == WM_NCCALCSIZE && wp) {
+            const LRESULT r = DefWindowProcA(hwnd, msg, wp, lp);
+            CutToPicture(((NCCALCSIZE_PARAMS*)lp)->rgrc[0]);
+            return r;
+        }
+        if (msg == WM_NCPAINT || msg == WM_NCACTIVATE) {
+            const LRESULT r = CallWindowProcA(g_gameProc, hwnd, msg, wp, lp);
+            PaintBars(hwnd);
+            return r;
+        }
+    }
     if (windowed) {
         switch (msg) {
         case WM_SYSCOMMAND:   // title bar buttons, double-click, Win+arrow: Windows does them (not the game)
@@ -350,9 +375,6 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             g_userSized = false;
             break;
-        case WM_SIZE:
-            g_barsAge = 1000;   // repaint the bars on the next frame
-            break;
         }
     }
     if (msg == WM_ERASEBKGND && g_mode != Mode::Fullscreen) {   // black behind the picture (bars, resizing)
@@ -385,14 +407,15 @@ void WantedClient(UINT w, UINT h, int maxW, int maxH, int& cw, int& ch) {
 }
 
 // borderless without the wait in Present: see Adjust
-bool OneRowMore() { return g_mode == Mode::Borderless && g_cfg.preciseFrameLimiter && !g_test.on && !FlipOn(); }
+bool OneRowMore() { return g_mode == Mode::Borderless && g_cfg.preciseFrameLimiter && (!g_test.on || g_test.bars) && !FlipOn(); }
+void LogWindow(const char* when);
 // Size and style the game window for the chosen mode (back buffer w x h).
 void PlaceWindow(UINT w, UINT h) {
     if (g_mode == Mode::Fullscreen || !g_hwnd || !w || !h) return;
     if (g_baseW) { w = g_baseW; h = g_baseH; }   // supersampled: the window stays the size it would be
     if (IsZoomed(g_hwnd) || IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
     Subclass(g_hwnd);
-    if (g_test.on) { TestPlaceWindow(g_hwnd, 1280, 720); return; }
+    if (g_test.on) { TestPlaceWindow(g_hwnd, 1280, g_test.bars ? 720 + g_test.bars : 720); LogWindow("test"); return; }
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoA(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
     LONG ex = GetWindowLongA(g_hwnd, GWL_EXSTYLE) & ~(WS_EX_TOPMOST | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
@@ -434,7 +457,9 @@ void FullscreenWindow(IDirect3DDevice9* dev) {
 void LogWindow(const char* when) {
     RECT r{};
     GetWindowRect(g_hwnd, &r);
-    Log("display: %s: window %ld,%ld %ldx%ld, style %08lX/%08lX, %s, game %s", when, r.left, r.top, r.right - r.left, r.bottom - r.top,
+    RECT c{};
+    GetClientRect(g_hwnd, &c);
+    Log("display: %s: window %ld,%ld %ldx%ld, picture %ldx%ld, style %08lX/%08lX, %s, game %s", when, r.left, r.top, r.right - r.left, r.bottom - r.top, c.right, c.bottom,
         (unsigned long)GetWindowLongA(g_hwnd, GWL_STYLE), (unsigned long)GetWindowLongA(g_hwnd, GWL_EXSTYLE),
         GetForegroundWindow() == g_hwnd ? "in front" : "not in front", *kGameActive ? "running" : "stopped");
 }
@@ -632,8 +657,6 @@ HRESULT STDMETHODCALLTYPE TclHook(IDirect3DDevice9* dev) {
     return Cooperative(dev);
 }
 
-// In a window whose client area isn't the game's shape (maximized, resized by Windows): the picture keeps its
-// shape, centred, black bars around it.
 void PumpMessages();
 void PumpBeforePresent();
 // The game also empties its message queue only now and then, not every frame (0x460FB0 is called while it's paused,
@@ -642,7 +665,7 @@ void PumpBeforePresent();
 // emptied here too, on the game's thread, before the frame is shown.
 HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty);
 HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty) {
-    if (g_scale > 1 && !src && !dst && !wnd) SharpenFrame(dev, g_hwnd);
+    if ((g_scale > 1 || g_cfg.sharpening > 0) && !src && !dst && !wnd) SharpenFrame(dev, g_hwnd);
     if (g_test.on) BrightnessTestPresent(dev);
     if (g_test.on && g_test.modeAt) {
         static int step = 0;
@@ -709,26 +732,7 @@ HRESULT PresentInner(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HW
         g_forceReset = true;
         *(volatile uint8_t*)0x765558 = 1;
     }
-    if (FlipOn()) { g_dest = {}; return g_present(dev, nullptr, nullptr, nullptr, nullptr); }   // (always the whole client area)
-    if (g_mode != Mode::Fullscreen && !src && !dst && !wnd && g_hwnd && g_bbW && g_bbH) {
-        RECT c;
-        if (GetClientRect(g_hwnd, &c) && c.right > 0 && c.bottom > 0) {
-            const bool more = OneRowMore() && c.bottom > 1;
-            const int cw = c.right, ch = c.bottom - more;   // (the row below the screen isn't part of the picture)
-            int w = cw, h = (int)std::lround(cw * (double)g_bbH / g_bbW);
-            if (h > ch) { h = ch; w = (int)std::lround(ch * (double)g_bbW / g_bbH); }
-            if (more && cw - w <= 1 && ch - h <= 1) {
-                g_dest = {0, 0, cw, ch};
-                return g_present(dev, nullptr, &g_dest, nullptr, nullptr);
-            }
-            if (cw - w > 1 || ch - h > 1) {
-                RECT d{(cw - w) / 2, (ch - h) / 2, (cw - w) / 2 + w, (ch - h) / 2 + h};
-                if (!EqualRect(&d, &g_dest) || ++g_barsAge > 30) { g_barsAge = 0; g_dest = d; PaintBars(c, d); }
-                return g_present(dev, nullptr, &d, nullptr, nullptr);
-            }
-            g_dest = {};
-        }
-    }
+    if (g_mode != Mode::Fullscreen || FlipOn()) return g_present(dev, nullptr, nullptr, nullptr, nullptr);   // (always the whole client area)
     return g_present(dev, src, dst, wnd, dirty);
 }
 
@@ -928,7 +932,6 @@ bool DisplayExclusive() { return g_mode == Mode::Fullscreen; }
 bool DisplayToPicture(POINT p, float& u, float& v) {
     RECT c;
     if (!g_hwnd || !ScreenToClient(g_hwnd, &p) || !GetClientRect(g_hwnd, &c)) return false;
-    if (g_mode != Mode::Fullscreen && g_dest.right > g_dest.left) c = g_dest;   // letterboxed
     if (c.right <= c.left || c.bottom <= c.top) return false;
     u = (float)(p.x - c.left) / (c.right - c.left);
     v = (float)(p.y - c.top) / (c.bottom - c.top);
@@ -941,11 +944,12 @@ void DisplaySetMode(const std::string& m) {
     // lost for good (user 2026-12-27: "fullscreen just crashed"). The whole screen without a border now, real fullscreen from the next start.
     if (want == Mode::Fullscreen) {
         D3DDISPLAYMODE dm{};
-        if (g_noFullscreen || g_scale > 1 || g_scaleWant > 1) {
+        const UINT w = g_scaleWant != g_scale ? g_baseW : g_bbW, h = g_scaleWant != g_scale ? g_baseH : g_bbH;   // (supersampling just turned off: the size it will have)
+        if (g_noFullscreen || g_scaleWant > 1) {
             if (g_mode != Mode::Borderless) Log("display: %s: borderless instead of fullscreen", g_noFullscreen ? "fullscreen was refused" : "supersampling");
             want = Mode::Borderless;
-        } else if ((g_test.on && !FlipOn() && !g_test.fakeFs) || (g_mode != Mode::Fullscreen && g_bbW && ScreenOf(*(IDirect3DDevice9**)0x79CC4C, dm) && (g_bbW != dm.Width || g_bbH != dm.Height))) {
-            Log("display: drawn at %ux%u, another size than the screen: borderless now, fullscreen from the next start", g_bbW, g_bbH);
+        } else if ((g_test.on && !FlipOn() && !g_test.fakeFs) || (g_mode != Mode::Fullscreen && w && ScreenOf(*(IDirect3DDevice9**)0x79CC4C, dm) && (w != dm.Width || h != dm.Height))) {
+            Log("display: drawn at %ux%u, another size than the screen: borderless now, fullscreen from the next start", w, h);
             want = Mode::Borderless;
         }
     } else {
@@ -977,6 +981,9 @@ void DisplaySetSupersampling(int scale) {
     if (scale > 1 && g_mode == Mode::Fullscreen) DisplaySetMode("borderless");   // one reset for both
     else if (!g_forceReset) g_resetFrom = g_mode;   // (not a change of mode)
     g_scaleWant = scale;
+    // Off again: back to the fullscreen it had to leave (user 2026-12-30: "we are having dips"; it stayed borderless, where Windows draws the picture once
+    // more: the same menus went from 53 fps to 39 on their Radeon 610M). One reset for both here too.
+    if (scale == 1 && g_mode == Mode::Borderless && g_cfg.windowMode == "fullscreen") DisplaySetMode("fullscreen");
     g_forceReset = true;
     *(volatile uint8_t*)0x765558 = 1;
     Log("display: supersampling %dx -> %dx", g_scale, scale);

@@ -187,6 +187,8 @@ void TestDoStep() {
     if (k == 's') g_test.surface = std::atoi(arg);
     if (k == 'k') g_test.contrast = std::atoi(arg);
     if (k == 'h') g_test.fps = std::atoi(arg);
+    if (k == 'X') DisplaySetSupersampling(std::atoi(arg));
+    if (k == 'H') g_cfg.sharpening = std::atoi(arg);
     if (k == 'F') TestPhotoFly((float)std::atof(arg));
     if (k == '#') g_test.off = std::strtoul(arg, nullptr, 0);
     if (k == '@') g_test.old = std::strtoul(arg, nullptr, 0);

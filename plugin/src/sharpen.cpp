@@ -2,6 +2,7 @@
 //  * The game draws larger than the window (display.cpp) and Present shrinks it, reading 2 x 2 pixels for each one shown: from 3x on it misses most of
 //    them. So the picture is halved first where it is more than twice the window's size.
 //  * Sharpening (PS_Sharpen): each pixel against its four neighbours at the window's size, less where the contrast is high already (text outlines).
+//    Without supersampling too (user 2026-12-30: "the two new options neither works": it was locked at Off then).
 //  * The result goes back over the whole back buffer in blocks (POINT): Present's shrink then gives exactly those pixels, flip or not.
 #include "sharpen.h"
 
@@ -104,9 +105,9 @@ void SharpenFrame(IDirect3DDevice9* d, HWND window) {
     if (FAILED(d->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) || !back) return;
     D3DSURFACE_DESC bb{};
     if (SUCCEEDED(back->GetDesc(&bb)) && bb.Width && bb.Height) {
-        const double k = std::min((double)c.right / bb.Width, (double)c.bottom / bb.Height);
+        const double k = std::min({1.0, (double)c.right / bb.Width, (double)c.bottom / bb.Height});   // (a window larger than the picture: at the picture's size)
         const UINT w = (UINT)std::lround(bb.Width * k), h = (UINT)std::lround(bb.Height * k);
-        if (k < 1 && w && h && (g_cfg.sharpening > 0 || bb.Width > 2 * w)) {
+        if (w && h && (g_cfg.sharpening > 0 || bb.Width > 2 * w)) {
             if (w != g_pass.w || h != g_pass.h) {
                 g_pass.Release();
                 g_pass.w = w; g_pass.h = h;
