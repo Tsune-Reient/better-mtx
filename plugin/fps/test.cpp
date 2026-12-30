@@ -1698,11 +1698,17 @@ extern "C" { uintptr_t parsedTarget = reinterpret_cast<uintptr_t>(Parsed); void 
 asm(".text\n_ParserBody:\n pop %ebp\n pop %ebx\n add $8, %esp\n jmp *_parsedTarget\n");
 
 void TestMenu(const char* path) {
-    menuReady = false;
     auto script = ReadAll(path);
     CHECK(ScriptEnd(script.data()) == script.data() + script.size());
     Replace(0x40d0a5, ParserBody);
     Replace(0x409680, Commands);
+    // The Camera page without a host, or with one too old to have our functions: no rows that would call it
+    const Host found = host;
+    host = {};
+    menuReady = true;
+    CHECK(CdeclCall<int>(0x40d0a0, "scripts\\MotoX\\MotoxMenusMain.qb", script.data(), 0, 1) == 7);
+    CHECK(!menuReady && commandsAdded == 0 && parsed == script && FrameRate() == 60);
+    host = found;
     CHECK(CdeclCall<int>(0x40d0a0, "scripts\\MotoX\\MotoxMenusMain.qb", script.data(), 0, 1) == 7);
     CHECK(commandsAdded == 4);
     CHECK(parsed.size() == script.size() + sizeof(limitList) + sizeof(limitRow) + sizeof(vsyncList) + sizeof(vsyncRow));
@@ -1725,12 +1731,16 @@ asm(".text\n_FillParameters:\n push %ebx\n xor %ebx, %ebx\n call *_fillParameter
 void TestVSync() {
     const BYTE original = At<BYTE>(0x5b8e62);
     At<BYTE>(0x5b8e62) = 0xc3; // return after them
+    hostVSync = On;
+    CHECK(FillParameters() == 1 && At<uint32_t>(0x765554) == 0); // no Camera page: Auto
+    menuReady = true;
     for (const auto& [choice, interval] : {std::pair{Auto, 0u}, {On, 1u}, {Off, 0x80000000u}}) {
         At<uint32_t>(0x765550) = 1;
         hostVSync = choice;
         CHECK(FillParameters() == 1); // the comparison before is used after
         CHECK(At<uint32_t>(0x765554) == interval && At<uint32_t>(0x765550) == 0);
     }
+    menuReady = false;
     At<BYTE>(0x5b8e62) = original;
     std::puts("vsync ok");
 }

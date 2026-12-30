@@ -126,7 +126,7 @@ void Tell(const char* text) {
     if (FindHost()) host.log(text);
 }
 
-bool menuReady; // our rows are in the Camera page: without them nobody could turn this off
+bool menuReady; // the host was found and our rows are in its Camera page: without them nobody could turn this off
 
 // 60 stands for the original limiter, which Better MTX's also makes 24 and 30 of.
 int FrameRate() {
@@ -933,7 +933,7 @@ bool WriteVSync(void* params, BYTE*) { // used when the device is next created
 constexpr uintptr_t clearRefreshAndInterval = 0x5b8e56; // both already zero: the whole structure was cleared
 extern "C" {
 uint32_t PresentInterval() {
-    const int choice = FindHost() ? host.option("vsync") : Auto;
+    const int choice = menuReady ? host.option("vsync") : Auto;
     return choice == On ? 1 : choice == Off ? 0x80000000 : 0; // D3DPRESENT_INTERVAL_ONE, _IMMEDIATE, _DEFAULT
 }
 void SetInterval();
@@ -942,7 +942,7 @@ void SetInterval();
 asm(".text\n_SetInterval:\n pushfl\n pushal\n call _PresentInterval\n movl %eax, 0x765554\n movl $0, 0x765550\n"
     " popal\n popfl\n ret\n");
 
-// Asked for when the device is made: by then the host is loaded and has read its settings.
+// Asked for when the device is made (0x461cdc): by then the host has read its settings and the menu scripts are parsed (0x461a0d).
 void InstallVSync() {
     const BYTE call[12] = {0xe8, 0, 0, 0, 0, 0x0f, 0x1f, 0x80, 0, 0, 0, 0};
     WriteBytes(clearRefreshAndInterval, call, sizeof(call));
@@ -970,7 +970,7 @@ int ParseMenu(const char* path, BYTE* bytes, int reload, int names) {
     if (!path || lstrcmpiA(path, "scripts\\MotoX\\MotoxMenusMain.qb")) return OriginalParse(path, bytes, reload, names);
     const auto end = ScriptEnd(bytes);
     const auto page = end ? std::search(bytes, end, std::begin(cameraPage), std::end(cameraPage)) : end;
-    menuReady = page != end;
+    menuReady = page != end && FindHost(); // the rows call the host
     if (!menuReady) {
         Tell("Better MTX's Camera page wasn't found in the menu scripts, so there are no menu options: off, 60 fps as before");
         return OriginalParse(path, bytes, reload, names);
