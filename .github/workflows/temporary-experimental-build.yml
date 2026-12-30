@@ -1,0 +1,43 @@
+name: Temporary experimental MTX build
+on:
+  push:
+    branches: [dot-experimental-build-20261230]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify SDL3 3.4.22 development package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'SDL3-devel-3.4.22-VC.zip'
+          Invoke-WebRequest 'https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-VC.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b') { throw 'SDL checksum mismatch' }
+          Expand-Archive $zip -DestinationPath deps
+      - name: Build exact experimental host and setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $help = cmake --help | Out-String
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+          if (!$vs) { throw 'No MSVC x86 toolchain' }
+          $generator = if ($vs.StartsWith('18.') -and $help.Contains('Visual Studio 18 2026')) { 'Visual Studio 18 2026' } elseif ($help.Contains('Visual Studio 17 2022')) { 'Visual Studio 17 2022' } else { throw "Unsupported VS $vs" }
+          cmake -S plugin -B plugin/build -G $generator -A Win32
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build plugin/build --config Release --target BetterMTX setup at3dec --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          foreach ($file in @('BetterMTX.asi','BetterMTX-Setup.exe','BetterMTX-at3.dll','SDL3.dll')) { Copy-Item "plugin/build/Release/$file" artifacts/ }
+          git rev-parse HEAD | Set-Content artifacts/build-commit.txt
+          Get-FileHash artifacts/*.asi,artifacts/*.dll,artifacts/*.exe -Algorithm SHA256 | ForEach-Object { "{0}  {1}" -f $_.Hash.ToLowerInvariant(),(Split-Path $_.Path -Leaf) } | Set-Content artifacts/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bettermtx-experimental-pr3-win32
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 7
