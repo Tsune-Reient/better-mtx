@@ -53,7 +53,7 @@ namespace {
 
 int64_t g_freq = 1;
 bool g_limiterOn = false;
-int g_steps = 1;                     // 1/60 s steps the last picture took ([Display] FrameRate; 1 at 60)
+int g_steps = 1;                     // how many 1/60 s the picture being made comes after the last one ([Display] FrameRate; 1 at 60)
 bool g_canFollow = false;
 
 std::atomic<DWORD> g_gameThread{0};
@@ -160,52 +160,31 @@ volatile int64_t& Scheduled() { return *(volatile int64_t*)0x735490; }
 int64_t Period() { return *(volatile int64_t*)0x735488; }
 
 // ---- [Display] FrameRate ----
-// User 2026-12-29: "lets also add a frame limiter between 24/30/60 so users can choose betwen making it look cinematic". The game counts time in
-// 1/60 s steps and takes several at once when it runs late (its limiter's esi, averaged over four pictures for the step length [0x7353F0]): here it
-// takes two each time for 30, and two and three in turns for 24, as films are shown on a 60 Hz screen. Physics goes on in 1/60 s steps of its own.
+// User 2026-12-29: "lets also add a frame limiter between 24/30/60 so users can choose betwen making it look cinematic". The game does a fixed 1/60 s of
+// riding in every pass of its main loop, whatever the step length says: with fewer passes the bikes were slow (user 2026-12-30: "it just makes the game run
+// slow instead of reducing the frames"; at 30 they covered half the ground). So it goes on at 60 passes a second and only draws fewer of them, with its own
+// flag for that: [0x735448] = 1 leaves out a pass's drawing and Present (0x59C44F, 0x59CE4C), as its limiter does when it runs late. Every second pass is
+// drawn for 30, every second and third in turns for 24, as films are shown on a 60 Hz screen.
 // Only while riding: menus, the pause menu and Photo Mode are easier to use at 60.
 int CapChosen() {
     const int v = g_test.on && g_test.fps ? g_test.fps : g_cfg.frameRate;
     return v < 60 && InLevel() && !EngineGamePaused() && !NetMenuOpen() && !PhotoActive() ? v : 60;
 }
-int __cdecl CapSteps() {   // how many steps this picture takes, waited for; 0: the game's own limiter
+void __cdecl CapLimiter() {   // instead of the call to 0x56BBC0: the limiter, then whether the next pass is drawn
     static bool three = false;
-    static int was = 60;
+    static int was = 60, since = 0;   // passes since the last one drawn
     if (TestOld(kOldBurn)) for (const int64_t t = PerfNow(); PerfNow() - t < g_freq / 500;) {}
+    ((void(__cdecl*)())0x56BBC0)();
     const int cap = g_test.on && g_test.cost ? 60 : CapChosen();
-    if (cap != was) { Log("frame rate: %d", cap); was = cap; }
-    const int64_t period = Period();
-    if (cap >= 60 || period <= 0) { g_steps = 1; return 0; }
-    three = cap < 30 && !three;
-    int n = three ? 3 : 2;
-    const int64_t t0 = PerfNow();
-    if (g_vblank) Scheduled() -= (int64_t)(std::clamp(g_phase * 0.4, -0.1, 0.1) * g_freq / 1000.0);
-    const int64_t target = Scheduled() + n * period, rem = target - t0;
-    if (rem > 4 * period) Scheduled() = t0 - n * period;   // (a schedule far ahead: never)
-    else if (rem > 0) PreciseWaitUntil(target);
-    else if (const int64_t gone = (t0 - Scheduled()) / period; gone > 8) Scheduled() = t0 - n * period;   // a stall: that time never was, as in the game's own
-    else n = std::max(n, (int)gone);
-    g_limitFrame += PerfNow() - t0;
-    g_steps = n;
-    return n;
-}
-__declspec(naked) void CapEntry() {   // instead of 0x56BBC0: its own beginning, or straight to where it moves on by esi steps
-    __asm {
-        call CapSteps
-        test eax, eax
-        jnz capped
-        mov eax, 0x56BBC0
-        jmp eax
-    capped:
-        sub esp, 0x10
-        push ebx
-        push ebp
-        push esi
-        push edi
-        mov esi, eax
-        mov ebp, dword ptr ds:[0x73548C]
-        mov eax, 0x56BC81
-        jmp eax
+    if (cap != was) { Log("frame rate: %d", cap); was = cap; since = 0; three = false; }
+    if (cap >= 60) { g_steps = 1; return; }
+    volatile uint8_t& notDrawn = *(volatile uint8_t*)0x735448;
+    ++since;
+    if (since < (three ? 3 : 2)) notDrawn = 1;
+    else if (!notDrawn) {   // (late: the limiter leaves this one out itself, the next one is drawn)
+        g_steps = std::min(since, 4);
+        since = 0;
+        three = cap < 30 && !three;
     }
 }
 
@@ -214,7 +193,7 @@ void __stdcall LimiterWait(DWORD ms) {
     if (g_test.on && (g_test.cost & 4) == 0 && g_test.cost) return;
     const int64_t t0 = PerfNow();
     const double most = g_test.on && g_test.sweep ? 0.6 : 0.1;
-    if (g_follow && g_vblank) Scheduled() -= (int64_t)(std::clamp(g_phase * most * 4, -most, most) * g_freq / 1000.0);
+    if ((g_follow || (g_canFollow && g_steps > 1)) && g_vblank) Scheduled() -= (int64_t)(std::clamp(g_phase * most * 4, -most, most) * g_freq / 1000.0);
     const int64_t period = Period(), target = Scheduled() + period, rem = target - t0;
     if (period <= 0 || rem > 2 * period) {
         Sleep(ms);
@@ -430,6 +409,6 @@ void InstallFrameLimiter() {
     g_limiterOn = true;
     const uint8_t limiterCall[] = {0xE8, 0xAF, 0x90, 0x14, 0x00};   // 0x422B0C: call 0x56BBC0
     if (std::memcmp((void*)0x422B0C, limiterCall, sizeof limiterCall)) Log("frame rate: unexpected bytes, always 60");
-    else Patch(0x422B0C, 0xE8, (void*)&CapEntry, 5);
+    else Patch(0x422B0C, 0xE8, (void*)&CapLimiter, 5);
     Log("frame limiter: precise wait (%s)", probe ? "high-resolution timer" : "1 ms Sleep");
 }
