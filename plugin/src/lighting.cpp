@@ -307,7 +307,13 @@ void LightingWorldBegin(IDirect3DDevice9* d) {
         const bool seen = CameraView(cv);
         for (int i = 0; i < n; ++i) {
             // the shine of a rider far away isn't seen, and in a race's first seconds the processor has no time for it
-            if (i && seen && i < m && std::hypot(at[i][0] - cv.pos[0], at[i][2] - cv.pos[2]) > (RideBlurGuardLite() ? 260 : 900)) continue;
+            // (it goes a good way behind where it comes, or a rider keeping that distance flickers)
+            static bool shines[8] = {};
+            if (i && seen && i < m) {
+                const float away = std::hypot(at[i][0] - cv.pos[0], at[i][2] - cv.pos[2]), reach = RideBlurGuardLite() && n > 4 ? 260.0f : 900.0f;
+                shines[i] = away < (shines[i] ? reach * 1.3f : reach);
+                if (!shines[i]) continue;
+            }
             MapModel((uint8_t*)riders[i], i == 0);
         }
     };

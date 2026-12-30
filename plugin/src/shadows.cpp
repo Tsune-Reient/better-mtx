@@ -133,12 +133,14 @@ bool LeftOut(const uint8_t* e) {
 }
 using Next_t = uint8_t*(__thiscall*)(void*, int);
 // The others' shadow pictures are drawn in turns, each in every second frame (2026-12-29: eight of them, 1.1 ms of the card a frame): their pose is 1/60 s old
-// then, the place on the ground is not (the game works that out for each frame anew). Only while a picture of the frame before is there.
+// then, the place on the ground is not (the game works that out for each frame anew). Only while a picture of the frame before is there, and only in a
+// crowd: with a few riders it saves next to nothing, and the shadow of one close by must not go in half steps (user 2026-12-30: "weird shadow flickers").
 struct Drawn { const uint8_t* entry; unsigned frame; };
 Drawn g_drawn[32];
 unsigned g_passes = 0;
+int g_crowd = 0;   // others' shadows in the last frame
 bool OldWillDo(const uint8_t* e) {
-    if (!g_looking || TestOld(kOldHalf)) return false;
+    if (!g_looking || g_crowd < 5 || TestOld(kOldHalf)) return false;
     Drawn* q = nullptr;
     for (Drawn& x : g_drawn) if (x.entry == e) { q = &x; break; }
     if (!q) {
@@ -159,6 +161,8 @@ uint8_t* __fastcall NextCaster(void* list, void* /*edx*/, int arg) {   // the ga
     return e;
 }
 void __cdecl ShadowPassHook() {   // 0x59C47B: before the world, the riders as their light sees them
+    g_crowd = 0;
+    for (int i = 0; i < g_nCasters; ++i) g_crowd += !g_casters[i].mine && !g_casters[i].out;
     g_nCasters = 0;
     ++g_passes;
     // (0x73E6D8: how many views; what the camera will be is known only later in the frame: out of sight both for the game's own and the last picture's)
