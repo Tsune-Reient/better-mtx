@@ -536,7 +536,7 @@ PHOTO_HELP_PAD = ['%s tabs', '\\bm take photo', '\\b0 hide', '\\b1 reset', '\\bn
 # Keyboard: key names drawn by the game's own key-name path (yellow, like every other key name; user 2026-12-21).
 # \\bs \\bt \\bu \\bv are codes no game text uses; patches.cpp KeyNameHook names them TAB, H, R, SPACE. \\bn = the
 # game's own back key (ESC).
-PHOTO_HELP_KEYS = ['\\bs tabs', '\\bv take photo', '\\bt hide', '\\bu reset', '\\bn back']
+PHOTO_HELP_KEYS = ['\\bs tabs', '\\bv take photo', '\\bt hide', '\\bu reset', '\\bq mouse', '\\bn back']   # \\bq: M in photo mode
 # Reset asks first (user 2026-12-21: "add a confirmation before pressing reset"): the help bar becomes these while
 # photo_mode.cpp waits for yes (A / Cross; Space, Enter or R) or no (B / Circle; Esc, Backspace).
 PHOTO_HELP_RESET_PAD = ['\\bm reset', '\\bn cancel']
@@ -1002,6 +1002,8 @@ def photo_defs():
     o += N('PlaySound') + N('CMP_EML_01') + EOL
     o += ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_photo_saved') + EOL + N('mtxe_photo_toast') + kv('text', S('saved to Pictures/MTX Mototrax Captures')) + EOL + ENDSCRIPT + EOL
+    for name, text in (('camera', 'the mouse moves the camera'), ('buttons', 'the mouse works the buttons')):
+        o += SCRIPT + N('mtxe_photo_mouse_' + name) + EOL + N('mtxe_photo_toast') + kv('text', S(text)) + EOL + ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_photo_save_failed') + EOL + N('mtxe_photo_toast') + kv('text', S('the photo could not be saved')) + EOL + ENDSCRIPT + EOL
     return o
 

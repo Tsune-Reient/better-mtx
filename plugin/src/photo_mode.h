@@ -35,5 +35,11 @@ bool PhotoHidesGameUi();
 bool PhotoBlocksInput();
 // What the game's menu gets meanwhile: bit 0 up, 1 right, 2 down, 3 left (d-pad / arrow keys), 4 back (B / Esc).
 uint32_t PhotoMenuPad();
+// The mouse in Photo Mode: it moves the camera, or its pointer works the page and the help bar (key M).
+bool PhotoPointer();              // the pointer is to be used now
+bool PhotoAsking();               // the reset question is up: only the help bar counts
+void PhotoSwitchMouse();
+void PhotoClickTab(int index);    // 0.. the tabs' row, with the button glyphs at its ends
+void PhotoClickHelp(int index);   // 0.. the help bar's parts, as PHOTO_HELP_* in tools\menu_settings.py
 // Device reset: free GPU resources.
 void PhotoDeviceLost();

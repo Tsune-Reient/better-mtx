@@ -3,7 +3,7 @@
 //  * The settings are a game menu page on the left (QB from tools\menu_settings.py: tabs Camera / Lens / Effects,
 //    the game's option rows, sliders from its bike shop stat bars, its title and help bars, its slide-in). The game
 //    gets only the d-pad / arrow keys and Back while it is up (PhotoMenuPad); everything else is read here.
-//  * Camera: Orbit (default; around the bike) or Free (flies, within kMaxDist of the rider).
+//  * Camera: Orbit (default; around the bike) or Free (flies anywhere).
 //  * Motion blur as in Forza: the camera pans with the bike during the exposure, so the rider stays sharp and the
 //    world smears along the bike's travel (by its speed before the pause and the depth buffer: photo_fx.cpp).
 //  * Photo: the filtered 3D picture at the game's full render resolution, PNG in Pictures\MTX Mototrax Captures.
@@ -16,7 +16,7 @@
 //   Orbit: left stick around the bike, right stick look, LT / RT farther / closer.
 //   Free: left stick move, right stick look, LT / RT down / up.
 // Keyboard: Tab / Shift+Tab tabs, arrows settings, Space / Enter photo, H hide, R reset, C speed, Esc back, Z / X or
-//   the wheel zoom, right mouse button + mouse turn. Orbit: WASD around the bike, Q / E farther / closer.
+//   the wheel zoom, right mouse button + mouse turn, M: the mouse turns the camera without a button / works the page. Orbit: WASD around the bike, Q / E farther / closer.
 //   Free: WASD move, Q / E down / up, Shift faster, Ctrl slower.
 #include "photo_mode.h"
 
@@ -35,6 +35,7 @@
 #include "dirt.h"
 #include "lighting.h"
 #include "log.h"
+#include "mouse.h"
 #include "net_riders.h"
 #include "terrain.h"
 #include "pads.h"
@@ -50,7 +51,7 @@
 namespace {
 
 constexpr float kPi = 3.14159265f;
-constexpr float kMaxDist = 720.0f;   // how far the camera may go from the rider: 60 ft (game units are inches)
+constexpr float kMaxOrbit = 12000.0f;   // how far round the rider: 1000 ft (game units are inches). The free camera goes anywhere (user 2026-12-30)
 
 // ---- script parameter access (as settings_menu.cpp) ---------------------------------------------------------
 using GetChecksum_t = bool(__fastcall*)(void* cstruct, void* edx, uint32_t name, uint32_t* out, int required);
@@ -209,6 +210,12 @@ int g_pageStyle = -1;          // prompt style the page was made with (PromptSty
 float g_styleWait = 0;         // how long the prompts have differed from the page's
 LARGE_INTEGER g_freq{}, g_last{};
 
+// the mouse (user 2026-12-30: "a key to switch between mouse control or mouse as button control")
+bool g_mouseCam = false;       // it moves the camera; else its pointer works the page
+enum { kClickPhoto = 1, kClickHide = 2, kClickReset = 4, kClickYes = 8, kClickNo = 16, kClickBack = 32 };
+unsigned g_clicked = 0;        // on the help bar, until Input
+bool Clicked(unsigned b) { const bool is = g_clicked & b; g_clicked &= ~b; return is; }
+
 // input edges
 uint32_t g_prevButtons = 0;
 bool g_prevKeys[256];
@@ -239,7 +246,7 @@ void OrbitFromPose() {
     else {
         g_orbPitch = std::asin(std::clamp(-d[1] / len, -1.0f, 1.0f));
         g_orbYaw = std::atan2(d[0] / len, -d[2] / len);
-        g_orbDist = std::clamp(len, 40.0f, kMaxDist);
+        g_orbDist = std::clamp(len, 40.0f, kMaxOrbit);
     }
     auto wrap = [](float a) { while (a > kPi) a -= 2 * kPi; while (a < -kPi) a += 2 * kPi; return a; };
     g_lookYaw = std::clamp(wrap(g_pose.yaw - g_orbYaw), -0.7f, 0.7f);
@@ -425,6 +432,7 @@ void Enter() {
     g_haveVel = g_nearRider && CameraRiderVelocity(g_vel);
     OrbitFromPose();
     g_hidden = g_backLatch = g_resetAsk = false;
+    g_clicked = 0;
     g_capture = g_captureFrame = g_captureUi = false;
     g_flash = 0;
     g_shutter = false;
@@ -860,10 +868,6 @@ void FreeMove(const PadState& s, float dt, int mdx, int mdy) {
     CameraBasis(g_pose, fv, rv);
     float p[3] = {g_pose.pos[0] + (fv[0] * fwd + rv[0] * side) * sp * dt, g_pose.pos[1] + up * sp * dt,
                   g_pose.pos[2] + (fv[2] * fwd + rv[2] * side) * sp * dt};
-    // stay within kMaxDist of the rider
-    float d[3] = {p[0] - g_target[0], p[1] - g_target[1], p[2] - g_target[2]};
-    float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    if (len > kMaxDist) for (int i = 0; i < 3; ++i) p[i] = g_target[i] + d[i] * (kMaxDist / len);
     std::copy(p, p + 3, g_pose.pos);
 }
 
@@ -881,7 +885,7 @@ void OrbitMove(const PadState& s, float dt, int mdx, int mdy) {
     g_lookPitch = std::clamp(g_lookPitch - ly * 0.7f * dt, -0.5f, 0.5f);
     float in = s.connected ? s.rt - s.lt : 0.0f;
     if (KeyHeld('E')) in += 1; if (KeyHeld('Q')) in -= 1;
-    g_orbDist = std::clamp(g_orbDist * std::exp(-in * 1.1f * k * dt), 40.0f, kMaxDist);
+    g_orbDist = std::clamp(g_orbDist * std::exp(-in * 1.1f * k * dt), 40.0f, kMaxOrbit);
     OrbitApply();
 }
 
@@ -889,11 +893,14 @@ void Input(float dt) {
     PadState s = Pad();
     if (g_hidden) {   // B / Esc bring the page back (the game's menu gets nothing while it's hidden)
         if (PadPressed(s, VBTN_B) || KeyPressed(VK_ESCAPE) || KeyPressed(VK_BACK)) { g_hidden = false; g_backLatch = true; }
+        if (!g_mouseCam && KeyPressed(VK_LBUTTON)) g_hidden = false;
     }
     if (g_resetAsk) {
         g_resetAskT += dt;
-        const bool yes = PadPressed(s, VBTN_A) || PadPressed(s, VBTN_X) || KeyPressed(VK_SPACE) || KeyPressed(VK_RETURN) || KeyPressed('R');
-        const bool no = PadPressed(s, VBTN_B) || KeyPressed(VK_ESCAPE) || KeyPressed(VK_BACK);
+        const bool yes = PadPressed(s, VBTN_A) || PadPressed(s, VBTN_X) || KeyPressed(VK_SPACE) || KeyPressed(VK_RETURN) || KeyPressed('R') || Clicked(kClickYes);
+        const bool no = PadPressed(s, VBTN_B) || KeyPressed(VK_ESCAPE) || KeyPressed(VK_BACK) || Clicked(kClickNo);
+        int x, y, w;
+        KeysTakeMouse(x, y, w);   // not saved up for afterwards
         if (yes || no || g_resetAskT > 6.0f) {
             if (yes) ResetCamera();
             if (no) g_backLatch = true;
@@ -905,9 +912,10 @@ void Input(float dt) {
         for (int vk = 0; vk < 256; ++vk) g_prevKeys[vk] = KeyHeld(vk);
         return;   // nothing else while it asks (the camera holds still)
     }
-    if (PadPressed(s, VBTN_Y) || KeyPressed('H')) g_hidden = !g_hidden;
-    if (PadPressed(s, VBTN_A) || KeyPressed(VK_SPACE) || KeyPressed(VK_RETURN)) g_capture = true;
-    if ((PadPressed(s, VBTN_X) || KeyPressed('R')) && g_page >= 0) {
+    if (PadPressed(s, VBTN_Y) || KeyPressed('H') || Clicked(kClickHide)) g_hidden = !g_hidden;
+    if (KeyPressed('M')) PhotoSwitchMouse();
+    if (PadPressed(s, VBTN_A) || KeyPressed(VK_SPACE) || KeyPressed(VK_RETURN) || Clicked(kClickPhoto)) g_capture = true;
+    if ((PadPressed(s, VBTN_X) || KeyPressed('R') || Clicked(kClickReset)) && g_page >= 0) {
         g_hidden = false;
         g_resetAsk = true;
         g_resetAskT = 0;
@@ -920,8 +928,8 @@ void Input(float dt) {
     }
     int mdx = 0, mdy = 0, wheel = 0;
     KeysTakeMouse(mdx, mdy, wheel);
-    if (KeyHeld(VK_RBUTTON)) {   // mouse turns the camera while the right button is held; the pointer stays in the middle
-        HWND w = GetForegroundWindow();
+    if ((g_mouseCam && (KeysFront() || g_test.on)) || KeyHeld(VK_RBUTTON)) {   // the pointer stays in the middle
+        HWND w = KeysFront() ? GetForegroundWindow() : nullptr;
         RECT r;
         if (w && GetClientRect(w, &r)) {
             POINT c{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
@@ -930,6 +938,7 @@ void Input(float dt) {
         }
     } else mdx = mdy = 0;
     // zoom: wheel notches, Z / X held (the Zoom row sets it too)
+    if (wheel && PhotoPointer() && MouseTurnRow(wheel / WHEEL_DELTA)) wheel = 0;   // over a row: its value
     float zoom = 0;
     if (KeyHeld('Z')) zoom += 1;
     if (KeyHeld('X')) zoom -= 1;
@@ -1143,6 +1152,29 @@ bool PhotoHidesGameUi() { return g_active && (g_hidden || (g_captureFrame && !g_
 // After leaving, the game gets no input until every button and key is let go and a few frames have passed.
 bool PhotoBlocksInput() { return g_active || g_enterPending || g_releaseFrames > 0; }
 
+bool PhotoPointer() { return g_active && !g_hidden && g_page >= 0 && !g_mouseCam && !KeyHeld(VK_RBUTTON); }
+bool PhotoAsking() { return g_resetAsk; }
+void PhotoSwitchMouse() {
+    g_mouseCam = !g_mouseCam;
+    int x, y, w;
+    KeysTakeMouse(x, y, w);
+    if (g_page >= 0) EngineRunScript(g_mouseCam ? "mtxe_photo_mouse_camera" : "mtxe_photo_mouse_buttons");
+    Log("photo mode: the mouse %s", g_mouseCam ? "moves the camera" : "works the buttons");
+}
+void PhotoClickTab(int i) {
+    if (!g_active || g_resetAsk || g_page < 0) return;
+    const int dir = i == 0 ? (Style() == PromptStyle::Keyboard ? 1 : -1) : i > kPageCount ? 1 : i - 1 - g_page;
+    if (dir) SwitchPage(dir);
+}
+void PhotoClickHelp(int i) {
+    if (!g_active) return;
+    if (g_resetAsk) { g_clicked |= i == 0 ? kClickYes : i == 1 ? kClickNo : 0; return; }
+    const bool keys = Style() == PromptStyle::Keyboard;
+    if (i == 0) SwitchPage(1);
+    else if (keys && i == 4) PhotoSwitchMouse();
+    else g_clicked |= i == 1 ? kClickPhoto : i == 2 ? kClickHide : i == 3 ? kClickReset : 0;
+}
+
 uint32_t PhotoMenuPad() {
     if (g_testRun && g_active) return g_testPad;
     if (!g_active || g_hidden || g_page < 0 || !(KeysFront() || g_test.on)) return 0;
@@ -1155,6 +1187,7 @@ uint32_t PhotoMenuPad() {
     if (PadHeld(s, VBTN_DLEFT) || KeyHeld(VK_LEFT)) m |= 8;
     if (PadHeld(s, VBTN_B) || KeyHeld(VK_ESCAPE) || KeyHeld(VK_BACK)) { if (!g_backLatch) m |= 16; }
     else g_backLatch = false;
+    m |= MouseMenuPad() & 31;
     return m;
 }
 

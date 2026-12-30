@@ -427,6 +427,7 @@ using KeyName_t = const char*(__cdecl*)(int);
 const char* __cdecl KeyNameHook(int code) {
     static const char* const kOwn[4] = {"TAB", "H", "R", "SPACE"};
     if (code >= 28 && code <= 31) return kOwn[code - 28];
+    if (code == 26 && PhotoActive()) return "M";   // (the bike shop's Rotate elsewhere)
     return ((KeyName_t)0x569D50)(code);
 }
 

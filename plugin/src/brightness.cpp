@@ -437,12 +437,14 @@ void ClipQuadX(uint8_t* v, UINT q, float a, float b) {
 // is on its line within two heights of the taller piece; the panel is 420 px tall, so race HUD pieces and the "saved to"
 // note joined it, the group reached over the middle and the panel (or its title and tabs) went to the centre.
 // Layout as in tools\menu_settings.py, 640x480: the panel x 12..283, y 36..245 -> left (-1); the note's line, y 72, right of
-// the panel -> right (1). 2: neither, placed like the HUD.
+// the panel -> right (1), the help bar -> the middle (0). 2: neither, placed like the HUD.
 int PhotoPlace(const UiQuad& r, const D3DVIEWPORT9& vp, bool text) {
     const float k = 640.0f / vp.Width, m = 480.0f / vp.Height;
     const float lo = (r.lo - vp.X) * k, hi = (r.hi - vp.X) * k, y = ((r.top + r.bot) * 0.5f - vp.Y) * m;
     const bool note = text && y >= 62.0f && y <= 82.0f;
     if (note && lo >= 283.0f) return 1;
+    // the help bar's line: with the keys' names it reaches the outer quarter of the screen, and went to the sides in pieces
+    if (text && y >= 425.0f && y <= 455.0f) return 0;
     // up to 330: the panel's right edge piece is wider than its art, and "background blur" ends just past the panel
     if (hi <= (note ? 286.0f : 330.0f) && y >= 34.0f && y <= 250.0f) return -1;
     return 2;
@@ -580,7 +582,7 @@ void Keep43(uint8_t* v, UINT n, const D3DVIEWPORT9& vp, bool hud, uintptr_t tex,
         if (const int place = photo ? PhotoPlace(r, vp, text) : 2; place != 2) {
             for (UINT i = q; i < q + group; ++i) {
                 float& x = *(float*)(v + i * kStride);
-                x = place < 0 ? x0 + (x - x0) * s : x1 - (x1 - x) * s;
+                x = place < 0 ? x0 + (x - x0) * s : place > 0 ? x1 - (x1 - x) * s : squeeze(x);
             }
             continue;
         }

@@ -110,6 +110,16 @@ void DumpMenu(const char* what) {
     if (m) Dump(m, 0, left);
 }
 
+void TestPart(bool help, int n);
+void TestDumpAll() {
+    DumpMenu("do");
+    for (const char* id : {"mtxe_photo_tabs", "helper_text_anchor"}) {
+        int left = 60;
+        Log("menu test: --- %s", id);
+        if (uint8_t* e = Find(Crc(id))) Dump(e, 0, left);
+    }
+}
+
 void Press(uint32_t m);
 bool g_testMouse = false;
 float g_testU = 0, g_testV = 0;
@@ -192,6 +202,11 @@ void TestDoStep() {
     if (k == 'X') DisplaySetSupersampling(std::atoi(arg));
     if (k == 'H') g_cfg.sharpening = std::atoi(arg);
     if (k == 'M') { int x = 0, y = 0; std::sscanf(arg, "%d:%d", &x, &y); KeysTestMove(x, y); }   // M X:Y: the mouse moves
+    if (k == 'w') { g_testMouse = true; std::sscanf(arg, "%f:%f", &g_testU, &g_testV); }            // w U:V: the pointer goes there
+    if (k == 'n') ++g_testL;
+    if (k == 'B' || k == 'T') TestPart(k == 'B', std::atoi(arg));   // B N / T N: the pointer goes to part N of the help bar / the tabs
+    if (k == 'N') PhotoSwitchMouse();
+    if (k == 'i') TestDumpAll();
     if (k == 'F') TestPhotoFly((float)std::atof(arg));
     if (k == '#') g_test.off = std::strtoul(arg, nullptr, 0);
     if (k == '@') g_test.old = std::strtoul(arg, nullptr, 0);
@@ -516,6 +531,24 @@ uint32_t LevelClick(float x, float y) {
     if (on(box("select_circuit_text"), 4)) return track ? 16 : 32;
     return 0;
 }
+// Which part of a row of texts is at x, y (Photo Mode's tabs, the help bar): -1 none.
+int PartAt(const uint8_t* e, float x, float y) {
+    int i = 0;
+    for (const uint8_t* c = e ? Child(e) : nullptr; c && i < 16; c = Next(c), ++i) {
+        Box b = Whole(c);
+        if (!b.ok()) continue;
+        b.x0 -= 3; b.x1 += 3; b.y0 -= 3; b.y1 += 3;
+        if (b.has(x, y)) return i;
+    }
+    return -1;
+}
+int PartAt(const char* id, float x, float y) { return PartAt(Find(Crc(id)), x, y); }
+// The help bar: its background, then the row of texts.
+const uint8_t* HelpRow() {
+    const uint8_t* a = Find(Crc("helper_text_anchor"));
+    const uint8_t* c = a ? Child(a) : nullptr;
+    return c ? Next(c) : nullptr;
+}
 // The menu's items are side by side (Select Rider, Select Bike): left / right go through them.
 bool InARow(const uint8_t* menu) {
     Box a;
@@ -679,6 +712,28 @@ void SteerStep(int dx, bool on) {
 }
 }  // namespace
 float MouseSteer() { return g_steer; }
+
+namespace {
+void TestPart(bool help, int n) {
+    const uint8_t* row = help ? HelpRow() : Find(Crc("mtxe_photo_tabs"));
+    const uint8_t* c = row ? Child(row) : nullptr;
+    for (; c && n > 0; --n) c = Next(c);
+    if (!c) { Log("test: no such part"); return; }
+    const Box b = Whole(c);
+    const float k = g_cfg.uiKeep43 ? std::min(1.0f, 4.0f / 3.0f / Aspect()) : 1.0f, x = (b.x0 + b.x1) / 2;
+    g_testMouse = true;
+    g_testU = help ? 0.5f + (x - 320) / 640 * k : x / 640 * k;
+    g_testV = (b.y0 + b.y1) / 2 / kMenuH;
+}
+}  // namespace
+
+bool MouseTurnRow(int steps) {
+    uint8_t* menu = g_inMenu && g_visible && steps ? Find(Crc("current_menu")) : nullptr;
+    if (!menu || !HitTest(menu, g_x, g_y).option) return false;
+    for (int i = std::abs(steps); i > 0; --i) Press(steps > 0 ? 2 : 8);
+    return true;
+}
+
 // (g_polledAt: a loading screen stops the game's frames with the menu still "open")
 bool MouseInMenu() { return g_inMenu && g_visible && GetTickCount() - g_polledAt < 250; }
 uint32_t MouseMenuPad() { return g_now; }
@@ -718,6 +773,8 @@ void MousePoll() {
     const bool lClick = l != lWas, rClick = r != rWas;
     lWas = l; rWas = r;
     uint8_t* menu = nullptr;
+    const bool pointer = photo && PhotoPointer();
+    if (valid && pointer) menu = Find(Crc("current_menu"));
     if (valid && !photo && (EngineGamePaused() || GameInFrontEnd() || GameInPaddock() || NetMenuOpen())) menu = Find(Crc(MapperOpen() ? "mtxe_mapper_vmenu" : "current_menu"));
     g_inMenu = menu != nullptr;
     SteerStep(dx, g_cfg.mouseSteering && !menu && !photo && (KeysFront() || g_test.on) && !EngineGamePaused() && !GameInFrontEnd() && !GameInPaddock() &&
@@ -739,9 +796,21 @@ void MousePoll() {
     const float a = Aspect();
     if (g_cfg.uiKeep43 && a > 4.0f / 3.0f + 0.01f) x = 320.0f + (g_u - 0.5f) * 640.0f * a / (4.0f / 3.0f);
     const float y = g_v * kMenuH;
+    const float helpX = x;
+    if (pointer && g_cfg.uiKeep43) x = g_u * 640.0f * std::max(1.0f, a / (4.0f / 3.0f));   // Photo Mode's panel is at the picture's left edge, not in the 4:3 middle (brightness.cpp)
+    g_x = x; g_y = y;
     // a new menu slides in first and then selects its remembered item
     static bool pending = false;
     pending |= moved;
+    if (pointer && lClick) {   // its tabs and help bar
+        if (const int i = PartAt("mtxe_photo_tabs", x, y); i >= 0) { PhotoClickTab(i); return; }
+        if (const int i = PartAt(HelpRow(), helpX, y); i >= 0) {
+            if (i == (PromptStyleNow() == 0 ? 5 : 4) && !PhotoAsking()) Press(16); else PhotoClickHelp(i);
+            StepPresses();
+            return;
+        }
+    }
+    if (pointer && PhotoAsking()) { StepPresses(); return; }
     if ((pending || lClick) && g_presses.empty() && GetTickCount() - g_menuSince > 500) {
         pending = false;
         const Hit h = HitTest(menu, x, y);
@@ -759,7 +828,7 @@ void MousePoll() {
     }
     if (lClick && !g_refused && g_presses.empty() && GetTickCount() - g_menuSince > 500)
         if (const uint32_t m = LevelClick(x, y)) Press(m);
-    if (rClick) Press(16);
+    if (rClick && !pointer) Press(16);   // (in Photo Mode it turns the camera)
     static int turned = 0;
     turned += wheel;
     const bool row = std::abs(turned) >= WHEEL_DELTA && InARow(menu);

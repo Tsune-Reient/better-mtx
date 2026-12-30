@@ -254,6 +254,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>Your ride's Speed Blur and Vignette come along, already set up, and can be turned down in the panel</li>
 <li>Photos are saved as PNGs in <b>Pictures\MTX Mototrax Captures</b>, without the menus or the HUD, at the size the game is drawn at (Render Size: Full gives the largest)</li>
 <li>Works with a controller or with the keyboard and mouse</li>
+<li>With the mouse you can point at the settings, the tabs and the bar at the bottom, or press <b>M</b> and it moves the camera instead (<b>M</b> again switches back)</li>
+<li>The free camera has no leash: fly as far from the bike as you like</li>
 </ul>
 
 <img src="docs/images/photo-mode.jpg" width="100%" alt="A photo: the rider stretched out behind the bike in a Superman, the front wheel close to the camera, with motion blur, letterbox and Better MTX logo"><br>
