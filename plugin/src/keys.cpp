@@ -74,6 +74,7 @@ LRESULT CALLBACK GetMsgHook(int code, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 void KeysTestDown(int vk) { Set(vk, true); }
+void KeysTestMove(int dx, int dy) { g_dx += dx; g_dy += dy; }
 void KeysCheck() {
     if (g_test.on && g_test.stuck == 2) return;   // as it was, for comparison
     const bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;   // (the table has the buttons as they act, Windows answers for the real ones)
@@ -125,5 +126,5 @@ bool KeysMouse(POINT& p, unsigned& left, unsigned& right) {
 void KeysMouseRecenter(int x, int y) {
     g_last = {x, y};
     g_lastValid = true;
-    SetCursorPos(x, y);
+    if (!g_test.on) SetCursorPos(x, y);   // (tests run while the user works)
 }

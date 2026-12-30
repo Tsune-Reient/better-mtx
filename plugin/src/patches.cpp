@@ -18,6 +18,7 @@
 
 #include "config.h"
 #include "log.h"
+#include "net_riders.h"
 #include "pads.h"
 #include "audio_hook.h"
 #include "bikecolor.h"
@@ -27,6 +28,8 @@
 #include "units.h"
 #include "mouse.h"
 #include "intro.h"
+#include "ps2_movie.h"
+#include "world_draw.h"
 #include "psp_music.h"
 #include "brightness.h"
 #include "display.h"
@@ -34,6 +37,7 @@
 #include "keys.h"
 #include "konami.h"
 #include "dirt.h"
+#include "rain_lens.h"
 #include "ruts.h"
 #include "test.h"
 #include "photo_mode.h"
@@ -364,7 +368,9 @@ void PadUpdate(uint8_t* self, void* edx, int arg) {
 }
 void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
     PadUpdate(self, edx, arg);
-    if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); EngineSoundTick(); }
+    if (const float m = MouseSteer(); *(int*)(self + 0xC) == 0 && m != 0 && self[0xE0] && !PhotoBlocksInput())   // on top of the stick or the keys
+        self[0x22] = StickByte(std::clamp(self[0x22] / 127.5f - 1.0f + m, -1.0f, 1.0f));
+    if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); EngineSoundTick(); NetRidersTick(); }
 }
 // ---- console button prompts ------------------------------------------------------------------
 // Glyph (as a hex-digit char) for a controller button. Both fonts: 0 Y/Triangle, 1 X/Square, 2 B/Circle,
@@ -421,6 +427,7 @@ using KeyName_t = const char*(__cdecl*)(int);
 const char* __cdecl KeyNameHook(int code) {
     static const char* const kOwn[4] = {"TAB", "H", "R", "SPACE"};
     if (code >= 28 && code <= 31) return kOwn[code - 28];
+    if (code == 26 && PhotoActive()) return "M";   // (the bike shop's Rotate elsewhere)
     return ((KeyName_t)0x569D50)(code);
 }
 
@@ -507,6 +514,21 @@ static void PatchStringPool() {
     Log("string pool enlarged to %u bytes, %u entries", bytes, entries);
 }
 
+// The loading bar builds one RGB triple per scaled pixel in [0x73E9E0, 0x7425E0).
+// At 3840 wide the default 280 pixels become 1680, overwriting the loading screen
+// pointer at 0x742604. Limit only the gradient loop, not the on-screen bar width.
+static __declspec(naked) void LoadingGradientCount() {
+    __asm {
+        mov eax, 0x5FB678   // original conversion: ST(0) -> EDX:EAX
+        call eax
+        cmp eax, 1280
+        jle done
+        mov eax, 1280
+    done:
+        ret
+    }
+}
+
 // Two crashes in the game's script engine, from crash dumps (1.5.1).
 //  * ForEachIn (0x4F4730, table entry 0x65B30C) with a list that doesn't exist reads address 8 (0x4F47FA; Paddock with a save
 //    that refers to content the data doesn't have). Now nothing to go through: the script goes on.
@@ -560,16 +582,20 @@ void ApplyGamePatches() {
     PatchPrompts();
     PatchStringPool();
     PatchScriptCrashes();
+    if (!HookCall(0x5A042B, (void*)&LoadingGradientCount, 0x5FB678))
+        Log("loading bar: unexpected conversion call, gradient limit not applied");
     if (!(g_test.skip & 0x1)) InstallFrameLimiter();
     if (!(g_test.skip & 0x2)) InstallAudioHooks();
     if (!(g_test.skip & 0x4)) InstallBikeColorHook();
     if (!(g_test.skip & 0x8)) InstallTerrainHook();
     if (!(g_test.skip & 0x100)) InstallWater();
-    if (!(g_test.skip & 0x8)) InstallRuts();
+    if (!(g_test.skip & 0x8)) { InstallRuts(); InstallRainLens(); }
+    if (!(g_test.skip & 0x2000)) InstallWorldDraw();
     if (!(g_test.skip & 0x10)) InstallThrottleHook();
     if (!(g_test.skip & 0x20)) InstallUnits();
     if (!(g_test.skip & 0x40)) InstallIntroHook();
     if (!(g_test.skip & 0x80)) InstallPspMusic();
+    if (!(g_test.skip & 0x80)) InstallPs2Movies();
     if (!(g_test.skip & 0x100)) InstallBrightness();
     if (!(g_test.skip & 0x200)) InstallDisplayMode();
     if (!(g_test.skip & 0x400)) InstallCamera();        // photo mode's free camera, Field of View, more ride cameras

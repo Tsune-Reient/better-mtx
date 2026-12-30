@@ -8,6 +8,7 @@ void KeysInstall(HWND gameWindow);   // once the game window exists (any thread)
 bool KeyHeld(int vk);                // false while another program is in front
 bool KeysFront();                    // the game is the program in front (clears the table when it isn't)
 void KeysTestDown(int vk);           // background test: as if its release had been missed
+void KeysTestMove(int dx, int dy);   // background test: the mouse moved
 void KeysCheck();                    // forgets the keys that count as held but aren't (asks Windows: not every frame)
 bool KeyDown(int vk);                // the table alone: after KeysFront(), for loops over all keys
 // Mouse movement in screen pixels and wheel clicks (120 per notch) since the last call (game thread).

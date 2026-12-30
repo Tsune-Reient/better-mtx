@@ -33,6 +33,7 @@
 #include "settings_block.h"
 #include "../src/config.h"   // the plugin's own settings code: Setup writes the same file the game reads
 #include "../src/names.h"
+#include "../src/pad_backup.h"
 
 // The settings code logs through the plugin's Log(); Setup reports results itself.
 void Log(const char*, ...) {}
@@ -47,8 +48,14 @@ const char* kQbBright = "8c764866158f01276da1d28f9828df5565d69a54e9ec64ef42944a4
 const char* kQbFull = "b8a1474b9b131625a53a5c6ca2963b0f527c80322af090b4c4eb1580002d0d44";     // + brightness sliders (1.1)
 // The retail 2004 data (compressed archive; the v0.1 community data above is a rebuilt copy).
 const char* kQbRetail = "a4b258867eb4ff6950d3b3a4156388c519828996e0ba7a795370cfca6e15c189";
-const char* kQbRetailFull = "1b40868670db33e5fc5b7e6b6c0a386a6961933daf137612a77afddb908cd009";   // retail + all (1.6: Units, Trigger Calibration, the logo)
-const char* kQbFull2 = "da05fbddcad31de32238b4abe232f5d34c2a161c309f16215465c61664640477";    // + Better MTX settings page (1.6: Units, Trigger Calibration, the logo)
+const char* kQbRetailFull = "e3cca16c6a717e8a316151dc27128f45ce106a5086d8156fed8fe6de8966d1e7";   // retail + all (1.7: Steering > Mouse; 1.6: Units, Trigger Calibration, the logo)
+const char* kQbFull2 = "3d6d2c29b0d9b959bba309220de36d369423b5b8f398872b177d19a2d0d3ee20";    // + Better MTX settings page (1.7: Steering > Mouse; 1.6: Units, Trigger Calibration, the logo)
+// 1.7 test builds: before Steering > Mouse, and the team's 1.7.0-pre1 (without Supersampling and Sharpening)
+const char* const kQb17Tests[] = {"42a4ab92245cfbd16784ede71bd4b4c0333d3e122be55bf61760fb426f86a34d", "7cb2b8286a7002ed8b92a584862a4d0bd7a68d7a7fc20c2a7c222460bd57148c",
+                                  "51d3b1f8a8784992dfff2b005d059651255ea5a4aa8ff1378ea7170f6b8fa081", "058c883817e8700d19cc3fb4410af65db18a27264c9d107d38fbfc31d950b672"};
+// 1.6.0 results (uninstall knows them as ours; install updates the page)
+const char* kQbFull2V160 = "da05fbddcad31de32238b4abe232f5d34c2a161c309f16215465c61664640477";
+const char* kQbRetailFullV160 = "1b40868670db33e5fc5b7e6b6c0a386a6961933daf137612a77afddb908cd009";
 // 1.5.0 / 1.5.1 results (uninstall knows them as ours; install updates the page)
 const char* kQbFull2V150 = "b48d99760acd285e04745e44cb5f7d06c10d50905a6f85442db456cf192a0caf";
 const char* kQbRetailFullV150 = "3df85d606797eedf41da7bec2e05b16002a38b505e7566342ae34dcdd51a2be9";
@@ -408,7 +415,7 @@ Bytes Lzss(const uint8_t* src, size_t n, size_t outSize) {
     std::vector<uint8_t> ring(N, 0);
     int r = N - F;
     Bytes out;
-    out.reserve(outSize);
+    out.reserve(std::min(outSize, n * 9 + 18));   // two bytes give 18 at most, whatever size the file claims
     size_t i = 0;
     unsigned flags = 0;
     while (out.size() < outSize && i < n) {
@@ -445,11 +452,11 @@ bool ParsePre(const Bytes& b, uint16_t& ver, std::vector<PreEntry>& es) {
         uint32_t nlen = *(uint32_t*)&b[off + 8];
         e.crc = *(uint32_t*)&b[off + 12];
         off += 16;
-        if (off + nlen > b.size()) return false;
+        if (nlen > b.size() - off) return false;   // (not off + nlen: that can go round past 4 GB)
         e.name.assign((const char*)&b[off], strnlen((const char*)&b[off], nlen));
         off += nlen;
         uint32_t stored = e.csize ? e.csize : e.size;
-        if (off + stored > b.size()) return false;
+        if (stored > b.size() - off) return false;
         e.raw.assign(b.begin() + off, b.begin() + off + stored);
         off += (stored + 3) & ~3u;
         es.push_back(std::move(e));
@@ -572,6 +579,51 @@ bool HasSettingsPage(const Bytes& qb) {
            std::search(qb.begin(), qb.end(), kSettingsItemOld2, kSettingsItemOld2 + sizeof kSettingsItemOld2) != qb.end();
 }
 
+// An older version's pages in a script that comes without its original: MTX PRO ships its data with 1.6's in it (2026-12-29). They are one block from the
+// first of our lists to the names at the file's end; this version's take its place. Only when every script in it is ours: else nothing is touched.
+bool ReplaceSettingsPage(Bytes& qb) {
+    constexpr size_t kHead = 12;   // the first list's name, the same in every version
+    auto a = std::search(qb.begin(), qb.end(), kSettingsDefs, kSettingsDefs + kHead);
+    if (a == qb.end() || std::search(a + 1, qb.end(), kSettingsDefs, kSettingsDefs + kHead) != qb.end()) return false;
+    const size_t from = (size_t)(a - qb.begin());
+    std::vector<uint32_t> scripts;
+    size_t i = from;
+    while (i < qb.size() && qb[i] != 0x2B) {   // token by token up to the names
+        const uint8_t t = qb[i];
+        size_t len = 1;
+        if (t == 0x02 || t == 0x16 || t == 0x17 || t == 0x1A) len = 5;
+        else if (t == 0x1B || t == 0x1C) { if (i + 5 > qb.size()) return false; len = 5 + (size_t)*(const uint32_t*)&qb[i + 1]; }
+        else if (t == 0x1E) len = 13;
+        else if (t == 0x1F) len = 9;
+        else if (t == 0x47 || t == 0x48 || t == 0x49) len = 3;
+        else if (t == 0x00 || t == 0x2E || t == 0x40 || t == 0x41 || t > 0x49) return false;   // nothing our pages have
+        if (len > qb.size() - i) return false;
+        if (t == 0x23) { if (i + 6 > qb.size() || qb[i + 1] != 0x16) return false; scripts.push_back(*(const uint32_t*)&qb[i + 2]); }
+        i += len;
+    }
+    const size_t to = i;
+    std::map<uint32_t, std::string> names;
+    while (i + 6 <= qb.size() && qb[i] == 0x2B) {
+        const size_t end = (size_t)(std::find(qb.begin() + i + 5, qb.end(), 0) - qb.begin());
+        if (end >= qb.size()) return false;
+        names[*(const uint32_t*)&qb[i + 1]] = std::string((const char*)&qb[i + 5], end - (i + 5));
+        i = end + 1;
+    }
+    if (i + 1 != qb.size() || qb[i] != 0 || scripts.empty()) return false;
+    for (uint32_t s : scripts) if (auto n = names.find(s); n == names.end() || n->second.rfind("mtxe_", 0) != 0) return false;
+    Bytes out(qb.begin(), qb.begin() + from);
+    out.insert(out.end(), kSettingsDefs, kSettingsDefs + sizeof kSettingsDefs);
+    out.insert(out.end(), qb.begin() + to, qb.end() - 1);
+    for (size_t k = 0; k + 6 <= sizeof kSettingsNames;) {   // the names it doesn't have yet
+        const size_t len = 5 + std::strlen((const char*)kSettingsNames + k + 5) + 1;
+        if (!names.count(*(const uint32_t*)(kSettingsNames + k + 1))) out.insert(out.end(), kSettingsNames + k, kSettingsNames + k + len);
+        k += len;
+    }
+    out.push_back(0);
+    qb.swap(out);
+    return true;
+}
+
 bool EndsWith(const std::string& name, const char* tail) {
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)tolower(c); });
@@ -650,6 +702,24 @@ void WriteMenuLogo(const std::string& game) {
 
 bool IsOurQb(const std::string& path, const std::string& hash);
 
+// ReplaceSettingsPage on a whole qb.pre.
+bool ReplacePageIn(Bytes& pre) {
+    uint16_t ver;
+    std::vector<PreEntry> es;
+    if (!ParsePre(pre, ver, es)) return false;
+    int done = 0;
+    for (auto& e : es) {
+        if (!EndsWith(e.name, "\\motoxmenusmain.qb")) continue;
+        Bytes data = e.csize ? Lzss(e.raw.data(), e.raw.size(), e.size) : e.raw;
+        if (std::search(data.begin(), data.end(), kSettingsItem, kSettingsItem + sizeof kSettingsItem) == data.end() || !ReplaceSettingsPage(data)) return false;
+        e.raw = data; e.size = (uint32_t)data.size(); e.csize = 0;
+        ++done;
+    }
+    if (done != 1) return false;
+    pre = BuildPre(ver, es);
+    return true;
+}
+
 // Updating patches the original again, so what another mod put into qb.pre after our install would go: take over the
 // files it changed or added (textures, bikes, riders...). Not the few we patch ourselves: those are ours in the player's file.
 int KeepModFiles(const Bytes& cur, Bytes& orig) {
@@ -689,12 +759,18 @@ void PatchQb(const std::string& game) {
     int modFiles = 0;   // the original then becomes the original with the mod
     if (HasOldSettingsPage(b)) {   // update the page: patch the original again (the backup stays as it is)
         Bytes orig;
-        if (!ReadFileAll(path + ".mtxe-backup", orig) || HasSettingsPage(orig)) {
-            Say("  qb.pre: has an older settings page and no original backup; run uninstall, then install");
-            return;
+        const bool backup = ReadFileAll(path + ".mtxe-backup", orig);
+        if (!backup) orig = b;
+        if (!backup || HasOldSettingsPage(orig)) {   // no original: the pages came with the data (MTX PRO)
+            if (!ReplacePageIn(orig)) {
+                Say("  qb.pre: has an older settings page and no original backup; run uninstall, then install");
+                return;
+            }
+            if (!backup && !Backup(path, b)) return;   // uninstall goes back to the file as it came
+            Say("  qb.pre: came with an older " BMTX_NAME " in it (as MTX PRO's does), its pages replaced");
         }
         b.swap(orig);
-        if (!IsOurQb(path, h)) {   // changed since we patched it: another mod
+        if (backup && !IsOurQb(path, h)) {   // changed since we patched it: another mod
             const std::string copy = path + ".before-update";
             if (!WriteFileAll(copy, orig)) { Fail("could not write %s: %s", copy.c_str(), ErrText(g_lastErr).c_str()); return; }
             modFiles = KeepModFiles(orig, b);
@@ -811,10 +887,11 @@ bool IsOurQb(const std::string& path, const std::string& hc) {
     const std::string mk = ReadMarker(path);
     Bytes pm;
     if (ReadFileAll(PspMarker(path), pm) && std::string(pm.begin(), pm.end()) == hc) return true;
+    for (const char* t : kQb17Tests) if (hc == t) return true;
     return hc == kQbBright || hc == kQbFull || hc == kQbFull2 || hc == kQbRetailFull || hc == kQbFull2Old ||
            hc == kQbRetailFullOld || hc == kQbFull2V12 || hc == kQbRetailFullV12 || hc == kQbFull2V13 || hc == kQbRetailFullV13 ||
            hc == kQbFull2V14 || hc == kQbRetailFullV14 || hc == kQbFull2V141 || hc == kQbRetailFullV141 ||
-           hc == kQbFull2V150 || hc == kQbRetailFullV150 || hc == kQbFull2V150t || hc == kQbRetailFullV150t || hc == kQbFull2V150t2 || hc == kQbRetailFullV150t2 || hc == kQbFull2V150t3 || hc == kQbRetailFullV150t3 || (!mk.empty() && hc == mk);
+           hc == kQbFull2V160 || hc == kQbRetailFullV160 || hc == kQbFull2V150 || hc == kQbRetailFullV150 || hc == kQbFull2V150t || hc == kQbRetailFullV150t || hc == kQbFull2V150t2 || hc == kQbRetailFullV150t2 || hc == kQbFull2V150t3 || hc == kQbRetailFullV150t3 || (!mk.empty() && hc == mk);
 }
 
 void Restore(const std::string& path, const char* label, bool isExe) {
@@ -859,34 +936,21 @@ std::vector<std::string> DataDirs(const std::string& game) {
     return d;
 }
 
-const char* kPadGuidPrefix = "4D545845-5041-4431-8001-4D545845";   // the plugin's virtual pads
-
 // Runs as the player (never in the elevated child), so HKCU and %LOCALAPPDATA% are the player's own.
 void RestoreRegistry(const std::string& game) {
     std::string file;
     for (auto& d : DataDirs(game))
         for (const char* name : {BMTX_FILE, BMTX_OLD_FILE})
-            if (file.empty() && Exists(d + "\\" + name + ".regbackup.txt")) file = d + "\\" + name + ".regbackup.txt";
+            if (const std::string p = d + "\\" + name + ".regbackup.txt"; Exists(p)) {
+                if (BackupHasOurPads(p)) DeleteFileA(p.c_str());   // made of another copy's values, not the player's
+                else if (file.empty()) file = p;
+            }
     HKEY k;
     if (RegOpenKeyExA(HKEY_CURRENT_USER, kSettingsKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
-    if (file.empty()) {
-        // No backup: only undo the pad assignments if they still point at the plugin's virtual pads.
-        int cleared = 0;
-        for (const char* name : {"pad0", "pad1"}) {
-            char v[128] = {};
-            DWORD sz = sizeof v - 1, type = 0;
-            if (RegQueryValueExA(k, name, nullptr, &type, (BYTE*)v, &sz) == ERROR_SUCCESS && type == REG_SZ &&
-                !_strnicmp(v, kPadGuidPrefix, std::strlen(kPadGuidPrefix))) {
-                RegDeleteValueA(k, name);
-                ++cleared;
-            }
-        }
-        RegCloseKey(k);
-        if (cleared) Say("  controller assignment cleared (run Config.exe to pick your controller again)");
-        return;
-    }
+    // No backup: what is there is only undone if it is the plugin's (it writes all of it at every start).
+    if (file.empty() && !RegistryHasOurPads(k)) { RegCloseKey(k); return; }
     std::map<std::string, std::string> vals;
-    if (FILE* f = std::fopen(file.c_str(), "r")) {
+    if (FILE* f = file.empty() ? nullptr : std::fopen(file.c_str(), "r")) {
         char line[256];
         while (std::fgets(line, sizeof line, f)) {
             std::string s = line;
@@ -917,6 +981,11 @@ void RestoreRegistry(const std::string& game) {
         }
     }
     RegCloseKey(k);
+    if (file.empty()) {
+        if (ok) Say("  controller assignment cleared (run Config.exe to pick your controller again)");
+        else Fail("could not clear the controller assignment");
+        return;
+    }
     if (!ok) { Fail("could not restore all controller settings (backup kept: %s)", file.c_str()); return; }
     DeleteFileA(file.c_str());
     Say("  original controller settings restored");

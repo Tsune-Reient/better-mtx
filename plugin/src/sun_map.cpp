@@ -203,7 +203,15 @@ bool SunMapDraw(IDirect3DDevice9* d, const CamView& cv, const float toSun[3], Su
     const uint8_t* sk = *(const uint8_t* const*)0x6D2C28;
     const uint32_t level = sk ? *(const uint32_t*)(sk + 0x408) : 0;
     bool same = level == g_level && toSun[0] * g_axes[2][0] + toSun[1] * g_axes[2][1] + toSun[2] * g_axes[2][2] > 0.99995f;
-    for (int i = 0; i < 6; ++i) { WorldScene s; const void* id; WorldSceneAt(i, s, id); same = same && id == g_world[i]; g_world[i] = id; }
+    if (g_test.on && !same) Log("sun map: begun again: level %08X was %08X, sun %.4f", level, g_level, toSun[0] * g_axes[2][0] + toSun[1] * g_axes[2][1] + toSun[2] * g_axes[2][2]);
+    for (int i = 0; i < 6; ++i) {
+        WorldScene s;
+        const void* id;
+        WorldSceneAt(i, s, id);
+        if (g_test.on && id != g_world[i]) Log("sun map: scene %d is %p, was %p", i, id, g_world[i]);
+        same = same && id == g_world[i];
+        g_world[i] = id;
+    }
     if (!same) {
         g_level = level;
         for (Set& s : g_set) { s.shown = -1; s.busy = false; s.scene = s.mesh = 0; }

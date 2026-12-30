@@ -37,6 +37,7 @@
 #include "brightness.h"
 #include "config.h"
 #include "log.h"
+#include "net_riders.h"
 #include "photo_fx.h"
 #include "lighting.h"
 #include "dirt.h"
@@ -105,9 +106,18 @@ bool g_overrideOn = false;
 uint8_t* g_savedCam = nullptr;
 uint8_t g_saved[0x70];   // +0x40 .. +0xAF
 bool g_restorePending = false;
+bool g_overrideUndo = false;   // the game isn't paused (photo mode in a network game): it gets its own camera back after every picture, as with MotionApply
+
+void OverrideUndo() {
+    if (!g_overrideUndo) return;
+    g_overrideUndo = false;
+    if (g_savedCam && g_savedCam == ViewCamera()) std::memcpy(g_savedCam + 0x40, g_saved, sizeof g_saved);
+    g_savedCam = nullptr;
+}
 
 void ApplyOverride() {
     uint8_t* cam = ViewCamera();
+    OverrideUndo();
     if (g_restorePending) {
         g_restorePending = false;
         if (g_savedCam && g_savedCam == cam) std::memcpy(cam + 0x40, g_saved, sizeof g_saved);
@@ -118,6 +128,7 @@ void ApplyOverride() {
         g_savedCam = cam;
         std::memcpy(g_saved, cam + 0x40, sizeof g_saved);
     }
+    g_overrideUndo = PhotoActive() && !PhotoFrozen();
     PoseToCamera(g_override, cam);
 }
 
@@ -167,7 +178,7 @@ void MotionApply() {
     if (g_overrideOn || PhotoActive() || (!CameraMotionOn() && !g_arms)) { m = {}; return; }
     uint8_t* cam = ViewCamera();
     uint8_t* skate = *(uint8_t**)0x6D2C28;
-    uint8_t* sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+    uint8_t* sk = skate ? PlayerRider() : nullptr;
     if (!cam || !sk || GameInFrontEnd() || (!paused && !PlayerRiding())) { m = {}; return; }
     const int index = CameraRideIndex();
     const bool head = index == 0;
@@ -253,7 +264,7 @@ bool g_onBike = false;
 void LookOnBike() {
     uint8_t* cam = ViewCamera();
     uint8_t* skate = *(uint8_t**)0x6D2C28;
-    uint8_t* sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+    uint8_t* sk = skate ? PlayerRider() : nullptr;
     static int off = 0;
     if (!cam || !sk) { g_onBike = false; return; }
     const float *p = (const float*)(sk + 0x40), *row = (const float*)(sk + 0x60), *c = (const float*)(cam + 0x50);
@@ -314,13 +325,17 @@ void TestSmooth() {
     }
 }
 
+CamView g_drawn;
+bool g_drawnOk = false;
 void __cdecl FrameSetupHook() {   // 0x59C48B: world render starts
     g_worldAt = GetTickCount64();
     SurfaceFrame();
     if (g_test.on && g_test.cost) LightingCostFrame();
     LookOnBike();
+    PhotoFollow();
     ApplyOverride();
     MotionApply();
+    g_drawnOk = CameraView(g_drawn);
     if (g_test.on) TestSmooth();
     ((void(__cdecl*)())0x5BEE80)();
     auto* dev = *(IDirect3DDevice9**)0x79CC4C;
@@ -333,7 +348,7 @@ void __cdecl FrameSetupHook() {   // 0x59C48B: world render starts
         PhotoFxDepthBegin(dev);   // Speed Blur, Realistic Lighting: readable depth, and the world drawn into a texture
         PhotoFxSceneBegin(dev);
         RiderMaskWorldBegin(dev);   // the riders' draws mark the stencil (kept sharp)
-    } else if (PhotoFxSmoothEdges() || GameExposure() != 1.0f) {
+    } else if (PhotoFxSmoothEdges() || GameExposure() != 1.0f || GameContrast() > 0) {
         PhotoFxSceneBegin(dev);   // Smooth Edges / Game Brightness only: the world into a texture, FXAA on the way back (SceneEnd)
     }
 }
@@ -484,7 +499,7 @@ void CameraBasis(const CamPose& p, float fwd[3], float right[3]) {
 
 bool CameraRiderPos(float out[3]) {
     uint8_t* skate = *(uint8_t**)0x6D2C28;
-    uint8_t* sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+    uint8_t* sk = skate ? PlayerRider() : nullptr;
     if (!sk) return false;
     const float* p = (const float*)(sk + 0x40);   // composite object position
     if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return false;
@@ -551,10 +566,68 @@ static bool Readable(const void* p, size_t n) {
     if (!p || !VirtualQuery(p, &m, sizeof m) || m.State != MEM_COMMIT || (m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
     return (const uint8_t*)p + n <= (const uint8_t*)m.BaseAddress + m.RegionSize;
 }
+// Windows is asked only four times a second for each bike: every look at the riders asked three times, and in a race with eight of them that took 3.5 ms
+// a frame (2026-12-29). Game thread only.
+static bool StillThere(uint8_t* bike, uint8_t* rider) {   // a bike that went in between: only it is passed over, not those behind it
+    __try {
+        return *(volatile uint32_t*)bike == 0x61D240 && *(uint8_t* volatile*)(bike + 0x170) == rider && std::isfinite(*(volatile float*)(rider + 0x40) + *(volatile float*)(rider + 0x48));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 static uint8_t* ListedRider(uint8_t* bike) {
-    if (!Readable(bike, 0x174) || *(uint32_t*)bike != 0x61D240) return nullptr;
+    struct Known { uint8_t *bike, *rider; DWORD at; bool ok; };
+    static Known known[16] = {};
+    static int next = 0;
+    if (!bike) return nullptr;
+    const DWORD now = GetTickCount();
+    Known* k = nullptr;
+    for (Known& q : known) if (q.bike == bike) { k = &q; break; }
+    if (k && now - k->at < (k->ok ? 250u : 50u) && !TestOld(kOldRiders)) {   // (a "no" not so long: a new bike)
+        if (!k->ok) return nullptr;
+        if (StillThere(bike, k->rider)) return k->rider;
+    }
+    if (!k) { k = &known[next]; next = (next + 1) % 16; }
+    *k = {bike, nullptr, now, false};
+    if (!Readable(bike, 0xA2C) || *(uint32_t*)bike != 0x61D240) return nullptr;
     uint8_t* r = *(uint8_t**)(bike + 0x170);
-    return Readable(r, 0x4C) ? r : nullptr;
+    if (!Readable(r, 0x4C)) return nullptr;
+    k->rider = r;
+    k->ok = true;
+    return r;
+}
+
+// Everybody but player 1: from the race's list, in a network game from the game's own list of riders ([0x6D2C28]+0xAC: rider +4, next +0xC), because the
+// host's race doesn't know the others while they are in the lobby (2026-12-29). A rider ridden elsewhere has its bike at [[rider+0x348]+0x23C].
+int CameraOtherRiders(ListedBike* out, int max) {
+    int n = 0;
+    __try {
+        uint8_t* skate = *(uint8_t**)0x6D2C28;
+        uint8_t* sk = skate ? PlayerRider() : nullptr;
+        if (!sk) return 0;
+        if (NetGame()) {
+            uint8_t* node = *(uint8_t**)(skate + 0xAC);
+            for (int i = 0; node && i < 16 && n < max; ++i, node = *(uint8_t**)(node + 0xC)) {
+                uint8_t* r = *(uint8_t**)(node + 4);
+                if (r == (uint8_t*)-1) break;
+                if (!r || r == sk || *(uint32_t*)r != 0x61E720) continue;
+                uint8_t* part = *(uint8_t**)(r + (r[0x288] ? 0x34C : 0x348));
+                uint8_t* b = part ? *(uint8_t**)(part + (r[0x288] ? 0x558 : 0x23C)) : nullptr;
+                if (b && ListedRider(b) == r) out[n++] = {b, r};
+            }
+            return n;
+        }
+        uint8_t* rm = *(uint8_t**)(skate + 0x4B0);
+        const int cnt = rm ? *(int*)(rm + 0xC) : 0;
+        if (cnt < 2 || cnt > 16) return 0;
+        for (int i = 0; i < cnt && n < max; ++i) {
+            uint8_t* b = *(uint8_t**)(rm + 0x2C + 4 * i);
+            uint8_t* r = ListedRider(b);
+            if (r && r != sk) out[n++] = {b, r};
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return n;
 }
 
 int CameraRiderObjects(void** out, int max) {
@@ -563,16 +636,12 @@ int CameraRiderObjects(void** out, int max) {
     int n = 0;
     __try {
         uint8_t* skate = *(uint8_t**)0x6D2C28;
-        uint8_t* sk = *(uint8_t**)(skate + 0x4D8);
+        uint8_t* sk = PlayerRider();
         if (!sk) return 0;
         out[n++] = sk;
-        uint8_t* rm = *(uint8_t**)(skate + 0x4B0);
-        const int cnt = rm ? *(int*)(rm + 0xC) : 0;
-        if (cnt < 2 || cnt > 16) return n;
-        for (int i = 0; i < cnt && n < max; ++i) {
-            uint8_t* r = ListedRider(*(uint8_t**)(rm + 0x2C + 4 * i));
-            if (r && r != sk) out[n++] = r;
-        }
+        ListedBike o[16];
+        const int cnt = CameraOtherRiders(o, 16);
+        for (int i = 0; i < cnt && n < max; ++i) out[n++] = o[i].rider;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     return n;
@@ -581,15 +650,11 @@ int CameraRiderObjects(void** out, int max) {
 int CameraOthers(OtherRider* out, int max) {
     int n = 0;
     __try {
-        uint8_t* skate = *(uint8_t**)0x6D2C28;
-        uint8_t* sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
-        uint8_t* rm = sk ? *(uint8_t**)(skate + 0x4B0) : nullptr;
-        const int cnt = rm ? *(int*)(rm + 0xC) : 0;
-        if (cnt < 2 || cnt > 16) return 0;
+        ListedBike o[16];
+        const int cnt = CameraOtherRiders(o, 16);
         for (int i = 0; i < cnt && n < max; ++i) {
-            uint8_t* b = *(uint8_t**)(rm + 0x2C + 4 * i);
-            uint8_t* r = ListedRider(b);
-            if (!r || r == sk || !Readable(b, 0xA2C)) continue;
+            uint8_t *b = o[i].bike, *r = o[i].rider;
+            if (uint8_t* own = NetBikeOf(r)) b = own;   // ridden elsewhere: nothing is known of its wheels but what net_riders.cpp finds out
             const float* p = (const float*)(r + 0x40);
             if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
             const uint8_t* w = b + 0x174;   // the rear wheel (terrain.cpp)
@@ -609,14 +674,10 @@ int CameraRiderPositions(float (*out)[3], int max) {
     out[0][0] = me[0]; out[0][1] = me[1]; out[0][2] = me[2];
     int n = 1;
     __try {
-        uint8_t* skate = *(uint8_t**)0x6D2C28;
-        uint8_t* sk = *(uint8_t**)(skate + 0x4D8);
-        uint8_t* rm = *(uint8_t**)(skate + 0x4B0);
-        const int cnt = rm ? *(int*)(rm + 0xC) : 0;
-        if (cnt < 2 || cnt > 16) return n;
+        ListedBike o[16];
+        const int cnt = CameraOtherRiders(o, 16);
         for (int i = 0; i < cnt && n < max; ++i) {
-            uint8_t* r = ListedRider(*(uint8_t**)(rm + 0x2C + 4 * i));
-            if (!r || r == sk) continue;
+            uint8_t* r = o[i].rider;
             const float* p = (const float*)(r + 0x40);
             if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
             out[n][0] = p[0]; out[n][1] = p[1]; out[n][2] = p[2];
@@ -637,7 +698,7 @@ void CameraRiderMask(const CamView& cv, float aspect, RiderMask& m) {
     const float tanY = cv.tanX / std::max(aspect, 0.1f);
     __try {
         uint8_t* skate = *(uint8_t**)0x6D2C28;
-        uint8_t* sk = *(uint8_t**)(skate + 0x4D8);
+        uint8_t* sk = PlayerRider();
         uint8_t* bp = PlayerBike(sk);
         const bool air = bp ? *(int*)(bp + 0xA28) > 0 : MsSinceAirborne() < 300;
         // The cut: a plane 3 in above the bike's origin (its wheels' ground), fading in over 5 in, so the ground
@@ -676,16 +737,12 @@ void CameraRiderMask(const CamView& cv, float aspect, RiderMask& m) {
             const float cut[3] = {me[0] + u[0] * 3.0f - cv.pos[0], me[1] + u[1] * 3.0f - cv.pos[1], me[2] + u[2] * 3.0f - cv.pos[2]};
             m.ground[3] = -(u[0] * cut[0] + u[1] * cut[1] + u[2] * cut[2]);
         }
-        uint8_t* rm = *(uint8_t**)(skate + 0x4B0);
-        const int n = rm ? *(int*)(rm + 0xC) : 0;
-        if (n < 2 || n > 16) return;
+        ListedBike o[16];
+        const int n = CameraOtherRiders(o, 16);
         struct Cand { float pos[3], dist; } cand[16];
         int k = 0;
         for (int i = 0; i < n; ++i) {
-            uint8_t* b = *(uint8_t**)(rm + 0x2C + 4 * i);
-            if (b == bp) continue;
-            uint8_t* r = ListedRider(b);
-            if (!r || r == sk) continue;
+            uint8_t* r = o[i].rider;
             const float* p = (const float*)(r + 0x40);
             if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
             const float dx = p[0] - me[0], dy = p[1] - me[1], dz = p[2] - me[2];
@@ -737,6 +794,8 @@ bool CameraView(CamView& out) {
     return std::isfinite(out.tanX) && out.tanX > 0;
 }
 
+bool CameraDrawn(CamView& out) { out = g_drawn; return g_drawnOk; }
+
 int CameraRideIndex() {
     void* obj = ((void*(__stdcall*)(uint32_t))0x420160)(0x967C138C);   // skatercam0
     if (!obj) return -1;
@@ -751,7 +810,7 @@ void CameraSetRideIndex(int idx) {
     if (comp) ((void(__thiscall*)(void*, int))0x4C4B90)(comp, idx);
 }
 
-void CameraFrameDone() { MotionUndo(); }
+void CameraFrameDone() { MotionUndo(); OverrideUndo(); }
 
 double CameraGameClock() { return g_gameClock; }
 

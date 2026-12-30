@@ -52,6 +52,7 @@ def texts(*labels): return [l for l in labels]
 
 OPTION_LISTS = {
     'mtxe_arr_off_on': ['Off', 'On'],
+    'mtxe_arr_fps': ['24', '30', '60'],
     'mtxe_arr_units': ['Imperial', 'Metric'],
     'mtxe_arr_lighting': ['Classic', 'Better'],
     'mtxe_arr_blur': ['Off'] + [str(v) for v in range(1, 11)],               # 11 (10 = 1.5's look)
@@ -59,6 +60,7 @@ OPTION_LISTS = {
     'mtxe_arr_trig_full': [str(v) for v in range(50, 101, 5)],               # 11
     'mtxe_arr_trig_now': [str(v) for v in range(0, 101, 5)],                 # 21
     'mtxe_arr_vignette': ['Off', 'Sides', 'Top', 'Both'],
+    'mtxe_arr_super': ['Off', '2x', '3x', '4x'],
     'mtxe_arr_window': ['Windowed', 'Borderless', 'Fullscreen'],
     'mtxe_arr_winsize': ['Fit Screen', '720p', '900p', '1080p', '1440p', '2160p', 'Custom'],
     'mtxe_arr_render': ['Window', 'Full'],
@@ -69,7 +71,7 @@ OPTION_LISTS = {
     'mtxe_arr_deadzone': [str(v) for v in range(0, 31, 2)],                  # 16
     'mtxe_arr_trigger': [str(v) for v in range(5, 51, 5)],                   # 10
     'mtxe_arr_color': ['Yellow', 'Orange', 'Red', 'Pink', 'Purple', 'Blue', 'Cyan', 'Green', 'White', 'Custom'],
-    'mtxe_arr_steering': ['Stick', 'Gyro'],
+    'mtxe_arr_steering': ['Stick', 'Gyro', 'Mouse'],
     'mtxe_arr_gyro_sens': [str(v) for v in range(1, 11)],                    # 10 (1 = 60 deg full lock .. 10 = 15)
     'mtxe_arr_fov': ['-10', '-5', 'Original'] + ['+%d' % v for v in range(5, 31, 5)],   # 9 (degrees added)
 }
@@ -98,7 +100,7 @@ def option_item(idx, text, opt, arr):
     o += kv('pad_right_script', N('motox_array_option_update')) + EOL
     o += N('has_hmenu') + EOL
     o += kv('option_array', N(arr)) + EOL
-    if len(OPTION_LISTS[arr]) > 4 and arr != 'mtxe_arr_color':
+    if (len(OPTION_LISTS[arr]) > 4 and arr != 'mtxe_arr_color') or arr == 'mtxe_arr_super':   # (not from Off straight to 4x)
         o += N('option_no_wrap') + EOL
     o += kv('option_read_script', N('MTXE_GetOption')) + EOL
     o += kv('option_write_script', N('MTXE_SetOption')) + EOL
@@ -194,6 +196,9 @@ PAGES = [
         option_item(2, 'Surface Detail', 'surface_detail', 'mtxe_arr_off_on'),
         option_item(3, 'Sun Rays', 'sun_rays', 'mtxe_arr_off_on'),
         option_item(4, 'Ground Fog', 'ground_fog', 'mtxe_arr_off_on'),   # user 2026-12-27: "volumetric fog" (fog.cpp)
+        option_item(5, 'Contrast', 'contrast', 'mtxe_arr_blur'),         # user 2026-12-29; Classic and Better (brightness.cpp)
+        option_item(6, 'Supersampling', 'supersampling', 'mtxe_arr_super'),   # Tsune-Reient's, pull request #2 (display.cpp, sharpen.cpp);
+        option_item(7, 'Sharpening', 'sharpening', 'mtxe_arr_pct100'),        # rows 6 and 7: mtxe_refresh_picture
     ]),
     # the graphics extras, a page of their own since 1.6 (they didn't fit under Advanced)
     ('effects', 'Effects', False, [
@@ -202,6 +207,7 @@ PAGES = [
         option_item(3, 'Soft Shadows', 'soft_shadows', 'mtxe_arr_off_on'),
         option_item(4, 'Smooth Edges', 'smooth_edges', 'mtxe_arr_off_on'),
         option_item(5, 'Vignette', 'vignette', 'mtxe_arr_vignette'),
+        option_item(6, 'Frame Rate', 'frame_rate', 'mtxe_arr_fps'),   # user 2026-12-29: 24 / 30 / 60, 'making it look cinematic' (perf.cpp)
     ]),
     ('controls', 'Controls', False, [
         option_item(1, 'Layout', 'layout', 'mtxe_arr_layout'),
@@ -210,7 +216,7 @@ PAGES = [
         option_item(4, 'Analog Triggers', 'analog_triggers', 'mtxe_arr_off_on'),
         link_item(5, 'Trigger Calibration', 'mtxe_create_menu_triggers', 'mtxe_create_menu_controls'),
         option_item(6, 'Steering', 'steering', 'mtxe_arr_steering'),
-        option_item(7, 'Gyro Sensitivity', 'gyro_sensitivity', 'mtxe_arr_gyro_sens'),
+        option_item(7, 'Sensitivity', 'steer_sensitivity', 'mtxe_arr_gyro_sens'),
     ]),
     # user 2026-12-26: "lt r2 brake calibration (all controllers)". Start / Full: the part of the pull that counts; Now:
     # what the game gets from the trigger with the values on this page (settings_menu.cpp, title and rows 3 / 6)
@@ -289,9 +295,12 @@ def create_script(name, title, focus, items, help_name, previous, apply=False, l
         if apply:
             o += N('MTXE_ApplySettings') + EOL
     o += IF + NOT + N('LevelIs') + N('Load_Paddock') + EOL
-    o += LOCAL + N('pad_start_params') + EQ + LB + EOL
-    o += kv('next_menu_script', N('motox_create_pause_menu_and_highlight_continue')) + EOL
-    o += RB + EOL
+    for net in (True, False):   # an online game has a pause menu of its own (it doesn't pause)
+        o += (IF + N('InNetGame') if net else ELSE) + EOL
+        o += LOCAL + N('pad_start_params') + EQ + LB + EOL
+        o += kv('next_menu_script', N('motox_create_network_pause_menu' if net else 'motox_create_pause_menu_and_highlight_continue')) + EOL
+        o += RB + EOL
+    o += ENDIF + EOL
     o += ENDIF + EOL
     o += N('motox_create_julie_vmenu') + LB + EOL
     o += kv('store_focus_index', N(focus)) + EOL
@@ -527,7 +536,7 @@ PHOTO_HELP_PAD = ['%s tabs', '\\bm take photo', '\\b0 hide', '\\b1 reset', '\\bn
 # Keyboard: key names drawn by the game's own key-name path (yellow, like every other key name; user 2026-12-21).
 # \\bs \\bt \\bu \\bv are codes no game text uses; patches.cpp KeyNameHook names them TAB, H, R, SPACE. \\bn = the
 # game's own back key (ESC).
-PHOTO_HELP_KEYS = ['\\bs tabs', '\\bv take photo', '\\bt hide', '\\bu reset', '\\bn back']
+PHOTO_HELP_KEYS = ['\\bs tabs', '\\bv take photo', '\\bt hide', '\\bu reset', '\\bq mouse', '\\bn back']   # \\bq: M in photo mode
 # Reset asks first (user 2026-12-21: "add a confirmation before pressing reset"): the help bar becomes these while
 # photo_mode.cpp waits for yes (A / Cross; Space, Enter or R) or no (B / Circle; Esc, Backspace).
 PHOTO_HELP_RESET_PAD = ['\\bm reset', '\\bn cancel']
@@ -678,6 +687,11 @@ def photo_defs():
     o += photo_help_def('mtxe_photo_help_keys', PHOTO_HELP_KEYS)
     o += photo_help_def('mtxe_photo_help_reset_pad', PHOTO_HELP_RESET_PAD)
     o += photo_help_def('mtxe_photo_help_reset_keys', PHOTO_HELP_RESET_KEYS)
+    # the pause menu again: online its own
+    o += SCRIPT + N('mtxe_pause_menu') + EOL
+    o += IF + N('InNetGame') + EOL + N('motox_create_network_pause_menu') + EOL
+    o += ELSE + EOL + N('motox_create_pause_menu') + EOL + ENDIF + EOL
+    o += ENDSCRIPT + EOL
     # Pause menu > Photo Mode (spawned once the pause menu is gone; the game is still paused)
     o += SCRIPT + N('mtxe_photo_mode') + EOL
     o += IF + N('MTXE_PhotoMode') + EOL
@@ -685,7 +699,7 @@ def photo_defs():
     o += N('LoadSound') + S('shared\\goals\\CMP_EML_01') + EOL
     o += N('ForEachIn') + N('motox_bikeshop_textures') + kv('do', N('motox_menu_load_texture')) + EOL
     o += N('mtxe_photo_page_camera') + EOL
-    o += ELSE + EOL + N('motox_create_pause_menu') + EOL + ENDIF + EOL
+    o += ELSE + EOL + N('mtxe_pause_menu') + EOL + ENDIF + EOL
     o += ENDSCRIPT + EOL
     # Back: photo mode ends, the page slides out, the pause menu comes back
     o += SCRIPT + N('mtxe_photo_back') + EOL
@@ -694,7 +708,7 @@ def photo_defs():
     o += ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_photo_return') + EOL
     o += N('ForEachIn') + N('motox_bikeshop_textures') + kv('do', N('motox_menu_unload_texture')) + EOL
-    o += N('motox_create_pause_menu') + EOL
+    o += N('mtxe_pause_menu') + EOL
     o += ENDSCRIPT + EOL
     # photo mode couldn't start after all (the plugin runs it): back to the pause menu
     o += SCRIPT + N('mtxe_photo_failed') + EOL
@@ -902,6 +916,50 @@ def photo_defs():
     o += N('SetCurrentSkaterProfile') + I(0) + EOL
     o += N('motox_change_level_from_menu') + kv('level', N('Load_Miami')) + kv('level_struct', N('level_Miami')) + EOL
     o += ENDSCRIPT + EOL
+    # a LAN game of two copies on one PC (test option net, plugin\test\nettest.ps1): one hosts, the other joins its port, the host begins the race
+    for name, load, text in (('mtxe_test_net_host', 'Load_Compound', 'Travis Compound'), ('mtxe_test_net_host_sx', 'Load_Daytona', 'Daytona')):
+        o += SCRIPT + N(name) + EOL
+        o += leave_menu
+        o += N('SetGameType') + N('MotoxNet') + EOL + N('SetCurrentGameType') + EOL
+        o += N('SetCurrentSkaterProfile') + I(0) + EOL
+        o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_race')) + EOL
+        o += N('motox_set_rider_bike_manufacturer') + EOL + N('motox_set_rider_bike_appearance') + N('from_career') + N('apply_career_upgrades') + EOL
+        o += N('SetNetworkMode') + N('LAN_MODE') + EOL
+        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('level')) + kv('string', S(text)) + kv('checksum', N(load)) + EOL
+        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Better MTX')) + EOL
+        o += N('chosen_host_game') + N('UpdatePreferenceStrings') + EOL
+        o += ENDSCRIPT + EOL
+    # Host Game, as its menu does it: a level to ride freely in (Travis Compound as a race crashes: its goals aren't there)
+    for name, load, text in (('mtxe_test_net_host_ride', 'Load_Compound', 'Travis Compound'), ('mtxe_test_net_host_bf', 'load_FreeStyle_1', 'Butterfinger')):
+        o += SCRIPT + N(name) + EOL
+        o += leave_menu
+        o += N('SetGameType') + N('MotoxNet') + EOL + N('SetCurrentGameType') + EOL
+        o += N('SetCurrentSkaterProfile') + I(0) + EOL
+        o += N('Change') + kv('net_game_type_global', I(1)) + EOL + N('Change') + kv('net_game_level_global', I(0)) + EOL
+        o += N('Change') + kv('net_race_level_global', I(-1)) + EOL
+        o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_free_style')) + EOL
+        o += N('motox_set_rider_bike_manufacturer') + EOL + N('motox_set_rider_bike_appearance') + N('from_career') + N('apply_career_upgrades') + EOL
+        o += N('SetNetworkMode') + N('LAN_MODE') + EOL
+        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('level')) + kv('string', S(text)) + kv('checksum', N(load)) + EOL
+        o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Better MTX')) + EOL
+        o += N('chosen_host_game') + N('UpdatePreferenceStrings') + EOL
+        o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_test_net_join') + EOL
+    o += leave_menu
+    o += N('SetGameType') + N('MotoxNet') + EOL + N('SetCurrentGameType') + EOL
+    o += N('SetCurrentSkaterProfile') + I(0) + EOL
+    o += N('SetGlobalChecksum') + N('motox_select_level_game_type') + kv('value', N('is_motox_race')) + EOL
+    o += N('motox_set_rider_bike_manufacturer') + EOL + N('motox_set_rider_bike_appearance') + N('from_career') + N('apply_career_upgrades') + EOL
+    o += N('SetNetworkMode') + N('LAN_MODE') + EOL
+    o += N('set_preferences_from_ui') + kv('prefs', N('network')) + kv('field', S('network_id')) + kv('string', S('Better MTX')) + EOL
+    o += N('SetJoinMode') + N('JOIN_MODE_PLAY') + EOL
+    o += N('LeaveServer') + EOL
+    o += N('setservermode') + N('off') + EOL
+    o += N('JoinServer') + S('127.0.0.1') + I(6150) + EOL
+    o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_test_net_race') + EOL
+    o += N('spawnscript') + N('motox_start_network_game_request') + kv('NotSessionSpecific', I(1)) + EOL
+    o += ENDSCRIPT + EOL
     # Rider Pose (the plugin runs it while paused, then updates the rider's animation): the pose's held trick loop,
     # with the bike's procedural IK the riding animation has (IK_PROC_BIKE_ALL: suspension, wheels, steering)
     o += SCRIPT + N('mtxe_photo_pose') + EOL
@@ -944,6 +1002,8 @@ def photo_defs():
     o += N('PlaySound') + N('CMP_EML_01') + EOL
     o += ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_photo_saved') + EOL + N('mtxe_photo_toast') + kv('text', S('saved to Pictures/MTX Mototrax Captures')) + EOL + ENDSCRIPT + EOL
+    for name, text in (('camera', 'the mouse moves the camera'), ('buttons', 'the mouse works the buttons')):
+        o += SCRIPT + N('mtxe_photo_mouse_' + name) + EOL + N('mtxe_photo_toast') + kv('text', S(text)) + EOL + ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_photo_save_failed') + EOL + N('mtxe_photo_toast') + kv('text', S('the photo could not be saved')) + EOL + ENDSCRIPT + EOL
     return o
 
@@ -1036,6 +1096,20 @@ def build_defs():
     # Trigger Calibration: the readings (the plugin runs it when one changes)
     o += SCRIPT + N('mtxe_refresh_triggers') + EOL
     for row, opt in ((3, 'gas_now'), (6, 'brake_now')):
+        item = N('MotoxVmenuItem%d' % row)
+        o += IF + N('ScreenElementExists') + kv('id', item) + EOL
+        o += N('RunScriptOnScreenElement') + kv('id', item) + N('motox_array_option_update')
+        o += kv('params', LB + kv('mtxe_opt', N(opt)) + RB) + EOL + ENDIF + EOL
+    o += ENDSCRIPT + EOL
+    # Lighting: Supersampling and Sharpening again (the plugin runs it: Sharpening goes with Supersampling, and the card can refuse a size)
+    o += SCRIPT + N('mtxe_refresh_steering') + EOL
+    item = N('MotoxVmenuItem7')
+    o += IF + N('ScreenElementExists') + kv('id', item) + EOL
+    o += N('RunScriptOnScreenElement') + kv('id', item) + N('motox_array_option_update')
+    o += kv('params', LB + kv('mtxe_opt', N('steer_sensitivity')) + RB) + EOL + ENDIF + EOL
+    o += ENDSCRIPT + EOL
+    o += SCRIPT + N('mtxe_refresh_picture') + EOL
+    for row, opt in ((6, 'supersampling'), (7, 'sharpening')):
         item = N('MotoxVmenuItem%d' % row)
         o += IF + N('ScreenElementExists') + kv('id', item) + EOL
         o += N('RunScriptOnScreenElement') + kv('id', item) + N('motox_array_option_update')
@@ -1149,6 +1223,16 @@ HOOKS = [
           + kv('next_menu_script', N('mtxe_photo_mode')) + EOL + RB) + EOL
      + RB + EOL
      + ENDIF + EOL + ENDIF + EOL, True),
+    # The online pause menu (host and client, LAN and internet) > Better MTX Options, Photo Mode (1.7; user 2026-12-29: "some bettermtx features dont carry
+    # over"), before Quit Game. The game doesn't pause there, so neither does Photo Mode. Its items go up to 5, Quit Game is 99.
+    ('scripts\\MotoX\\MotoxMenusNetwork.qb',
+     N('motox_add_item_to_julie_vmenu') + LB + EOL + kv('item_index', I(99)) + EOL + kv('item_text', S('Quit Game')) + EOL
+     + kv('item_icon', S('IconQuit')) + EOL + kv('pad_choose_params', LB + EOL + kv('launch_previous_menu', N('motox_create_network_pause_menu')) + EOL
+                                                 + kv('next_menu_script', N('motox_quit_network_game_chosen'))),
+     b''.join(N('motox_add_item_to_julie_vmenu') + LB + EOL + kv('item_index', I(i)) + EOL + kv('item_text', S(t)) + EOL + kv('item_icon', S(icon)) + EOL
+              + kv('pad_choose_params', LB + EOL + kv('launch_previous_menu', N('motox_create_network_pause_menu')) + EOL
+                   + kv('next_menu_script', N(script)) + EOL + RB) + EOL + RB + EOL
+              for i, t, icon, script in ((8, NAME, 'IconGameOptions', 'mtxe_create_menu'), (9, 'Photo Mode', 'IconReplay', 'mtxe_photo_mode'))), False),
     # The board behind Select Rider, Select Bike and the Trick Book is made for 4:3: on a wide screen the track looked out at both sides (user
     # 2026-12-27: "the trick book looks weird").
     ('scripts\\MotoX\\Paddock.qb',

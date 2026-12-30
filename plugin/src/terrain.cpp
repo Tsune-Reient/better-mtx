@@ -16,6 +16,18 @@
 #include "ruts.h"
 #include "test.h"
 
+// The cache is cleared when skaters are added and refilled lazily; the game then uses this lookup (0x4359A7).
+unsigned char* PlayerRider() {
+    __try {
+        uint8_t* mgr = *(uint8_t**)0x6D2C28;
+        if (!mgr) return nullptr;
+        uint8_t* p = *(uint8_t**)(mgr + 0x4D8);
+        return p ? p : ((uint8_t*(__thiscall*)(uint8_t*))0x489410)(mgr);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
 namespace {
 
 constexpr uintptr_t kSite = 0x4C3676, kProbe = 0x4BD9C0;
@@ -41,9 +53,7 @@ bool IsPlayerOneBike(uintptr_t bp) {
     if (At<uint32_t>(bp, 0) != kBikeVtbl) return false;
     uintptr_t sk = At<uint32_t>(bp, 0x170);
     uintptr_t mgr = *(const uint32_t*)0x6D2C28;
-    uintptr_t p1 = mgr ? At<uint32_t>(mgr, 0x4D8) : 0;
-    // The cache is cleared when skaters are added and refilled lazily; the game then uses this lookup (0x4359A7).
-    if (!p1 && mgr) p1 = ((uintptr_t(__thiscall*)(uintptr_t))0x489410)(mgr);
+    uintptr_t p1 = mgr ? (uintptr_t)PlayerRider() : 0;
     if (!sk || sk != p1 || IsBadReadPtr((void*)sk, 0x290)) return false;
     return At<uint32_t>(sk, 0) == kHumanVtbl && At<uint8_t>(sk, 0x288) != 0;
 }

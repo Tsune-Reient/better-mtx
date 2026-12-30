@@ -494,9 +494,36 @@ int g_statUnderruns = 0, g_statTrims = 0;   // speaker thread only
 // Pitch normalisation: track the range of engine pitch ratios seen, slowly forgetting extremes.
 float g_rMin = 10, g_rMax = 0;
 
+// A bike's engine sound, every frame (0x4CCE80, a virtual function: slot 0x61E16C). While a level or a network game is left or joined the bike is there
+// before its sounds are loaded, or after they were freed (its lists, +0x150 among them, are 0 then), and with the engines switched on the game read them
+// all the same and crashed (0x4CA798; two copies in a LAN game, 2026-12-29). The slot and not the function: MTX PRO's launcher patches its first bytes.
+using EngineUpdate_t = void(__fastcall*)(uint8_t*, void*);
+void __fastcall EngineUpdate(uint8_t* c, void* edx) {
+    if (g_test.on && g_test.netLog && c) {
+        static std::unordered_map<uint8_t*, DWORD> at;
+        DWORD& t = at[c];
+        const uint8_t* o = *(uint8_t**)(c + 0xC);
+        if (GetTickCount() - t > 1000 && o) { t = GetTickCount(); const uint8_t* b = ((uint8_t*(__thiscall*)(const uint8_t*))0x4AD8A0)(o); auto u = [&](int k) { return *(uint32_t*)(c + k); };
+            Log("net engine: of %08X, local %d, loaded %d, on %d, player %d, switch %d, clock %u, speed %.1f, gas %d | sounds c8 %X cc %X d0 %X d4 %X d8 %X f8 %X fc %X 100 %X 108 %X | state e0 %u e4 %u e8 %u ec %u", (unsigned)(uintptr_t)o, o[0x288], *(void**)(c + 0x150) != nullptr, c[0x1A4], c[0x19C], *(uint8_t*)0x6D3F14,
+                b ? *(uint32_t*)(b + 0x4D0) : 0, b ? *(float*)(b + 0x598) : 0, b ? *(int*)(b + 0xAD0) : 0, u(0xC8), u(0xCC), u(0xD0), u(0xD4), u(0xD8), u(0xF8), u(0xFC), u(0x100), u(0x108), u(0xE0), u(0xE4), u(0xE8), u(0xEC)); }
+    }
+    if (c && *(void**)(c + 0x150)) { ((EngineUpdate_t)0x4CCE80)(c, edx); return; }
+    static bool told = false;
+    if (!told) { told = true; Log("engine sound: a bike without its sounds yet, left alone (the game would have crashed)"); }
+}
+void GuardEngineSound() {
+    void** slot = (void**)0x61E16C;
+    if (*slot != (void*)0x4CCE80) { Log("engine sound: the update isn't where it should be, no guard"); return; }
+    DWORD old;
+    VirtualProtect(slot, 4, PAGE_READWRITE, &old);
+    *slot = (void*)&EngineUpdate;
+    VirtualProtect(slot, 4, old, &old);
+}
+
 }  // namespace
 
 void InstallAudioHooks() {
+    GuardEngineSound();
     // Import thunk 0x5F7304: jmp [0x616024] (DSOUND ordinal 11, DirectSoundCreate8). Works with renamed/proxy
     // dsound imports and when dsound.dll is not loaded yet.
     if (HookImportThunk(0x5F7304, 0x616024, (void*)&H_DSCreate)) { Log("audio: hooked DirectSoundCreate8 (thunk)"); return; }

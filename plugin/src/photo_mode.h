@@ -17,10 +17,14 @@ bool __cdecl MTXE_PhotoKeyboard(void* params, void* script);   // keyboard promp
 bool __cdecl MTXE_PhotoPlayStation(void* params, void* script);   // PlayStation prompts?
 bool __cdecl MTXE_PhotoPage(void* params, void* script);       // page = the tab shown (0..2)
 
+void TestPhotoFly(float away);
 bool PhotoActive();
+bool PhotoFrozen();   // photo mode, and the world stands still in it (in a network game it goes on)
 // Photo mode's Rider: Hide: the player's rider and bike (and so their shadow) aren't drawn (rider_mask.cpp).
 // Game thread, once a frame before the world is drawn: input, camera.
 void PhotoTick();
+// The world is about to be drawn: in a network game the camera goes with the rider.
+void PhotoFollow();
 // Render thread (= game thread), from DrawAllHook: before the game's 2D drawing (filters) ...
 void PhotoBeforeUi(IDirect3DDevice9* dev);
 // ... and after it and the game's blur pass (the photo, the shutter flash).
@@ -31,5 +35,11 @@ bool PhotoHidesGameUi();
 bool PhotoBlocksInput();
 // What the game's menu gets meanwhile: bit 0 up, 1 right, 2 down, 3 left (d-pad / arrow keys), 4 back (B / Esc).
 uint32_t PhotoMenuPad();
+// The mouse in Photo Mode: it moves the camera, or its pointer works the page and the help bar (key M).
+bool PhotoPointer();              // the pointer is to be used now
+bool PhotoAsking();               // the reset question is up: only the help bar counts
+void PhotoSwitchMouse();
+void PhotoClickTab(int index);    // 0.. the tabs' row, with the button glyphs at its ends
+void PhotoClickHelp(int index);   // 0.. the help bar's parts, as PHOTO_HELP_* in tools\menu_settings.py
 // Device reset: free GPU resources.
 void PhotoDeviceLost();

@@ -25,12 +25,15 @@
 #include "display.h"
 #include "keys.h"
 #include "log.h"
+#include "net_riders.h"
 #include "mapper.h"
 #include "pads.h"
 #include "patches.h"
 #include "photo_engine.h"
 #include "photo_mode.h"
+#include "audio_hook.h"
 #include "ruts.h"
+#include "terrain.h"
 #include "test.h"
 
 namespace {
@@ -107,6 +110,16 @@ void DumpMenu(const char* what) {
     if (m) Dump(m, 0, left);
 }
 
+void TestPart(bool help, int n);
+void TestDumpAll() {
+    DumpMenu("do");
+    for (const char* id : {"mtxe_photo_tabs", "helper_text_anchor"}) {
+        int left = 60;
+        Log("menu test: --- %s", id);
+        if (uint8_t* e = Find(Crc(id))) Dump(e, 0, left);
+    }
+}
+
 void Press(uint32_t m);
 bool g_testMouse = false;
 float g_testU = 0, g_testV = 0;
@@ -152,17 +165,17 @@ void TestDoStep() {
         CamPose c;
         float yaw = 0, pitch = 0;
         orbiting = false;
-        if (std::sscanf(arg, "%f:%f:%f:%f:%f", &c.pos[0], &c.pos[1], &c.pos[2], &yaw, &pitch) >= 4) { c.yaw = yaw / 57.29578f; c.pitch = pitch / 57.29578f; c.hfov = 72; CameraSetOverride(&c); }
+        if (std::sscanf(arg, "%f:%f:%f:%f:%f:%f", &c.pos[0], &c.pos[1], &c.pos[2], &yaw, &pitch, &(c.hfov = 72)) >= 4) { c.yaw = yaw / 57.29578f; c.pitch = pitch / 57.29578f; CameraSetOverride(&c); }
         else CameraSetOverride(nullptr);
     }
     if (float at[3], deep; k == 'D' && RutsDeepest(at, deep)) {   // D YAW:DISTANCE:HEIGHT: the deepest rut from there
         CamPose c;
         float yaw = 0, away = 80, up = 40;
         orbiting = false;
-        std::sscanf(arg, "%f:%f:%f", &yaw, &away, &up);
+        std::sscanf(arg, "%f:%f:%f:%f", &yaw, &away, &up, &(c.hfov = 72));
         yaw /= 57.29578f;
         c.pos[0] = at[0] + std::sin(yaw) * away; c.pos[1] = at[1] + up; c.pos[2] = at[2] - std::cos(yaw) * away;
-        c.yaw = yaw; c.pitch = -std::atan2(up, away); c.hfov = 72;
+        c.yaw = yaw; c.pitch = -std::atan2(up, away);
         CameraSetOverride(&c);
         Log("ruts test: deepest %.2f in at %.0f %.0f %.0f", deep, at[0], at[1], at[2]);
     }
@@ -180,10 +193,23 @@ void TestDoStep() {
         }
     }
     if (k == 'c') CameraSetRideIndex(std::atoi(arg));
+    if (k == 'z') g_test.rutPhoto = std::atoi(arg) != 0;
     if (k == 'q') g_test.guardStep = std::atoi(arg);   // qN: the 60 fps guard held at that step
     if (k == 'm') g_test.mud = (float)std::atof(arg);
     if (k == 's') g_test.surface = std::atoi(arg);
+    if (k == 'k') g_test.contrast = std::atoi(arg);
+    if (k == 'h') g_test.fps = std::atoi(arg);
+    if (k == 'X') DisplaySetSupersampling(std::atoi(arg));
+    if (k == 'H') g_cfg.sharpening = std::atoi(arg);
+    if (k == 'M') { int x = 0, y = 0; std::sscanf(arg, "%d:%d", &x, &y); KeysTestMove(x, y); }   // M X:Y: the mouse moves
+    if (k == 'w') { g_testMouse = true; std::sscanf(arg, "%f:%f", &g_testU, &g_testV); }            // w U:V: the pointer goes there
+    if (k == 'n') ++g_testL;
+    if (k == 'B' || k == 'T') TestPart(k == 'B', std::atoi(arg));   // B N / T N: the pointer goes to part N of the help bar / the tabs
+    if (k == 'N') PhotoSwitchMouse();
+    if (k == 'i') TestDumpAll();
+    if (k == 'F') TestPhotoFly((float)std::atof(arg));
     if (k == '#') g_test.off = std::strtoul(arg, nullptr, 0);
+    if (k == '@') g_test.old = std::strtoul(arg, nullptr, 0);
     Log("test do: %.1f %c %s", at, k, arg);
     p = end ? end + 1 : "";
 }
@@ -196,8 +222,8 @@ void TestMenuStep() {
         {0.0f, "mtxe_create_menu", nullptr}, {2.0f, nullptr, "Better MTX page"},
         {2.5f, "mtxe_create_menu_display", nullptr}, {4.0f, nullptr, "Display"},
         {4.5f, "mtxe_create_menu_advanced", nullptr}, {6.0f, nullptr, "Advanced Display"},
-        {6.5f, "mtxe_create_menu_effects", nullptr}, {8.0f, nullptr, "Effects"},
-        {8.5f, "mtxe_create_menu_triggers", nullptr}, {10.0f, nullptr, "Trigger Calibration, LT 0.3 RT 0.7"},
+        {6.5f, "mtxe_create_menu_effects", nullptr}, {8.4f, nullptr, "Effects"},
+        {8.8f, "mtxe_create_menu_triggers", nullptr}, {10.0f, nullptr, "Trigger Calibration, LT 0.3 RT 0.7"},
         {15.0f, "mtxe_create_menu_alerts", nullptr}, {16.5f, nullptr, "Alerts"},
         {17.0f, "mtxe_create_menu_lighting", nullptr}, {18.5f, nullptr, "Lighting"},
     };
@@ -210,17 +236,18 @@ void TestMenuStep() {
         if (step == 9) { g_test.holdLt = 0.3f; g_test.holdRt = 0.7f; }
     }
     // the mouse on that page: point at an item, change an option on both sides, wheel, right click
-    static const struct { float at; float u, v; int l, r; const char* what; } kMouse[] = {
+    static const struct { float at; float u, v; int l, r; const char* what; int row = 1; } kMouse[] = {
+        {7.0f, 0, 0, 0, 0, "Frame Rate", 5}, {7.7f, 0, 0, 2, 0, "left side of its option box: click", 5},
         {10.5f, 0, 0, 0, 0, "second item"}, {11.5f, 0, 0, 2, 0, "left side of its option box: click"},
         {12.5f, 0, 0, 1, 0, "right side of its option box: click"}, {13.5f, 0, 0, 0, 1, "right click"},
     };
     static int ms = 0;
-    if (ms < 4 && t >= kMouse[ms].at) {
+    if (ms < (int)std::size(kMouse) && t >= kMouse[ms].at) {
         const auto& m = kMouse[ms++];
         g_testMouse = true;
         uint8_t* menu = Find(Crc("current_menu"));
         uint8_t* item = menu ? Child(menu) : nullptr;
-        if (item && Next(item)) item = Next(item);
+        for (int i = 0; i < m.row && item && Next(item); ++i) item = Next(item);
         if (item) {
             Box b = Own(Child(item)), o;   // its label
             for (uint8_t* g = Child(item); g; g = Next(g))
@@ -504,6 +531,24 @@ uint32_t LevelClick(float x, float y) {
     if (on(box("select_circuit_text"), 4)) return track ? 16 : 32;
     return 0;
 }
+// Which part of a row of texts is at x, y (Photo Mode's tabs, the help bar): -1 none.
+int PartAt(const uint8_t* e, float x, float y) {
+    int i = 0;
+    for (const uint8_t* c = e ? Child(e) : nullptr; c && i < 16; c = Next(c), ++i) {
+        Box b = Whole(c);
+        if (!b.ok()) continue;
+        b.x0 -= 3; b.x1 += 3; b.y0 -= 3; b.y1 += 3;
+        if (b.has(x, y)) return i;
+    }
+    return -1;
+}
+int PartAt(const char* id, float x, float y) { return PartAt(Find(Crc(id)), x, y); }
+// The help bar: its background, then the row of texts.
+const uint8_t* HelpRow() {
+    const uint8_t* a = Find(Crc("helper_text_anchor"));
+    const uint8_t* c = a ? Child(a) : nullptr;
+    return c ? Next(c) : nullptr;
+}
 // The menu's items are side by side (Select Rider, Select Bike): left / right go through them.
 bool InARow(const uint8_t* menu) {
     Box a;
@@ -631,6 +676,64 @@ HCURSOR MousePointer() {
     return cur;
 }
 
+// ---- steering (user 2026-12-30: "mouse steering ... please add one if we dont") ------------------------------------------
+// The mouse holds a stick: moving it leans the stick by that much, and once it rests the stick goes back to the middle.
+namespace {
+float g_steer = 0;
+float g_x = 0, g_y = 0;   // the pointer in the menus' units
+void SteerStep(int dx, bool on) {
+    static bool was = false;
+    static LARGE_INTEGER f{}, last{};
+    static float rest = 0;
+    LARGE_INTEGER now;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&now);
+    const float dt = std::clamp((float)(now.QuadPart - last.QuadPart) / f.QuadPart, 0.0f, 0.1f);
+    last = now;
+    const bool began = on && !was;
+    if (on != was && g_test.on) Log("mouse steering: %s", on ? "riding" : "off");
+    was = on;
+    if (!on) { g_steer = rest = 0; return; }
+    if (began) dx = 0;
+    g_steer = std::clamp(g_steer + dx / (640.0f * std::pow(0.82f, g_cfg.mouseSensitivity - 1.0f)), -1.0f, 1.0f);
+    rest = dx ? 0 : rest + dt;
+    if (dx && g_test.on) Log("mouse steering: %d px, now %.2f", dx, g_steer);
+    if (rest > 0.12f && g_cfg.mouseReturn > 0) g_steer *= std::exp2(-dt / g_cfg.mouseReturn);
+    if (std::fabs(g_steer) < 0.01f && !dx) g_steer = 0;
+    // the pointer (not shown) is kept away from the window's edges, where it would stop
+    HWND w = DisplayWindow();
+    RECT r{};
+    POINT p{};
+    unsigned a, b;
+    if (!KeysFront() || !w || !GetClientRect(w, &r) || r.right <= 0) return;
+    POINT c{r.right / 2, r.bottom / 2};
+    ClientToScreen(w, &c);
+    if (began || (KeysMouse(p, a, b) && (std::abs(p.x - c.x) > r.right / 4 || std::abs(p.y - c.y) > r.bottom / 4))) KeysMouseRecenter(c.x, c.y);
+}
+}  // namespace
+float MouseSteer() { return g_steer; }
+
+namespace {
+void TestPart(bool help, int n) {
+    const uint8_t* row = help ? HelpRow() : Find(Crc("mtxe_photo_tabs"));
+    const uint8_t* c = row ? Child(row) : nullptr;
+    for (; c && n > 0; --n) c = Next(c);
+    if (!c) { Log("test: no such part"); return; }
+    const Box b = Whole(c);
+    const float k = g_cfg.uiKeep43 ? std::min(1.0f, 4.0f / 3.0f / Aspect()) : 1.0f, x = (b.x0 + b.x1) / 2;
+    g_testMouse = true;
+    g_testU = help ? 0.5f + (x - 320) / 640 * k : x / 640 * k;
+    g_testV = (b.y0 + b.y1) / 2 / kMenuH;
+}
+}  // namespace
+
+bool MouseTurnRow(int steps) {
+    uint8_t* menu = g_inMenu && g_visible && steps ? Find(Crc("current_menu")) : nullptr;
+    if (!menu || !HitTest(menu, g_x, g_y).option) return false;
+    for (int i = std::abs(steps); i > 0; --i) Press(steps > 0 ? 2 : 8);
+    return true;
+}
+
 // (g_polledAt: a loading screen stops the game's frames with the menu still "open")
 bool MouseInMenu() { return g_inMenu && g_visible && GetTickCount() - g_polledAt < 250; }
 uint32_t MouseMenuPad() { return g_now; }
@@ -670,8 +773,12 @@ void MousePoll() {
     const bool lClick = l != lWas, rClick = r != rWas;
     lWas = l; rWas = r;
     uint8_t* menu = nullptr;
-    if (valid && !photo && (EngineGamePaused() || GameInFrontEnd() || GameInPaddock())) menu = Find(Crc(MapperOpen() ? "mtxe_mapper_vmenu" : "current_menu"));
+    const bool pointer = photo && PhotoPointer();
+    if (valid && pointer) menu = Find(Crc("current_menu"));
+    if (valid && !photo && (EngineGamePaused() || GameInFrontEnd() || GameInPaddock() || NetMenuOpen())) menu = Find(Crc(MapperOpen() ? "mtxe_mapper_vmenu" : "current_menu"));
     g_inMenu = menu != nullptr;
+    SteerStep(dx, g_cfg.mouseSteering && !menu && !photo && (KeysFront() || g_test.on) && !EngineGamePaused() && !GameInFrontEnd() && !GameInPaddock() &&
+                  (TerrainHookActive() ? PlayerRiding() : EngineRunning()));
     if (!menu) { g_visible = false; g_menu = nullptr; g_presses.clear(); g_now = 0; last = p; return; }
     if (menu != g_menu) { g_menu = menu; g_menuSince = GetTickCount(); g_selected = g_refused = 0; g_presses.clear(); }
 
@@ -689,9 +796,21 @@ void MousePoll() {
     const float a = Aspect();
     if (g_cfg.uiKeep43 && a > 4.0f / 3.0f + 0.01f) x = 320.0f + (g_u - 0.5f) * 640.0f * a / (4.0f / 3.0f);
     const float y = g_v * kMenuH;
+    const float helpX = x;
+    if (pointer && g_cfg.uiKeep43) x = g_u * 640.0f * std::max(1.0f, a / (4.0f / 3.0f));   // Photo Mode's panel is at the picture's left edge, not in the 4:3 middle (brightness.cpp)
+    g_x = x; g_y = y;
     // a new menu slides in first and then selects its remembered item
     static bool pending = false;
     pending |= moved;
+    if (pointer && lClick) {   // its tabs and help bar
+        if (const int i = PartAt("mtxe_photo_tabs", x, y); i >= 0) { PhotoClickTab(i); return; }
+        if (const int i = PartAt(HelpRow(), helpX, y); i >= 0) {
+            if (i == (PromptStyleNow() == 0 ? 5 : 4) && !PhotoAsking()) Press(16); else PhotoClickHelp(i);
+            StepPresses();
+            return;
+        }
+    }
+    if (pointer && PhotoAsking()) { StepPresses(); return; }
     if ((pending || lClick) && g_presses.empty() && GetTickCount() - g_menuSince > 500) {
         pending = false;
         const Hit h = HitTest(menu, x, y);
@@ -709,7 +828,7 @@ void MousePoll() {
     }
     if (lClick && !g_refused && g_presses.empty() && GetTickCount() - g_menuSince > 500)
         if (const uint32_t m = LevelClick(x, y)) Press(m);
-    if (rClick) Press(16);
+    if (rClick && !pointer) Press(16);   // (in Photo Mode it turns the camera)
     static int turned = 0;
     turned += wheel;
     const bool row = std::abs(turned) >= WHEEL_DELTA && InARow(menu);

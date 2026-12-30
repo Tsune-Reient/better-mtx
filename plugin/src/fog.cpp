@@ -174,7 +174,7 @@ void FogFrame() {
     if (!on || !CameraView(cv)) return;
     Centre(cv.pos);
     g_wind[0] += dt * look->wind; g_wind[1] += dt * look->wind * 0.35f;
-    if (!EngineGamePaused() && !PhotoActive()) {
+    if (!EngineGamePaused() && !PhotoFrozen()) {
         float me[3], v[3] = {};
         const DirtSample t = TerrainDirt();
         static bool air = false;

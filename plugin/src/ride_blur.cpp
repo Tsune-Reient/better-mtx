@@ -148,6 +148,10 @@ bool g_lastBlur = false, g_still = false;   // the frame before: with streaks; s
 //   first step, which is hardly seen, goes by the late frames alone: the card's timers miss what the desktop takes (user's log 2026-12-27: 35 fps, "4.6 ms").
 // - Back up one step after 15 s at 60 fps; a try that fails is made again after 30, 60, then every 90 s.
 constexpr float kGpuRoom = 12.0f, kGpuFull = 15.5f;   // ms of the 16.7
+// - Nor while the card stands idle for part of every frame (PerfCardBusy under kCardWaits): then it waits
+//   for the processor, and its own timers count that wait as work. User's PC 2026-12-30: a minute into a ride the laptop's heat limiter had the processor
+//   at 15 % of its speed, 59 fps became 15, and the ambient occlusion and the grain went for nothing. Such windows count as clean for the way back up.
+constexpr float kCardWaits = 0.90f;   // (measured: 0.95 to 0.99 with the card as the limit, 0.86 to 0.91 as the limiter sets in, 0.36 to 0.68 with the processor at 15 to 37 %)
 double g_gSum = 0;
 int g_quality = 0;   // what the blur draws with: 0 all taps, 1 fewer (g_step >= 1)
 int g_gN = 0, g_gMiss = 0, g_gBadRun = 0;
@@ -167,14 +171,15 @@ void GuardFrame(double ms) {
     if (g_test.on && g_test.guardStep >= 0) { g_step = g_test.guardStep; g_quality = g_step >= 1; return; }
     const double now = Now();
     static double last = 0;
-    if (now - last > 1) { g_gCleanSince = 0; g_gN = g_gMiss = g_gBadRun = 0; g_gSum = 0; }   // a pause or a menu in between: it says nothing about the ride
+    if (now - last > 1) { g_gCleanSince = 0; g_gN = g_gMiss = g_gBadRun = 0; g_gSum = 0; PerfCardBusy(); }   // a pause or a menu in between: it says nothing about the ride
     last = now;
     if (g_still && g_gCleanSince > 0) g_gCleanSince += ms / 1000;   // standing is easy: it says nothing for the step up
     ++g_gN;
-    g_gMiss += ms > 25.0;
-    g_gSum += std::min(ms, 34.0);   // (a lone stall is no slow game)
+    const double full60 = 1000.0 / 60, frame = PerfFrameMs(), k = frame / full60;   // (longer with [Display] FrameRate: more room for everything)
+    g_gMiss += ms > (k > 1.1 ? frame + 16 : 25.0);
+    g_gSum += std::min(ms, 34.0 + frame - full60);   // (a lone stall is no slow game)
     if (g_gN < 120) return;
-    const double mean = g_gSum / g_gN;
+    const double mean = g_gSum / g_gN - (frame - full60);
     // In a window a picture doesn't wait for the next refresh: too much work makes every one of them 20 ms, and none is "late" (user's log
     // 2026-12-27: 47 fps for 80 s with everything on, and nothing happened here).
     if (mean > 17.4) g_gMiss = std::max(g_gMiss, 5);
@@ -183,7 +188,14 @@ void GuardFrame(double ms) {
     g_gSum = 0;
     float gpu = g_test.on && g_test.lagMs ? 14.0f : LightingGpuMs();   // lag= plays a card near its limit
     const bool full = PerfCardFull();
-    if (g_gMiss <= 4) {
+    const float busy = g_test.on && g_test.lagMs ? 1.0f : PerfCardBusy();
+    const bool waits = busy >= 0 && busy < kCardWaits;
+    if (g_test.on) Log("guard test: step %d, %d of %d frames late, %.1f ms on the average, the card's timers %.1f ms, the card busy %.0f %% of the time", g_step, g_gMiss, g_gN, mean, gpu, busy * 100);
+    if (waits && g_gMiss > 12) {
+        static double told = -1e9;
+        if (now - told > 60) { told = now; Log("60 fps guard: %.0f %% of frames late (%.1f ms on the average), but the graphics card works only %.0f %% of the time: it waits for the processor, the effects stay", pct, mean, busy * 100); }
+    }
+    if (g_gMiss <= 4 || waits) {
         if (g_gCleanSince == 0) g_gCleanSince = now;
         float at[8][3];   // a race: not before the field has spread out
         const bool crowd = now - g_rideAt < 45 && CameraRiderPositions(at, 8) >= 5;
@@ -198,10 +210,10 @@ void GuardFrame(double ms) {
     } else {
         g_gCleanSince = 0;
     }
-    g_gBadRun = g_gMiss > 12 ? g_gBadRun + 1 : 0;
+    g_gBadRun = g_gMiss > 12 && !waits ? g_gBadRun + 1 : 0;
     if (g_gUpTrying && !g_gBadRun && !g_still && ++g_gHeld >= 30) { g_gUpTrying = false; g_gUpWait[std::min(g_step + 1, kLastStep)] = 15; }   // it held for a minute: back to the short wait
     const bool slow = PerfGameSlow();
-    const bool spare = gpu > 0 && gpu < (slow ? kGpuFull : kGpuRoom) && !full;   // something else was slow: no failed try
+    const bool spare = gpu > 0 && gpu < (slow ? kGpuFull : kGpuRoom) * k && !full;   // something else was slow: no failed try
     if (g_gUpTrying && g_gBadRun >= 1 && !spare) {   // the step up didn't hold: wait longer next time
         g_gUpTrying = false;
         g_step = std::min(g_step + 1, kLastStep);
@@ -413,7 +425,8 @@ void RideBlurBeforeUi(IDirect3DDevice9* dev) {
     // 1.6 (user 2026-12-26: "adjustable motion blur, with current being the max"): 1-10, 10 = that Medium. Exposure
     // time and longest streak go down together, so a lower step is the same picture with shorter streaks.
     const float amount = std::min(level, 10) * 0.1f;
-    const float shutter = amount / 80, maxLen = 0.11f * amount, boost = 2.5f;
+    // with FrameRate at 24 or 30 a film camera's: open for half the time a picture stays up (1/48, 1/60)
+    const float shutter = amount * std::max(1 / 80.0f, (float)PerfFrameMs() / 2000), maxLen = 0.11f * amount, boost = 2.5f;
     RideBlurParams p;
     D3DVIEWPORT9 vp{};
     dev->GetViewport(&vp);
@@ -538,7 +551,7 @@ void RideBlurTestShot(IDirect3DDevice9* dev) {
         static int shots = 0;
         static double lastShot = 0;
         const double t = (GetTickCount() - g_test.t0) / 1000.0;
-        if (shots < g_test.blurShots && t >= (shots ? lastShot + (g_test.shadowAB ? 1.0 : 2.0) : (double)g_test.blurShotAt)) {
+        if (shots < g_test.blurShots && t >= (shots ? lastShot + (g_test.shadowAB ? 1.0 : g_test.blurGap) : (double)g_test.blurShotAt)) {
             ++shots;
             lastShot = t;
             const float sp = std::sqrt(g_vel[0] * g_vel[0] + g_vel[1] * g_vel[1] + g_vel[2] * g_vel[2]);

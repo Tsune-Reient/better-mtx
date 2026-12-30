@@ -44,6 +44,7 @@
 #include "surface.h"
 #include "test.h"
 #include "water.h"
+#include "world_draw.h"
 
 namespace {
 
@@ -622,22 +623,28 @@ void DustUntint(IDirect3DDevice9* d) {
 // Leaves, grass and fences are cut out hard by their texture's alpha: far off every pixel was all or nothing, stairs and lone dots (user 2026-12-27: "the
 // trees and leaves ... do not give it the pixellated treatment"). Drawn once more, only what the cut left away, see-through as the texture has it and
 // without depth: a soft rim round every leaf, over whatever stands behind it already.
-void SoftLeaves(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIdx, UINT nv, UINT start, UINT prims) {
-    if (TestOff(kOffLeaves) || !g_cfg.smoothEdges) return;
-    DWORD ref = 0, dst = 0, on = 0, zw = 0, zf = 0;
+float g_eye[3] = {};   // the camera, this picture
+bool g_eyeOk = false;
+void SoftLeaves(IDirect3DDevice9* d, DWORD dst, D3DPRIMITIVETYPE t, INT base, UINT minIdx, UINT nv, UINT start, UINT prims) {   // dst: D3DRS_DESTBLEND
+    if (dst != D3DBLEND_INVSRCALPHA || TestOff(kOffLeaves) || !g_cfg.smoothEdges) return;
+    // right by the camera its leaves are many pixels each, and the most work
+    if (const float* m = (const float*)WaterMeshDrawn(); m && g_eyeOk && m[4] < 900) {
+        const float x = m[1] - g_eye[0], y = m[2] - g_eye[1], z = m[3] - g_eye[2], far_ = 900 - m[4];
+        if (x * x + y * y + z * z < far_ * far_) return;
+    }
+    DWORD ref = 0, on = 0, zw = 0, zf = 0;
     d->GetRenderState(D3DRS_ALPHAREF, &ref);
     if (ref < 24) return;
-    d->GetRenderState(D3DRS_DESTBLEND, &dst);
     d->GetRenderState(D3DRS_ALPHATESTENABLE, &on);
     d->GetRenderState(D3DRS_ZWRITEENABLE, &zw);
-    if (dst != D3DBLEND_INVSRCALPHA || !on || !zw) return;
-    CamView cv;   // right by the camera its leaves are many pixels each, and the most work
-    if (const float* m = (const float*)WaterMeshDrawn(); m && CameraView(cv) && std::hypot(std::hypot(m[1] - cv.pos[0], m[3] - cv.pos[2]), m[2] - cv.pos[1]) + m[4] < 900) return;
+    if (!on || !zw) return;
     d->GetRenderState(D3DRS_ZFUNC, &zf);
     d->SetRenderState(D3DRS_ALPHAREF, 20);   // (fainter than that is dirt in the texture: combs of lines round the light towers)
     d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
     d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESS);
+    const bool count = g_test.over && OverBegin(d, kOverRim);
     g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
+    if (count) OverEnd();
     d->SetRenderState(D3DRS_ALPHAREF, ref);
     d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
     d->SetRenderState(D3DRS_ZFUNC, zf);
@@ -681,7 +688,8 @@ HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base,
     if (!rider) DropMarks(d);
     const bool mesh = (uintptr_t)_ReturnAddress() == kMeshRet;
     const bool wet = mesh && WaterDraw(d, nv, start, prims);
-    if (!rider && !(mesh && !wet && SurfaceWorld(d, WaterMeshDrawn()))) SurfaceDrop(d);
+    const bool ours = !rider && mesh && !wet && SurfaceWorld(d, WaterMeshDrawn());
+    if (!rider && !ours) SurfaceDrop(d);
     if (g_test.matProbeAt) SurfaceProbe(d, mesh ? WaterMeshDrawn() : nullptr, prims, mesh, rider);
     if (g_probe == 1) { Describe(d, nv, prims, rider); ProbeStates(d, "DIP", prims, 0, nullptr, _ReturnAddress()); }
     if (!rider && (uintptr_t)_ReturnAddress() == kParticleRet) {
@@ -722,9 +730,11 @@ HRESULT __stdcall DrawIdxHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base,
         // painted shadows a little above the soil: their depth closed the ruts under them
         if (!glow && mesh && !wet && RutsLaid(WaterMeshDrawn()) && SUCCEEDED(d->GetRenderState(D3DRS_ZWRITEENABLE, &zw)) && zw) glow = true;
         if (glow) d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        const bool count = g_test.over && mesh && !wet && OverBegin(d, (dst == D3DBLEND_ZERO ? kOverSolidOurs : kOverLeafOurs) + !ours);
         const HRESULT hr = g_realDrawIdx(d, t, base, minIdx, nv, start, prims);
+        if (count) OverEnd();
         if (glow) d->SetRenderState(D3DRS_ZWRITEENABLE, zw);
-        if (mesh && !wet) SoftLeaves(d, t, base, minIdx, nv, start, prims);
+        if (mesh && !wet) SoftLeaves(d, dst, t, base, minIdx, nv, start, prims);
         return hr;
     }
     ++g_tn;
@@ -786,6 +796,7 @@ bool Hook(IDirect3DDevice9* d) {
 }  // namespace
 
 void RiderMaskWorldBegin(IDirect3DDevice9* d) {
+    OverFrame(d);
     g_marking = false;
     g_marked = 0;
     g_playerDraws = 0;
@@ -799,6 +810,7 @@ void RiderMaskWorldBegin(IDirect3DDevice9* d) {
     g_riderN = CameraRiderPositions(g_riders, 8);
     if (g_riderN <= 0 || !Hook(d)) return;
     g_marking = true;
+    { CamView cv; g_eyeOk = CameraView(cv); if (g_eyeOk) std::copy(cv.pos, cv.pos + 3, g_eye); }
     { const PlaceLook* l = LookHere(); g_night = l && l->arena > 0; }
     g_cut = CameraFirstPerson() && !(g_test.on && g_test.eyes);
     LightingWorldBegin(d);

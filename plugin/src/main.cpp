@@ -15,6 +15,7 @@
 #include "settings_menu.h"
 #include "names.h"
 #include "pads.h"
+#include "pad_backup.h"
 #include "patches.h"
 #include "ds4_speaker.h"
 #include "ds5_haptics.h"
@@ -34,29 +35,6 @@ static std::string GuidString(const GUID& g) {
     return s;
 }
 
-// Keep a copy of the user's original pad settings the first time we take them over.
-static void BackupPadSettings(HKEY k) {
-    std::string path = g_cfg.gameDir + "\\" BMTX_FILE ".regbackup.txt";
-    if (GetFileAttributesA(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
-    FILE* f = std::fopen(path.c_str(), "w");
-    if (!f) return;
-    std::fprintf(f, "Original values of HKCU\\%s before " BMTX_NAME "\n", kSettingsKey);
-    for (int p = 0; p < 2; ++p) {
-        char name[16], buf[64];
-        DWORD sz = sizeof buf, type;
-        std::snprintf(name, sizeof name, "pad%d", p);
-        if (RegQueryValueExA(k, name, nullptr, &type, (BYTE*)buf, &sz) == ERROR_SUCCESS && type == REG_SZ)
-            std::fprintf(f, "%s=%s\n", name, buf);
-        for (int a = 0; a < ActionCount; ++a) {
-            DWORD v, vs = sizeof v;
-            std::snprintf(name, sizeof name, "gp%d_%d", p, a);
-            if (RegQueryValueExA(k, name, nullptr, &type, (BYTE*)&v, &vs) == ERROR_SUCCESS && type == REG_DWORD)
-                std::fprintf(f, "%s=%lu\n", name, v);
-        }
-    }
-    std::fclose(f);
-}
-
 // The game binds pads by instance GUID (pad0/pad1) and reads action codes from gpN_M.
 static void WritePadSettings() {
     HKEY k;
@@ -64,7 +42,11 @@ static void WritePadSettings() {
         Log("cannot open settings key");
         return;
     }
-    BackupPadSettings(k);
+    // a copy of the player's own the first time we take them over
+    const PadBackup kept = BackupPadSettings(k, g_cfg.gameDir + "\\" BMTX_FILE ".regbackup.txt",
+                                             (std::string("Original values of HKCU\\") + kSettingsKey + " before " BMTX_NAME).c_str(), ActionCount);
+    if (kept == PadBackup::NotTheirs) Log("pad settings: another copy of the game with " BMTX_NAME " wrote these, no backup made of them");
+    if (kept == PadBackup::Failed) Log("pad settings: could not write the backup");
     for (int p = 0; p < 2; ++p) {
         char name[16];
         std::snprintf(name, sizeof name, "pad%d", p);
@@ -165,7 +147,7 @@ static bool AnotherGameRunning() {
 
 static void Init(HMODULE self) {
     TestRead();
-    if ((uintptr_t)GetModuleHandleA(nullptr) == 0x400000 && AnotherGameRunning()) TerminateProcess(GetCurrentProcess(), 0);
+    if ((uintptr_t)GetModuleHandleA(nullptr) == 0x400000 && !(g_test.on && g_test.net) && AnotherGameRunning()) TerminateProcess(GetCurrentProcess(), 0);
     char path[MAX_PATH];
     GetModuleFileNameA(self, path, MAX_PATH);
     std::string dir = path;
@@ -189,6 +171,7 @@ static void Init(HMODULE self) {
         DiscordStart();
     }
     WatchdogStart();
+    TestNet();
     TestStart();
 
     void* orig = nullptr;

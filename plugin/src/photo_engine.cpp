@@ -19,10 +19,13 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
 #include "log.h"
+#include "ruts.h"
+#include "terrain.h"
 
 namespace {
 
@@ -67,8 +70,11 @@ RiderPlay g_riderPlay;
 // Rider object [[0x6D2C28]+0x4D8]; an animation component: type crc "animation" at +4, its object at +0xC.
 void __stdcall RecordPlay(const uint8_t* comp, const uint32_t* args) {
     const uint8_t* skate = *(uint8_t**)0x6D2C28;
-    const uint8_t* obj = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+    const uint8_t* obj = skate ? PlayerRider() : nullptr;
     if (!obj || *(const uint8_t**)(comp + 0xC) != obj || *(const uint32_t*)(comp + 4) != 0x72AD7B23) return;
+    static const uint32_t kFalls[] = {Crc("endo_Crash_Jump"), Crc("wheelie_Crash_Jump"), Crc("motox_Crash_Front02_Jump"), Crc("motox_Crash_Front03_Jump"), Crc("motox_Crash_Front04_Jump"), Crc("motox_Crash_Front05_Jump"),
+                                      Crc("motox_Crash_Front06_Jump"), Crc("motox_Crash_Front07_Jump"), Crc("motox_Crash_Front08_Jump"), Crc("motox_Crash_Front09_Jump"), Crc("motox_Crash_Front10_Jump")};
+    if (args[0] != g_riderPlay.args[0] && std::find(std::begin(kFalls), std::end(kFalls), args[0]) != std::end(kFalls)) RutsFell(*(const int*)(obj + 0x3B0));   // (the game's own number for why)
     g_riderPlay.comp = (void*)comp;
     std::memcpy(g_riderPlay.args, args, sizeof g_riderPlay.args);
 }

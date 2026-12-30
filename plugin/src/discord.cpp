@@ -28,6 +28,7 @@
 #include "settings_menu.h"
 #include "terrain.h"
 
+unsigned char* PlayerRider();   // terrain.h
 bool PhotoActive();   // photo_mode.h (not included: its headers define small)
 
 namespace {
@@ -334,7 +335,7 @@ bool ReadRaceRaw(uint8_t* skate, RaceRaw* r) {
     __try {
         uint8_t* rm = *(uint8_t**)(skate + 0x4B0);
         if (!rm || !rm[4]) return false;
-        uint8_t* sk = *(uint8_t**)(skate + 0x4D8);
+        uint8_t* sk = PlayerRider();
         if (!sk || *(uint32_t*)sk != 0x61E720 || !sk[0x288]) return false;
         uint8_t* sub = *(uint8_t**)(sk + 0x34C);
         if (!sub) return false;
@@ -431,7 +432,7 @@ bool __cdecl MTXE_MenuTitle(void* params, void* /*script*/) {
 int GameRacePhase() {
     __try {
         uint8_t* skate = *(uint8_t**)0x6D2C28;
-        uint8_t *rm = skate ? *(uint8_t**)(skate + 0x4B0) : nullptr, *sk = skate ? *(uint8_t**)(skate + 0x4D8) : nullptr;
+        uint8_t *rm = skate ? *(uint8_t**)(skate + 0x4B0) : nullptr, *sk = skate ? PlayerRider() : nullptr;
         if (!rm || !rm[4] || !sk || *(uint32_t*)sk != 0x61E720) return -1;
         uint8_t* lc = *(uint8_t**)(sk + 0x39C);
         if (!lc || *(uint32_t*)lc != 0x61E4AC) return -1;
@@ -557,9 +558,10 @@ void DiscordPoll() {
     } else {
         const char* activity = m ? m->text : "Riding";
         // place, lap and class only in races: the game keeps a race running in free ride and freestyle too
-        // (career free ride reported "1st of 5 · Lap 1/3")
+        // (career free ride reported "1st of 5 · Lap 1/3"), and in the online lobby, which is a free ride as well
+        static const uint32_t kLobby = Crc("NetLobby");
         const std::string mi = m ? m->icon : "";
-        const bool raceMode = mi == "race" || mi == "series" || mi == "multiplayer" || mi == "online";
+        const bool raceMode = modeName != kLobby && (mi == "race" || mi == "series" || mi == "multiplayer" || mi == "online");
         // Line 2: where, what kind of track and, in a race, its class (the race class of the player's bike):
         // "Minneapolis · Supercross 250cc"
         std::string track = m && m->track && g_cfg.discordShowTrack ? LevelName(skate) : std::string();

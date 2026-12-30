@@ -48,8 +48,9 @@ struct IsoImage {
         return size >= 17 * 2048;
     }
     bool Read(uint64_t off, uint32_t n, Bytes& out) const {
+        out.clear();
+        if (off > size || n > size - off || n > (256u << 20)) return false;   // before any memory is asked for: a damaged image can claim 4 GB
         out.resize(n);
-        if (off + n > size) return false;
         OVERLAPPED ov{};
         ov.Offset = (DWORD)off;
         ov.OffsetHigh = (DWORD)(off >> 32);
@@ -135,6 +136,7 @@ struct IsoImage {
                 if (l == 0) { i = (i / 2048 + 1) * 2048; continue; }
                 if (i + 33 > dir.size() || i + l > dir.size()) break;
                 const uint8_t nl = dir[i + 32];
+                if (i + 33 + nl > dir.size()) break;
                 std::string name((const char*)&dir[i + 33], nl);
                 name = name.substr(0, name.find(';'));
                 if (nl > 1 && !_stricmp(name.c_str(), part.c_str())) {
@@ -417,7 +419,7 @@ std::string ConvertXboxSong(const Bytes& riff, const std::string& outPath) {
         uint32_t len = *(const uint32_t*)&riff[i + 4];
         const uint8_t* c = &riff[i + 8];
         if (!std::memcmp(&riff[i], "data", 4)) len = (uint32_t)std::min<size_t>(len, riff.size() - i - 8);
-        if (i + 8 + len > riff.size()) break;
+        if (len > riff.size() - i - 8) break;   // (not i + 8 + len: that can go round past 4 GB)
         if (!std::memcmp(&riff[i], "fmt ", 4) && len >= 16) {
             tag = *(const uint16_t*)c;
             channels = *(const uint16_t*)(c + 2);
@@ -477,7 +479,7 @@ std::string ConvertSong(const At3Dll& at3, const Resampler& rs, const Bytes& rif
     for (size_t i = 12; i + 8 <= riff.size();) {
         const uint32_t len = *(const uint32_t*)&riff[i + 4];
         const uint8_t* c = &riff[i + 8];
-        if (i + 8 + len > riff.size()) break;
+        if (len > riff.size() - i - 8) break;   // (not i + 8 + len: that can go round past 4 GB)
         if (!std::memcmp(&riff[i], "fmt ", 4) && len >= 16) {
             channels = *(const uint16_t*)(c + 2);
             rate = (int)*(const uint32_t*)(c + 4);
@@ -712,8 +714,10 @@ bool ImportTracks(const std::string& game, const DiscImage& d) {
     int tracks = 0;
     for (const HedEntry& e : ParseHed(h)) {
         if (e.name.rfind("\\buildtracks\\", 0) != 0 || !EndsWith(e.name, ".prk")) continue;
+        const std::string file = e.name.substr(13);   // only the names we know: one with "..\" in it would end up outside the game folder
+        if (std::none_of(std::begin(kPspTrackFiles), std::end(kPspTrackFiles), [&](const char* t) { return !_stricmp(t, file.c_str()); })) continue;
         Bytes prk;
-        if (d.iso.Read(wo + e.off, e.size, prk) && WriteFileAll(game + "\\data\\buildtracks\\" + e.name.substr(13), prk)) ++tracks;
+        if (d.iso.Read(wo + e.off, e.size, prk) && WriteFileAll(game + "\\data\\buildtracks\\" + file, prk)) ++tracks;
     }
     if (tracks < 32 || !HasPspTracks(game)) {
         Fail("only %d of the 32 race tracks could be copied", tracks);

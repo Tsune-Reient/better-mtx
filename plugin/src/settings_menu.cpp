@@ -123,9 +123,9 @@ Opt g_opts[] = {
     {"gas_now", 21, [] { return NowGet(true); }, [](int) {}},
     {"brake_now", 21, [] { return NowGet(false); }, [](int) {}},
     {"analog_triggers", 2, [] { return g_edit.analogTriggers ? 1 : 0; }, [](int v) { g_edit.analogTriggers = v != 0; }},
-    {"steering", 2, [] { return g_edit.gyroSteering ? 1 : 0; }, [](int v) { g_edit.gyroSteering = v != 0; }},
-    {"gyro_sensitivity", 10, [] { return std::clamp(g_edit.gyroSensitivity - 1, 0, 9); },   // 1..10
-     [](int v) { g_edit.gyroSensitivity = v + 1; }},
+    {"steering", 3, [] { return g_edit.mouseSteering ? 2 : g_edit.gyroSteering ? 1 : 0; }, [](int v) { g_edit.gyroSteering = v == 1; g_edit.mouseSteering = v == 2; }},
+    {"steer_sensitivity", 10, [] { return std::clamp((g_edit.mouseSteering ? g_edit.mouseSensitivity : g_edit.gyroSensitivity) - 1, 0, 9); },   // 1..10, of what is chosen above
+     [](int v) { (g_edit.mouseSteering ? g_edit.mouseSensitivity : g_edit.gyroSensitivity) = v + 1; }},
     // Camera
     {"field_of_view", 9, [] { return std::clamp(g_edit.fovOffset / 5 + 2, 0, 8); }, [](int v) { g_edit.fovOffset = (v - 2) * 5; }},
     {"extra_cameras", 2, [] { return g_edit.extraCameras ? 1 : 0; }, [](int v) { g_edit.extraCameras = v != 0; }},
@@ -139,6 +139,10 @@ Opt g_opts[] = {
     {"surface_detail", 2, [] { return g_edit.surfaceDetail ? 1 : 0; }, [](int v) { g_edit.surfaceDetail = v != 0; }},
     {"sun_rays", 2, [] { return g_edit.sunRays ? 1 : 0; }, [](int v) { g_edit.sunRays = v != 0; }},
     {"ground_fog", 2, [] { return g_edit.groundFog ? 1 : 0; }, [](int v) { g_edit.groundFog = v != 0; }},
+    {"contrast", 11, [] { return std::clamp(g_edit.contrast, 0, 10); }, [](int v) { g_edit.contrast = v; }},
+    {"supersampling", 4, [] { return std::clamp(g_edit.supersampling, 1, 4) - 1; }, [](int v) { g_edit.supersampling = v + 1; }},
+    {"sharpening", 11, [] { return std::clamp(g_edit.sharpening, 0, 10); }, [](int v) { g_edit.sharpening = v; }},
+    {"frame_rate", 3, [] { return g_edit.frameRate == 24 ? 0 : g_edit.frameRate == 30 ? 1 : 2; }, [](int v) { g_edit.frameRate = v == 0 ? 24 : v == 1 ? 30 : 60; }},
     {"extra_dirt", 2, [] { return g_edit.extraDirt ? 1 : 0; }, [](int v) { g_edit.extraDirt = v != 0; }},
     {"vignette", 4, [] { return std::clamp(g_edit.vignette, 0, 3); }, [](int v) { g_edit.vignette = v; }},
     // Vibration
@@ -187,13 +191,14 @@ Opt* Find(void* params) {
 // The picture's own settings show at once, while one goes through them (user 2026-12-28: "make the look settings (classic/better) load immediately upon
 // setting"); saved like all others when the page is left.
 static bool g_lookChanged = false;
+static bool g_pictureRows = false;   // Supersampling to be shown again (the card refused a size)
 static void LookNow() {
     const Config& e = g_edit;
     Config& c = g_cfg;
     auto set = [](auto& dst, const auto& src) { if (dst != src) { dst = src; g_lookChanged = true; } };
     set(c.realisticLighting, e.realisticLighting); set(c.surfaceDetail, e.surfaceDetail); set(c.sunRays, e.sunRays); set(c.groundFog, e.groundFog);
     set(c.extraDirt, e.extraDirt); set(c.vignette, e.vignette); set(c.softShadows, e.softShadows); set(c.smoothEdges, e.smoothEdges);
-    set(c.speedBlur, e.speedBlur); set(c.fovOffset, e.fovOffset);
+    set(c.contrast, e.contrast); set(c.sharpening, e.sharpening); set(c.frameRate, e.frameRate); set(c.speedBlur, e.speedBlur); set(c.fovOffset, e.fovOffset);
 }
 static void ResetEdit() {
     g_edit = g_cfg;
@@ -227,6 +232,8 @@ bool __cdecl MTXE_GetOption(void* params, void* script) {
     return true;
 }
 
+static bool g_steerRow = false;   // Steering changed: the sensitivity row below shows the other one's
+
 // option_write_script: 'value' = the new list index. Kept until the page is left.
 bool __cdecl MTXE_SetOption(void* params, void* /*script*/) {
     Opt* o = Find(params);
@@ -244,6 +251,10 @@ bool __cdecl MTXE_SetOption(void* params, void* /*script*/) {
         static const uint32_t kWinMode = Crc("window_mode"), kWinSizeKey = Crc("window_size");
         if (o->key == kWinMode) DisplaySetMode(g_edit.windowMode);
         if (o->key == kWinSizeKey) DisplaySetWindowSize(g_edit.windowSize);
+        static const uint32_t kSteering = Crc("steering");
+        if (o->key == kSteering) g_steerRow = true;
+        static const uint32_t kSuper = Crc("supersampling");
+        if (o->key == kSuper) DisplaySetSupersampling(g_edit.supersampling);
     }
     return true;
 }
@@ -255,10 +266,14 @@ static DWORD g_menuClosedAt = 0;
 // after pressing done or quitting"): Done / Back to another page, Start to the pause menu, the menus closed. Before,
 // moving between our own pages kept the changes pending (a list of page titles, out of date after the rename).
 static bool g_exiting = false;
+static bool g_lightingPage = false;
+static bool g_controlsPage = false;
 static bool g_triggerPage = false;   // Trigger Calibration is open: its readings follow the triggers
 void SettingsMenuTitle(const std::string& title) {
     g_menuOpen = !title.empty();
     g_triggerPage = title == "Trigger Calibration";
+    g_lightingPage = title == "Lighting";
+    g_controlsPage = title == "Controls";
     if (!g_menuOpen) g_menuClosedAt = GetTickCount();
     if (g_dirty) {
         Log("settings menu: page left for '%s', applying", g_menuOpen ? title.c_str() : "(menus closed)");
@@ -280,6 +295,14 @@ void SettingsPoll() {
     else if (const int gas = NowGet(true), brake = NowGet(false); gas != gasWas || brake != brakeWas) {
         gasWas = gas; brakeWas = brake;
         EngineRunScript("mtxe_refresh_triggers");
+    }
+    if (g_steerRow) {
+        g_steerRow = false;
+        if (g_controlsPage) EngineRunScript("mtxe_refresh_steering");
+    }
+    if (g_pictureRows) {
+        g_pictureRows = false;
+        if (g_lightingPage) EngineRunScript("mtxe_refresh_picture");
     }
     if (g_dirty && !g_menuOpen && GetTickCount() - g_menuClosedAt > 1000) {
         Log("settings menu: menus closed, applying");
@@ -330,6 +353,8 @@ bool __cdecl MTXE_ApplySettings(void* /*params*/, void* /*script*/) {
     set(c.analogTriggers, e.analogTriggers);
     set(c.gyroSteering, e.gyroSteering);   // the controller thread switches the motion sensors to match
     set(c.gyroSensitivity, e.gyroSensitivity);
+    set(c.mouseSteering, e.mouseSteering);   // read live by mouse.cpp
+    set(c.mouseSensitivity, e.mouseSensitivity);
     // Camera (read live by camera.cpp)
     set(c.fovOffset, e.fovOffset);
     set(c.extraCameras, e.extraCameras);
@@ -342,6 +367,11 @@ bool __cdecl MTXE_ApplySettings(void* /*params*/, void* /*script*/) {
     set(c.sunRays, e.sunRays);           // read live by sun.cpp
     set(c.groundFog, e.groundFog);       // read live by fog.cpp
     set(c.extraDirt, e.extraDirt);       // read live by dirt.cpp
+    set(c.contrast, e.contrast);         // read live by brightness.cpp
+    set(c.supersampling, e.supersampling);
+    if (live) DisplaySetSupersampling(c.supersampling);
+    set(c.sharpening, e.sharpening);     // read live by sharpen.cpp
+    set(c.frameRate, e.frameRate);       // read live by perf.cpp
     set(c.vignette, e.vignette);         // read live by vignette.cpp
     // Vibration
     set(c.rumble, e.rumble); set(c.rumbleScale, e.rumbleScale);
@@ -378,6 +408,13 @@ bool __cdecl MTXE_ApplySettings(void* /*params*/, void* /*script*/) {
     }
     ResetEdit();
     return true;
+}
+
+void SettingsSupersampling(int scale) {
+    g_cfg.supersampling = scale;
+    if (g_ready) g_edit.supersampling = scale;
+    g_pictureRows = true;
+    SettingsSave();
 }
 
 void SettingsWindowResized(const std::string& size) {

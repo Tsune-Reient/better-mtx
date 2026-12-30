@@ -199,7 +199,9 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li><b>Soft Shadows:</b> the rider's shadow gets a soft edge instead of the original blocky, stepped one</li>
 <li><b>Smooth Edges:</b> anti-aliasing for the 3D world, so riders, bikes and the track lose their jagged steps while the menus and text stay crisp</li>
 <li><b>Vignette:</b> darker edges while you ride, for a focused look. Sides darkens the corners, Top shades the sky from the top down, and Both does both</li>
-<li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default</li>
+<li><b>Supersampling:</b> got a strong graphics card? The game is drawn at 2, 3 or 4 times the size each way and shrunk to your screen, for the smoothest edges and finest detail. It changes right there in the menu, no restart. 2x is already four times the work and 4x is sixteen, so it's off until you want it, and exclusive fullscreen becomes borderless while it's on</li>
+<li><b>Sharpening:</b> brings the fine detail of the picture forward, from 10 to 100, with or without Supersampling</li>
+<li>Everything is under <b>Display &gt; Advanced</b>, on the <b>Lighting</b> and <b>Effects</b> pages. All of it is on by default, apart from Supersampling and Sharpening</li>
 <li>60 fps comes first, and the look stays: where a heavy part of a level drops below 60, only small things such as the ambient occlusion step aside, and come back shortly after. The lighting, sun, fog, water, textures and blur are never switched off</li>
 </ul>
 
@@ -252,6 +254,8 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>Your ride's Speed Blur and Vignette come along, already set up, and can be turned down in the panel</li>
 <li>Photos are saved as PNGs in <b>Pictures\MTX Mototrax Captures</b>, without the menus or the HUD, at the size the game is drawn at (Render Size: Full gives the largest)</li>
 <li>Works with a controller or with the keyboard and mouse</li>
+<li>With the mouse you can point at the settings, the tabs and the bar at the bottom, or press <b>M</b> and it moves the camera instead (<b>M</b> again switches back)</li>
+<li>The free camera has no leash: fly as far from the bike as you like</li>
 </ul>
 
 <img src="docs/images/photo-mode.jpg" width="100%" alt="A photo: the rider stretched out behind the bike in a Superman, the front wheel close to the camera, with motion blur, letterbox and Better MTX logo"><br>
@@ -303,6 +307,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>The triggers are fully analog: a light pull gives gentle throttle or light braking, and the full effect comes as you squeeze them all the way</li>
 <li>Gyro steering: on a DualShock 4, DualSense or Switch Pro, steer by tilting the controller like a wheel, with adjustable sensitivity (Controls &gt; Steering)</li>
 <li>Trigger Calibration: set where the gas and brake triggers start and where they reach full, with live readings</li>
+<li>Mouse steering: set Controls &gt; Steering to Mouse and lean by moving it left and right, with adjustable sensitivity</li>
 <li>Menus can be navigated with the d-pad, the sticks or the mouse</li>
 <li>The pause menu's Help page shows the controls for the connected controller</li>
 </ul>
@@ -477,7 +482,9 @@ plugin/            CMake project (Visual Studio 18 2026, Win32)
     shaders/         photo.hlsl and the compiled photo_shaders.h (tools/build_shaders.ps1)
     test.*           background test mode (hidden window, no sound; plugin/test/bgtest.ps1)
     brightness.*     brightness sliders, UI vertex colour, world pass, 4:3 UI on wide screens
-    display.*        window mode: D3D9 CreateDevice/Reset wrap, ShowWindow/cursor fixes
+    display.*        window mode: D3D9 CreateDevice/Reset wrap, ShowWindow/cursor fixes; Supersampling
+    sharpen.*        Supersampling's shrink to the window, and Sharpening
+    pad_backup.h     the player's own controller settings kept before the plugin's go in, shared with setup
     settings_menu.*  Options > Better MTX pages
     discord.*        Discord rich presence
     audio_hook.*     DirectSound hooks, engine telemetry (revs)
@@ -554,6 +561,7 @@ Every patch checks the original bytes before changing anything. When they don't 
 - **[SAxense](https://github.com/egormanga/SAxense)** by [egormanga](https://github.com/egormanga) and **[dualsense-tester](https://github.com/daidr/dualsense-tester)** by [Xuezhou Dai](https://github.com/daidr), whose notes on the DualSense haptics and speaker reports made those features possible
 - **[DS4AudioStreamer](https://github.com/asimonf/DS4AudioStreamer)** by [Alberto Simon](https://github.com/asimonf) and **[Playing sound on DualShock4 from a computer](https://habr.com/ru/articles/302356/)** by a1ien_n3t on Habr, which showed how the DualShock 4 takes sound over Bluetooth
 - **[FFmpeg](https://ffmpeg.org)**'s ATRAC3plus decoder, as extracted by **[PPSSPP](https://github.com/hrydgard/ppsspp)** (at3_standalone), which reads the songs on the PSP disc image
+- **[Tsune-Reient](https://github.com/Tsune-Reient)** for Supersampling and Sharpening, and the fix for the 4K loading screen crash ([#2](https://github.com/steb-git/better-mtx/pull/2)), written with OpenAI's ChatGPT
 - **Shaalek** for the [MTX PRO mod](https://www.moddb.com/mods/mtx-pro-mod-v01/downloads/mtx-pro-v0-1)
 
 ## Licenses and Legal

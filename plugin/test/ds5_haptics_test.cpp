@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
         std::puts("2. Press Enter, then listen: a steady tone (6 s), a short pause, then music (6 s).\n");
         std::getchar();
         PlayToneAndMusic(argv[2]);
-        std::puts("\nDone. Tell Claude whether the tone and the music still had gaps. Press Enter to close.");
+        std::puts("\nDone. Did the tone and the music still have gaps? Press Enter to close.");
         std::getchar();
         return 0;
     }    Ds5HapticsStart();

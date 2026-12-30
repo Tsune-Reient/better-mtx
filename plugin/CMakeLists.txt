@@ -21,9 +21,9 @@ add_library(BetterMTX SHARED
   src/patches.cpp
   src/audio_hook.cpp
   src/bikecolor.cpp src/terrain.cpp src/brightness.cpp src/settings_menu.cpp src/discord.cpp src/display.cpp
-  src/ds4_speaker.cpp src/ds5_haptics.cpp src/usb_pad.cpp src/watchdog.cpp src/unplug.cpp src/mapper.cpp src/mapper_scan.cpp src/steam_haptics.cpp src/perf.cpp src/keys.cpp src/konami.cpp src/test.cpp src/throttle.cpp src/intro.cpp src/psp_music.cpp
+  src/ds4_speaker.cpp src/ds5_haptics.cpp src/usb_pad.cpp src/watchdog.cpp src/unplug.cpp src/mapper.cpp src/mapper_scan.cpp src/steam_haptics.cpp src/perf.cpp src/keys.cpp src/konami.cpp src/test.cpp src/throttle.cpp src/intro.cpp src/psp_music.cpp src/ps2_movie.cpp src/mpeg2.cpp
   src/camera.cpp src/photo_mode.cpp src/photo_engine.cpp src/photo_fx.cpp src/photo_ui.cpp src/photo_save.cpp
-  src/photo_logo.cpp src/ride_blur.cpp src/shadows.cpp src/lighting.cpp src/sun.cpp src/sun_map.cpp src/lamps.cpp src/surface.cpp src/map_cache.cpp src/water.cpp src/tracks.cpp src/ruts.cpp src/looks.cpp src/flip.cpp src/fog.cpp src/gpu_prof.cpp src/dirt.cpp src/vignette.cpp src/lens.cpp src/arms.cpp src/units.cpp src/mouse.cpp
+  src/photo_logo.cpp src/ride_blur.cpp src/shadows.cpp src/lighting.cpp src/sun.cpp src/sun_map.cpp src/lamps.cpp src/surface.cpp src/map_cache.cpp src/water.cpp src/tracks.cpp src/ruts.cpp src/jobs.cpp src/litter.cpp src/world_draw.cpp src/looks.cpp src/flip.cpp src/fog.cpp src/gpu_prof.cpp src/dirt.cpp src/vignette.cpp src/sharpen.cpp src/lens.cpp src/rain_lens.cpp src/net_riders.cpp src/arms.cpp src/units.cpp src/mouse.cpp
     src/rider_mask.cpp
     res/plugin.rc
 )
@@ -88,6 +88,19 @@ set_target_properties(setup PROPERTIES OUTPUT_NAME "BetterMTX-Setup")
 target_compile_definitions(setup PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(setup PRIVATE /W4 /permissive- /utf-8)
 target_link_libraries(setup PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
+
+# The backup of the player's controller settings, and setup putting them back (a registry of its own, never the real one)
+add_executable(padbackup_test test/padbackup_test.cpp src/config.cpp)
+target_compile_definitions(padbackup_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(padbackup_test PRIVATE /utf-8)
+target_include_directories(padbackup_test PRIVATE "${SDL3_ROOT}/include")
+target_link_libraries(padbackup_test PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
+
+# Setup against damaged and tampered disc images, songs and qb.pre files
+add_executable(import_test test/import_test.cpp src/config.cpp)
+target_compile_definitions(import_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_compile_options(import_test PRIVATE /utf-8)
+target_link_libraries(import_test PRIVATE bcrypt shell32 ole32 uuid advapi32 user32 comdlg32 opus)
 
 add_executable(rumble_test test/rumble_test.cpp src/hid_rumble.cpp src/log.cpp)
 target_link_libraries(rumble_test PRIVATE setupapi hid winmm)
@@ -163,5 +176,7 @@ endforeach()
 target_sources(setup PRIVATE setup/setup.manifest)
 
 # Decodes a Better MTX song file (PSP import) to WAV, for checks
+add_executable(ps2movie_test test/ps2movie_test.cpp src/mpeg2.cpp)
+target_compile_definitions(ps2movie_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 add_executable(songcheck test/songcheck.cpp)
 target_link_libraries(songcheck PRIVATE opus)

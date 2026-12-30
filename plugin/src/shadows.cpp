@@ -15,13 +15,17 @@
 #include <d3d9.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 
+#include "camera.h"
 #include "config.h"
 #include "lighting.h"
 #include "log.h"
+#include "photo_mode.h"
 #include "ride_blur.h"
+#include "terrain.h"
 #include "test.h"
 #include "shaders/photo_shaders.h"
 
@@ -83,6 +87,96 @@ bool Box(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UINT count, const void* ver
     return out.left < out.right && out.top < out.bottom;
 }
 
+// Which riders' shadows can't be in the picture. The game draws each rider's whole model once more for his shadow and then goes through the ground's
+// triangles for him, also for those far behind the camera: in front of a field of eight that is most of them (2026-12-29).
+struct Caster { const uint8_t* entry; bool out, mine; };
+Caster g_casters[32];
+int g_nCasters = 0;
+bool g_looking = false;            // in the game's shadow pass: decide; later in the picture: the same answers
+CamView g_eye[2];
+bool g_nowOut = false;             // test: the one at work would be left out
+int g_wrong = 0, g_outs = 0, g_seen = 0;
+
+// Wholly beyond one side of the view (sides pushed out by ten degrees and five feet)? The light is a square column, 10 feet wide; ground that begins in it is
+// darkened along all of it, so it counts far beyond its ends.
+bool Beyond(const CamView& c, const float (&at)[3], const float (&axis)[3][3]) {
+    const float wide = std::tan(std::min(std::atan(c.tanX) + 0.175f, 1.45f));   // (up and down as far as sideways: more than it is)
+    bool out[5] = {true, true, true, true, true};
+    for (int i = 0; i < 8; ++i) {
+        float d[3], v[3];
+        for (int k = 0; k < 3; ++k) d[k] = at[k] + axis[0][k] * (i & 1 ? 100.0f : -100.0f) + axis[1][k] * (i & 2 ? 100.0f : -100.0f) + axis[2][k] * (i & 4 ? 2000.0f : -2000.0f) - c.pos[k];
+        v[0] = d[0] * c.right[0] + d[1] * c.right[1] + d[2] * c.right[2];
+        v[1] = d[0] * c.up[0] + d[1] * c.up[1] + d[2] * c.up[2];
+        v[2] = d[0] * c.fwd[0] + d[1] * c.fwd[1] + d[2] * c.fwd[2] + 60;
+        const float w = v[2] * wide + 60;
+        out[0] = out[0] && v[0] > w; out[1] = out[1] && -v[0] > w; out[2] = out[2] && v[1] > w; out[3] = out[3] && -v[1] > w; out[4] = out[4] && v[2] < 0;
+    }
+    return out[0] || out[1] || out[2] || out[3] || out[4];
+}
+bool LeftOut(const uint8_t* e) {
+    for (int i = 0; i < g_nCasters; ++i) if (g_casters[i].entry == e) return g_casters[i].out;
+    if (!g_looking || g_nCasters >= 32) return false;
+    const float* m = (const float*)(e + 0xC);   // world to light, points as rows
+    float axis[3][3], at[3], me[3];
+    for (int a = 0; a < 3; ++a) for (int k = 0; k < 3; ++k) axis[a][k] = m[k * 4 + a];
+    for (int k = 0; k < 3; ++k) at[k] = -(m[12] * axis[0][k] + m[13] * axis[1][k] + m[14] * axis[2][k]);
+    bool out = false, mine = true;
+    if (std::isfinite(at[0] + at[1] + at[2]) && CameraRiderPos(me)) {
+        const float d[3] = {me[0] - at[0], me[1] - at[1], me[2] - at[2]};
+        const float x = d[0] * axis[0][0] + d[1] * axis[0][1] + d[2] * axis[0][2], y = d[0] * axis[1][0] + d[1] * axis[1][1] + d[2] * axis[1][2];
+        mine = x * x + y * y < 90 * 90;   // the player's own always stays
+        out = !mine && Beyond(g_eye[0], at, axis) && Beyond(g_eye[1], at, axis);
+    }
+    g_casters[g_nCasters++] = {e, out, mine};
+    ++g_seen; g_outs += out;
+    return out;
+}
+using Next_t = uint8_t*(__thiscall*)(void*, int);
+// The others' shadow pictures are drawn in turns, each in every second frame (2026-12-29: eight of them, 1.1 ms of the card a frame): their pose is 1/60 s old
+// then, the place on the ground is not (the game works that out for each frame anew). Only while a picture of the frame before is there, and only in a
+// crowd: with a few riders it saves next to nothing, and the shadow of one close by must not go in half steps (user 2026-12-30: "weird shadow flickers").
+struct Drawn { const uint8_t* entry; unsigned frame; };
+Drawn g_drawn[32];
+unsigned g_passes = 0;
+int g_crowd = 0;   // others' shadows in the last frame
+bool OldWillDo(const uint8_t* e) {
+    if (!g_looking || g_crowd < 5 || TestOld(kOldHalf)) return false;
+    Drawn* q = nullptr;
+    for (Drawn& x : g_drawn) if (x.entry == e) { q = &x; break; }
+    if (!q) {
+        q = std::min_element(g_drawn, g_drawn + 32, [](const Drawn& a, const Drawn& b) { return a.frame < b.frame; });
+        *q = {e, 0};
+    }
+    int at = 0;
+    while (at < g_nCasters && g_casters[at].entry != e) ++at;
+    const bool mine = at < g_nCasters && g_casters[at].mine;
+    if (!mine && q->frame && q->frame + 1 == g_passes && ((q - g_drawn) + g_passes) % 2) return true;
+    q->frame = g_passes;
+    return false;
+}
+uint8_t* __fastcall NextCaster(void* list, void* /*edx*/, int arg) {   // the game's list of who has a shadow
+    uint8_t* e = ((Next_t)0x57CAB0)(list, arg);
+    if (g_test.on && (g_test.old & kCheckShadows)) { g_nowOut = e && LeftOut(e); return e; }
+    while (e && (LeftOut(e) || OldWillDo(e))) e = ((Next_t)0x57CAB0)(list, arg);
+    return e;
+}
+void __cdecl ShadowPassHook() {   // 0x59C47B: before the world, the riders as their light sees them
+    g_crowd = 0;
+    for (int i = 0; i < g_nCasters; ++i) g_crowd += !g_casters[i].mine && !g_casters[i].out;
+    g_nCasters = 0;
+    ++g_passes;
+    // (0x73E6D8: how many views; what the camera will be is known only later in the frame: out of sight both for the game's own and the last picture's)
+    g_looking = !TestOld(kOldShadows) && PlayerRiding() && !PhotoActive() && *(volatile int*)0x73E6D8 == 1 && CameraView(g_eye[0]) && CameraDrawn(g_eye[1]);
+    ((void(__cdecl*)())0x5BBFC0)();
+    g_looking = false;
+    if (static DWORD told = 0; g_test.on && GetTickCount() - told > 5000) {
+        told = GetTickCount();
+        if (g_seen) Log("shadows: %d of %d left out, not in the picture%s", g_outs, g_seen, g_test.old & kCheckShadows ? (g_wrong ? "; SOME WERE" : "; none was") : "");
+        if (g_wrong) Log("shadows: %d draws of those were in the picture", g_wrong);
+        g_seen = g_outs = g_wrong = 0;
+    }
+}
+
 HRESULT __stdcall ShadowDrawHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UINT count, const void* verts, UINT stride) {
     const DrawUp_t draw = (DrawUp_t)(*(void***)d)[83];
     const int level = Level();
@@ -103,6 +197,7 @@ HRESULT __stdcall ShadowDrawHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UIN
     bool none = false;
     const bool boxed = Box(d, type, count, verts, stride, box, none);
     if (none) return D3D_OK;   // nothing of it in the picture
+    if (g_nowOut) ++g_wrong;
     DWORD scissorWas = FALSE, tf = 0xFFA0A0A0;
     d->GetRenderState(D3DRS_TEXTUREFACTOR, &tf);
     UINT size = 256;
@@ -159,6 +254,20 @@ HRESULT __stdcall ShadowDrawHook(IDirect3DDevice9* d, D3DPRIMITIVETYPE type, UIN
 }  // namespace
 
 void InstallShadows() {
+    const struct { uintptr_t at, was; void* fn; } calls[] = {{0x59C47B, 0x5BBFC0, (void*)&ShadowPassHook}, {0x5BC04F, 0x57CAB0, (void*)&NextCaster}, {0x5BC25E, 0x57CAB0, (void*)&NextCaster},
+        {0x5BC43A, 0x57CAB0, (void*)&NextCaster}, {0x5BC915, 0x57CAB0, (void*)&NextCaster}};
+    bool same = true;
+    for (const auto& c : calls) same = same && *(const uint8_t*)c.at == 0xE8 && c.at + 5 + *(const int32_t*)(c.at + 1) == c.was;
+    for (const auto& c : calls) {
+        if (!same) break;
+        const int32_t rel = (int32_t)((uintptr_t)c.fn - (c.at + 5));
+        DWORD old;
+        VirtualProtect((void*)(c.at + 1), 4, PAGE_EXECUTE_READWRITE, &old);
+        std::memcpy((void*)(c.at + 1), &rel, 4);
+        VirtualProtect((void*)(c.at + 1), 4, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), (void*)c.at, 5);
+    }
+    if (!same) Log("shadows: unexpected bytes, drawn for every rider as before");
     const uintptr_t site = 0x5BC8D4;
     if (std::memcmp((void*)site, "\xFF\x92\x4C\x01\x00\x00", 6)) {   // call [edx+0x14C] (DrawPrimitiveUP)
         Log("soft shadows: shadow code differs, shadows left as they are");

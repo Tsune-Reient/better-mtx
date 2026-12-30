@@ -132,7 +132,7 @@ float g_c[5][4];             // PS_Gloss's constants for this frame (c0's w and 
 int g_glossDraws = 0;
 
 // ---- background test: GPU time of the world and of the pass over it --------------------------------------------
-struct Timer { IDirect3DQuery9 *dis = nullptr, *freq = nullptr, *t[5] = {}; bool pending = false, on = false, lit = false; };
+struct Timer { IDirect3DQuery9 *dis = nullptr, *freq = nullptr, *t[5] = {}; bool pending = false, on = false, lit = false; int turn = -1; };
 Timer g_t[4];
 int g_tNext = 0;
 Timer* g_tNow = nullptr;
@@ -154,6 +154,14 @@ Cost g_cost[] = {{"all on", 0}, {"no fog", kOffFog}, {"no floodlights", kOffAren
     {"no blur", kOffBlur}, {"no gloss", kOffGloss}, {"no surface", kOffSurface}, {"no clods", kOffClods}, {"old filter", kOffFilter}, {"no edges", kOffEdges}, {"no sun shadows", kOffShade}, {"hard leaves", kOffLeaves}, {"no soft shadow", kOffShadow}, {"no vignette", kOffVig}, {"no ruts", kOffRuts}, {"no dirt", kOffDirt | kOffTracks}, {"no looks", kOffLooks}, {"game alone", ~0u}};
 int g_costNow = 0;
 bool g_costCount = false;
+// cost=32 (+2 riding): one effect off, all on, the next one off, all on ...; each only against the two "all on" beside it, so that a changing picture counts little.
+// "nothing" changes nothing: what it seems to save is the error.
+struct Pair { const char* name; unsigned off; std::vector<float> card, frame; };
+Pair g_pair[] = {{"nothing", 0}, {"light pass", kOffLight}, {"speed blur", kOffBlur}, {"surface detail", kOffSurface}, {"sun shadows", kOffShade}, {"ground fog", kOffFog}, {"occlusion", kOffAo}, {"ruts", kOffRuts | kOffClodsLaid},
+    {"dirt, tracks", kOffDirt | kOffTracks | kOffClods}, {"smooth edges", kOffEdges}, {"soft shadow", kOffShadow}, {"water", kOffWater}, {"gloss", kOffGloss}, {"contrast, vignette", kOffPunch | kOffVig}, {"all of them", ~0u}};
+int g_turn = -1;                          // the turn now, even: all on
+bool g_turnCount = false;
+struct Turn { std::vector<float> card, frame; } g_turns[3];   // by turn % 3
 void TimerPoll() {
     for (Timer& q : g_t) {
         if (!q.pending) continue;
@@ -167,7 +175,8 @@ void TimerPoll() {
         if (dis || !f || t[1] < t[0] || t[2] < t[1] || t[3] < t[2] || t[4] < t[3]) continue;
         if (g_tSeg[0].size() < 600) for (int i = 0; i < 4; ++i) g_tSeg[i].push_back((float)((double)(t[i + 1] - t[i]) * 1000.0 / (double)f));
         if (!g_test.on) continue;
-        if (g_test.cost && g_costCount) g_cost[g_costNow].gpu.push_back((float)((double)(t[4] - t[0]) * 1000.0 / (double)f));
+        if (q.turn >= 0 && q.turn > g_turn - 2) g_turns[q.turn % 3].card.push_back((float)((double)(t[4] - t[0]) * 1000.0 / (double)f));
+        if (g_test.cost && !(g_test.cost & 32) && g_costCount) g_cost[g_costNow].gpu.push_back((float)((double)(t[4] - t[0]) * 1000.0 / (double)f));
         g_tWorld[q.lit].push_back((float)((double)(t[1] - t[0]) * 1000.0 / (double)f));
         g_tDirt[q.lit].push_back((float)((double)(t[2] - t[1]) * 1000.0 / (double)f));
         g_tPass[q.lit].push_back((float)((double)(t[3] - t[2]) * 1000.0 / (double)f));
@@ -188,6 +197,29 @@ void LightingCostFrame() {
     const DWORD t = GetTickCount(), start = g_test.t0 + (g_test.rideAt + g_test.costFrom) * 1000, turn = g_test.costTurn ? g_test.costTurn : g_test.costFor ? 350 : 700;
     static int frames = 0;
     if (t < start) return;
+    if (g_test.cost & 32) {
+        constexpr int n = (int)std::size(g_pair);
+        if (g_turnCount) g_turns[g_turn % 3].frame.push_back(ms);
+        if (!told) told = t;
+        if (g_turn < 0 || t - from > 330) {
+            // the turn before the one now ending has all its card times by now: compare it with those beside it
+            if (const int was2 = g_turn - 1; was2 > 0 && (was2 & 1)) {
+                Turn &a = g_turns[(was2 - 1) % 3], &b = g_turns[was2 % 3], &c = g_turns[(was2 + 1) % 3];
+                Pair& p = g_pair[(was2 / 2) % n];
+                if (a.card.size() > 2 && b.card.size() > 2 && c.card.size() > 2) p.card.push_back((Mid(a.card) + Mid(c.card)) * 0.5f - Mid(b.card));
+                if (a.frame.size() > 2 && b.frame.size() > 2 && c.frame.size() > 2) p.frame.push_back((Mid(a.frame) + Mid(c.frame)) * 0.5f - Mid(b.frame));
+            }
+            ++g_turn; from = t;
+            g_turns[g_turn % 3] = {};
+            g_test.off = g_turn & 1 ? g_pair[(g_turn / 2) % n].off : 0;
+        }
+        g_turnCount = t - from > 110;
+        if (t - told < (g_test.costFor ? g_test.costFor : 40) * 1000u) return;
+        done = true; g_turnCount = false; g_test.off = 0;
+        for (Pair& p : g_pair) if (!p.card.empty() && !p.frame.empty())
+            Log("cost pair: %-20s card %.2f ms (half of them %.2f to %.2f), frame %.2f ms (%.2f to %.2f), %d times", p.name, Mid(p.card), Mid(p.card, 0.25f), Mid(p.card, 0.75f), Mid(p.frame), Mid(p.frame, 0.25f), Mid(p.frame, 0.75f), (int)p.card.size());
+        return;
+    }
     if (!from) from = told = t;
     if (g_costCount) g_cost[g_costNow].ms.push_back(ms);
     ++frames;
@@ -235,6 +267,7 @@ void TimerBegin(IDirect3DDevice9* d) {
     q.dis->Issue(D3DISSUE_BEGIN);
     q.t[0]->Issue(D3DISSUE_END);
     q.lit = g_test.sunAB || g_test.surfAB ? (GetTickCount() / 2000) % 2 != 0 : g_on;
+    q.turn = g_turnCount ? g_turn : -1;
     g_tNow = &q;
 }
 
@@ -274,7 +307,13 @@ void LightingWorldBegin(IDirect3DDevice9* d) {
         const bool seen = CameraView(cv);
         for (int i = 0; i < n; ++i) {
             // the shine of a rider far away isn't seen, and in a race's first seconds the processor has no time for it
-            if (i && seen && i < m && std::hypot(at[i][0] - cv.pos[0], at[i][2] - cv.pos[2]) > (RideBlurGuardLite() ? 260 : 900)) continue;
+            // (it goes a good way behind where it comes, or a rider keeping that distance flickers)
+            static bool shines[8] = {};
+            if (i && seen && i < m) {
+                const float away = std::hypot(at[i][0] - cv.pos[0], at[i][2] - cv.pos[2]), reach = RideBlurGuardLite() && n > 4 ? 260.0f : 900.0f;
+                shines[i] = away < (shines[i] ? reach * 1.3f : reach);
+                if (!shines[i]) continue;
+            }
             MapModel((uint8_t*)riders[i], i == 0);
         }
     };
@@ -566,7 +605,7 @@ void LightingWorldPass(IDirect3DDevice9* d) {
         if (!f.QuadPart) QueryPerformanceFrequency(&f);
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
-        if (!PhotoActive() && !EngineGamePaused()) WaterFrame(std::min((float)((double)(now.QuadPart - was.QuadPart) / f.QuadPart), 0.1f));
+        if (!PhotoFrozen() && !EngineGamePaused()) WaterFrame(std::min((float)((double)(now.QuadPart - was.QuadPart) / f.QuadPart), 0.1f));
         was = now;
         // the place's own light and air (not the 60 fps guard's: the light costs nothing worth having)
         const bool on = g_test.on && (g_test.lightAB || g_test.lighting >= 0) ? LightingOn() : g_cfg.realisticLighting;

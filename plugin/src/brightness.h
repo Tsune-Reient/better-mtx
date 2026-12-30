@@ -9,5 +9,6 @@ struct IDirect3DDevice9;
 void BrightnessTestPresent(IDirect3DDevice9* dev);   // test load=N, before each Present
 bool GameTalking();   // a career conversation is on screen (game thread)
 float GameExposure();
+float GameContrast();   // [Display] Contrast for Punch() in photo.hlsl, 0..0.78, 0 = the game's own
 // Without shaders: a plain multiply blended over the bound target (factor, 1 = none; up to 2).
 void BrightnessBlend(IDirect3DDevice9* dev, float factor);

@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -12,6 +13,7 @@
 #include "config.h"
 #include "audio_hook.h"
 #include "log.h"
+#include "patches.h"
 #include "terrain.h"
 #include "photo_save.h"
 
@@ -83,6 +85,8 @@ void TestRead() {
         else if (!std::strcmp(p, "feel")) g_test.feel = true;
         else if (!std::strcmp(p, "nolaid")) g_test.noLaid = true;
         else if (!std::strcmp(p, "rutlog")) g_test.rutLog = true;
+        else if (!std::strncmp(p, "laps=", 5)) g_test.laps = (float)std::atof(p + 5);
+        else if (!std::strncmp(p, "rain=", 5)) g_test.rain = (float)std::atof(p + 5);
         else if (!std::strcmp(p, "grounds")) g_test.grounds = true;
         else if (!std::strncmp(p, "gas=", 4)) g_test.gasScale = (float)std::atof(p + 4);
         else if (!std::strncmp(p, "photo=", 6)) g_test.photoAt = std::atoi(p + 6);
@@ -91,8 +95,17 @@ void TestRead() {
         else if (!std::strncmp(p, "blur=", 5)) g_test.speedBlur = std::atoi(p + 5);
         else if (!std::strncmp(p, "bshot=", 6)) g_test.blurShotAt = std::atoi(p + 6);
         else if (!std::strncmp(p, "bshots=", 7)) g_test.blurShots = std::atoi(p + 7);
+        else if (!std::strncmp(p, "bgap=", 5)) g_test.blurGap = (float)std::atof(p + 5);
         else if (!std::strcmp(p, "spk")) g_test.speaker = true;
+        else if (!std::strcmp(p, "net")) g_test.net = true;
+        else if (!std::strcmp(p, "netlog")) g_test.netLog = true;
+        else if (!std::strcmp(p, "follow")) g_test.follow = true;
+        else if (!std::strcmp(p, "nethost")) g_test.netHost = true;
         else if (!std::strcmp(p, "keys")) g_test.keyPrompts = true;
+        else if (!std::strcmp(p, "over")) g_test.over = true;
+        else if (!std::strncmp(p, "old=", 4)) g_test.old = std::strtoul(p + 4, nullptr, 0);
+        else if (!std::strncmp(p, "offab=", 6)) g_test.offAB = std::strtoul(p + 6, nullptr, 0);
+        else if (!std::strncmp(p, "cpuab=", 6)) g_test.cpuAB = std::strtoul(p + 6, nullptr, 0);
         else if (!std::strncmp(p, "costfrom=", 9)) g_test.costFrom = std::atoi(p + 9);
         else if (!std::strncmp(p, "prof=", 5)) g_test.prof = std::atoi(p + 5);
         else if (!std::strncmp(p, "turn=", 5)) g_test.costTurn = std::atoi(p + 5);
@@ -123,6 +136,7 @@ void TestRead() {
         else if (!std::strcmp(p, "oldsync")) g_test.oldSync = true;
         else if (!std::strncmp(p, "resetfail=", 10)) g_test.resetFail = std::atoi(p + 10);
         else if (!std::strcmp(p, "oldreset")) g_test.oldReset = true;
+        else if (!std::strncmp(p, "bars=", 5)) g_test.bars = std::atoi(p + 5);
         else if (!std::strcmp(p, "fakefs")) g_test.fakeFs = true;
         else if (!std::strcmp(p, "noflip")) g_test.noFlip = true;
         else if (!std::strcmp(p, "flipbad")) g_test.flipBad = true;
@@ -177,6 +191,11 @@ void TestRead() {
         else if (!std::strncmp(p, "light=", 6)) g_test.lighting = std::atoi(p + 6);
         else if (!std::strcmp(p, "lightab")) g_test.lightAB = true;
         else if (!std::strncmp(p, "dirt=", 5)) g_test.dirt = std::atoi(p + 5);
+        else if (!std::strncmp(p, "jobsround", 9)) g_test.jobsRound = true;
+        else if (!std::strncmp(p, "rutstall", 8)) g_test.rutStall = true;
+        else if (!std::strncmp(p, "rutdeep=", 8)) g_test.rutDeep = (float)std::atof(p + 8);
+        else if (!std::strncmp(p, "fps=", 4)) g_test.fps = std::atoi(p + 4);
+        else if (!std::strncmp(p, "contrast=", 9)) g_test.contrast = std::atoi(p + 9);
         else if (!std::strncmp(p, "vig=", 4)) g_test.vignette = std::atoi(p + 4);
         else if (!std::strncmp(p, "rev=", 4)) g_test.revAt = std::atoi(p + 4);
         else if (!std::strncmp(p, "lag=", 4)) g_test.lagMs = std::atoi(p + 4);
@@ -184,6 +203,63 @@ void TestRead() {
     }
     if (g_test.quitAfter < 10) g_test.quitAfter = 10;
     if (g_test.startFor < 0) g_test.startFor = 0;
+}
+
+// net: the game's sockets (thunks 0x5BFF72 bind, 0x5BFF7E sendto) only ever on 127.0.0.1: Windows' firewall asks nobody, nothing reaches the network, and
+// two copies find each other (the second one's port is taken: the game then takes any).
+namespace {
+struct Address { short family; unsigned short port; unsigned long ip; char zero[8]; };   // sockaddr_in
+constexpr unsigned long kHere = 0x0100007F;
+int WINAPI BindHere(uintptr_t s, const Address* a, int n) {
+    Address b = *a;
+    b.ip = kHere;
+    if (g_test.netHost) b.ip = 0;   // broadcasts don't come to 127.0.0.1
+    else if (g_test.follow) b.port = 0;   // the player's own game has the usual ports
+    const int r = (*(int(WINAPI**)(uintptr_t, const Address*, int))0x616220)(s, &b, n);
+    Log("net test: port %d %s", ((b.port & 255) << 8) | (b.port >> 8), r ? "taken" : "bound");
+    return r;
+}
+// nethost: this PC's own addresses only.
+bool FromHere(unsigned long ip) {
+    static unsigned long mine[16];
+    static int n = -1;
+    if (n < 0) {
+        n = 0;
+        struct Host { char* name; char** aliases; short type, len; char** addr; };   // hostent
+        char me[256] = {};
+        if (!(*(int(WINAPI**)(char*, int))0x616260)(me, 255))
+            if (const Host* h = (*(const Host*(WINAPI**)(const char*))0x61620C)(me))
+                for (char** a = h->addr; a && *a && n < 16; ++a) mine[n++] = *(const unsigned long*)*a;
+    }
+    if ((ip & 255) == 127) return true;
+    for (int i = 0; i < n; ++i) if (mine[i] == ip) return true;
+    return false;
+}
+int WINAPI ReceiveHere(uintptr_t s, char* data, int n, int flags, Address* from, int* len) {
+    const int r = (*(int(WINAPI**)(uintptr_t, char*, int, int, Address*, int*))0x61622C)(s, data, n, flags, from, len);
+    if (r < 0 || !from) return r;
+    static unsigned long told[8];
+    static int k = 0;
+    const bool ok = FromHere(from->ip);
+    if (k < 8 && std::find(told, told + k, from->ip) == told + k) { told[k++] = from->ip; Log("net test: somebody asks from %s", ok ? "this PC" : "elsewhere: dropped"); }
+    if (ok) return r;
+    SetLastError(10035);   // nothing there (WSAEWOULDBLOCK)
+    return -1;
+}
+int WINAPI SendHere(uintptr_t s, const char* data, int n, int flags, const Address* to, int len) {
+    if (g_test.netHost) return FromHere(to->ip) ? (*(int(WINAPI**)(uintptr_t, const char*, int, int, const Address*, int))0x616228)(s, data, n, flags, to, len) : n;
+    Address b = *to;
+    b.ip = kHere;
+    return (*(int(WINAPI**)(uintptr_t, const char*, int, int, const Address*, int))0x616228)(s, data, n, flags, &b, len);
+}
+}  // namespace
+void TestNet() {
+    if (!g_test.on || !g_test.net) return;
+    const bool ok = HookImportThunk(0x5BFF72, 0x616220, (void*)&BindHere) && HookImportThunk(0x5BFF7E, 0x616228, (void*)&SendHere);
+    if (g_test.netHost && !HookImportThunk(0x5BFFC0, 0x61622C, (void*)&ReceiveHere)) { Log("net test: ERROR: no filter, stays on 127.0.0.1"); g_test.netHost = false; }
+    TestCrashLog();
+    Log("net test: %s", ok ? "sockets only on 127.0.0.1" : "ERROR: the sockets' thunks differ, no network test");
+    if (!ok) { LogFlush(); TerminateProcess(GetCurrentProcess(), 1); }
 }
 
 // spk: what the controller speaker would play, every 10 ms, for its levels in the log
@@ -207,6 +283,7 @@ static DWORD WINAPI FeelThread(void*) {   // stands in for the controller thread
 void TestStart() {
     if (g_test.feel) CreateThread(nullptr, 0, FeelThread, nullptr, 0, nullptr);
     if (!g_test.on) return;
+    TestCrashLog();
     g_t0 = g_test.t0 = GetTickCount();
     Log("test: background test mode (quit after %d s, Start taps for %d s): window off-screen, no controller, "
         "speaker, haptics or Discord, sound silenced (DirectSound buffers)", g_test.quitAfter, g_test.startFor);

@@ -24,8 +24,11 @@
 #include <vector>
 
 #include "config.h"
+#include "display.h"
 #include "lens.h"
+#include "rain_lens.h"
 #include "log.h"
+#include "net_riders.h"
 #include "settings_menu.h"
 #include "discord.h"
 #include "keys.h"
@@ -434,12 +437,14 @@ void ClipQuadX(uint8_t* v, UINT q, float a, float b) {
 // is on its line within two heights of the taller piece; the panel is 420 px tall, so race HUD pieces and the "saved to"
 // note joined it, the group reached over the middle and the panel (or its title and tabs) went to the centre.
 // Layout as in tools\menu_settings.py, 640x480: the panel x 12..283, y 36..245 -> left (-1); the note's line, y 72, right of
-// the panel -> right (1). 2: neither, placed like the HUD.
+// the panel -> right (1), the help bar -> the middle (0). 2: neither, placed like the HUD.
 int PhotoPlace(const UiQuad& r, const D3DVIEWPORT9& vp, bool text) {
     const float k = 640.0f / vp.Width, m = 480.0f / vp.Height;
     const float lo = (r.lo - vp.X) * k, hi = (r.hi - vp.X) * k, y = ((r.top + r.bot) * 0.5f - vp.Y) * m;
     const bool note = text && y >= 62.0f && y <= 82.0f;
     if (note && lo >= 283.0f) return 1;
+    // the help bar's line: with the keys' names it reaches the outer quarter of the screen, and went to the sides in pieces
+    if (text && y >= 425.0f && y <= 455.0f) return 0;
     // up to 330: the panel's right edge piece is wider than its art, and "background blur" ends just past the panel
     if (hi <= (note ? 286.0f : 330.0f) && y >= 34.0f && y <= 250.0f) return -1;
     return 2;
@@ -577,7 +582,7 @@ void Keep43(uint8_t* v, UINT n, const D3DVIEWPORT9& vp, bool hud, uintptr_t tex,
         if (const int place = photo ? PhotoPlace(r, vp, text) : 2; place != 2) {
             for (UINT i = q; i < q + group; ++i) {
                 float& x = *(float*)(v + i * kStride);
-                x = place < 0 ? x0 + (x - x0) * s : x1 - (x1 - x) * s;
+                x = place < 0 ? x0 + (x - x0) * s : place > 0 ? x1 - (x1 - x) * s : squeeze(x);
             }
             continue;
         }
@@ -800,6 +805,11 @@ float GameExposure() {
     return v == 100 ? 1.0f : std::pow(2.0f, (v - 100) / 50.0f);
 }
 
+float GameContrast() {
+    if (TestOff(kOffPunch)) return 0;
+    return std::clamp(g_test.on && g_test.contrast >= 0 ? g_test.contrast : g_cfg.contrast, 0, 10) * 0.078f;   // (more would cut off the brightest parts)
+}
+
 // test load=N: the loading screen of the test ride and, later, the HUD, just before they are shown
 void BrightnessTestPresent(IDirect3DDevice9* dev) {
     const bool load = g_loadDrew;
@@ -876,15 +886,15 @@ void BrightnessBlend(IDirect3DDevice9* dev, float f) {
 namespace {
 
 void WorldPass() {
-    const float e = GameExposure();
+    const float e = GameExposure(), k = GameContrast();
     PhotoFxDeferBrightness(1.0f);
-    if (e == 1.0f || *(volatile uint8_t*)0x7656E4) return;   // unchanged, or device lost
+    if ((e == 1.0f && k <= 0) || *(volatile uint8_t*)0x7656E4) return;   // unchanged, or device lost
     auto* dev = *(IDirect3DDevice9**)0x79CC4C;
     if (!dev || PhotoActive()) return;   // photo mode: in its own exposure (PhotoBeforeUi)
     // The redirect (Speed Blur, Smooth Edges, or this alone): its last pass exposes (saves a full-screen read and write: user
     // 2026-12-21 "frame dips" on a Radeon 610M)
-    if (PhotoFxDeferBrightness(e)) return;
-    if (!PhotoFxExpose(dev, e)) BrightnessBlend(dev, e);   // anti-aliasing on (no redirect); no shaders
+    if (PhotoFxDeferBrightness(e, k)) return;
+    if (!PhotoFxExpose(dev, e, k)) BrightnessBlend(dev, e);   // anti-aliasing on (no redirect); no shaders
 }
 
 void __cdecl DrawAllHook() {
@@ -910,10 +920,10 @@ void __cdecl DrawAllHook() {
     if (dev) PhotoFxSceneEnd(dev);   // Speed Blur's redirect over without a blur: the picture to the game's target
     LightingTimerMark(4);
     ProfMark(dev, "(rest of blur and edges)");
-    if (dev && !photo && !*(volatile uint8_t*)0x7656E4) { PerfScope ps(kPerfBlur); VignetteBeforeUi(dev); LensFrame(dev); }   // race vignette
+    if (dev && !photo && !*(volatile uint8_t*)0x7656E4) { PerfScope ps(kPerfBlur); VignetteBeforeUi(dev); LensFrame(dev); RainLensFrame(dev); }   // race vignette
     ProfMark(dev, "vignette, lens");
     if (dev && !photo) RideBlurTestShot(dev);
-    g_menuBox = EngineGamePaused() || ScreenElement(0x3B56E746u)   // dialog_box_anchor
+    g_menuBox = EngineGamePaused() || NetMenuOpen() || ScreenElement(0x3B56E746u)   // dialog_box_anchor
                 || ScreenElement(0xE9EDB4DBu)                              // comp_leader_board_anchor: the freestyle results between runs
                 || (ScreenElement(0xD8BBE1A9u) && !ScreenElement(0x09125508u));   // generic_menu_anchor (pages between races) without motox_hud_anchor
     g_popBox = ScreenElement(0x09E2BAE9u) || ScreenElement(0x050407DEu);   // goal_complete, GoalFail

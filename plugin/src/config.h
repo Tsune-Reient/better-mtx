@@ -26,11 +26,14 @@ struct Config {
     // value): Start = still nothing, Full = already all the way (worn or short triggers, trigger stops). pads.cpp
     float gasStart = 0.0f, gasFull = 1.0f, brakeStart = 0.0f, brakeFull = 1.0f;
     bool analogTriggers = true;            // trigger travel -> PS2 pressure bytes
-    // [Controls] Steering = stick | gyro: gyro = turning the controller like a steering wheel also steers
+    // [Controls] Steering = stick | gyro | mouse: mouse = moving the mouse left / right leans the stick (mouse.cpp); gyro = turning the controller like a steering wheel also steers
     // (controllers with motion sensors: DualShock 4, DualSense, Switch Pro; added to the left stick while riding,
     // in the air too: turning there changes how you land, as with the stick)
     bool joyCon2 = false;                   // look for Joy-Con 2 over Bluetooth (joycon2.h)
     bool gyroSteering = false;
+    bool mouseSteering = false;
+    int mouseSensitivity = 5;              // 1..10: full lock after 640 (1) .. 107 (10) pixels of movement
+    float mouseReturn = 0.5f;              // seconds for half of the steering to go once the mouse rests, 0 = it stays
     int gyroSensitivity = 5;               // 1..10: full lock at 60 (1) .. 15 (10) degrees of turn, 5 per step
     float gyroDeadzone = 3.0f;             // degrees around level that do nothing
     bool engineRumble = true;              // engine vibration from throttle/revs
@@ -81,6 +84,10 @@ struct Config {
     std::string windowSize = "1080p";       // windowed: fit | 720p | 900p | 1080p | 1440p | 2160p | WxH (client size)
     int gameBrightness = 125;               // 50..150 % (1.5's default: 135 game, 110 UI)
     int uiBrightness = 110;
+    int frameRate = 60;                     // [Display] FrameRate: pictures a second while riding, 24, 30 or 60 (perf.cpp)
+    int contrast = 7;                       // [Display] Contrast: 0 the game's own .. 10 (brightness.cpp)
+    int supersampling = 1;                  // [Display] Supersampling: drawn at 1 (off) .. 4 times the size each way, and shrunk (display.cpp)
+    int sharpening = 0;                     // [Display] Sharpening: of the finished picture, 0 off .. 10 (sharpen.cpp)
     int tracePad = 0;                       // [Debug] TracePad (hidden): log the game code reading gas / brake (test.cpp)
     bool flipPresent = true;                // [Display] FlipPresent: windows shown without a copy (flip.cpp)
     bool preciseFrameLimiter = true;        // [Display] PreciseFrameLimiter (hidden): exact 60 fps wait instead of Sleep
@@ -102,6 +109,7 @@ struct Config {
     bool sunRays = true;                    // [Display] SunRays (sun.cpp)
     bool extraDirt = true;                  // [Display] ExtraDirt (dirt.cpp)
     bool ruts = true;                       // [Display] Ruts (ruts.cpp), with ExtraDirt
+    bool rainOnCamera = true;               // [Display] RainOnCamera (rain_lens.cpp)
     int vignette = 3;                       // [Display] Vignette: 0 off, 1 sides, 2 top, 3 both, while riding (vignette.cpp)
 
     // Discord Rich Presence
