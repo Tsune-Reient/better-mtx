@@ -3,6 +3,7 @@
 #include "fps.cpp"
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace {
 #define CHECK(condition) do { if (!(condition)) { std::printf("line %d: %s\n", __LINE__, #condition); std::exit(1); } } while (0)
@@ -44,7 +45,37 @@ void Replace(uintptr_t address, Function* function) {
     At<uint32_t>(address + 1) = reinterpret_cast<uintptr_t>(function) - address - 5;
 }
 
+// Stands in for BetterMTX.asi. The limiter does what its CapLimiter does.
+int hostCap = 60, hostLimit = 60, hostVSync, hostPasses, switchEvery;
+double hostFrame;
+std::string hostLog;
+void HostLimiter() {
+    static bool three;
+    static int since;
+    CdeclCall<void>(0x56bbc0);
+    ++hostPasses;
+    if (hostCap >= 60) return;
+    ++since;
+    if (since < (three ? 3 : 2)) SkipDrawing() = true;
+    else if (!SkipDrawing()) {
+        since = 0;
+        three = hostCap < 30 && !three;
+    }
+}
+int HostCap() { return hostCap; }
+void HostFrame(double milliseconds) { hostFrame = milliseconds; }
+int& HostValue(const char* name) { return std::strcmp(name, "vsync") ? hostLimit : hostVSync; }
+int HostOption(const char* name) {
+    // Switch between the original and our timing while the game runs
+    if (switchEvery && !std::strcmp(name, "fpsLimit")) return Now() * 1000 / frequency / switchEvery % 2 ? 144 : 60;
+    return HostValue(name);
+}
+void HostSetOption(const char* name, int value) { HostValue(name) = value; }
+void HostLog(const char* text) { hostLog = text; }
+constexpr Host testHost{HostLimiter, HostCap, HostFrame, HostOption, HostSetOption, HostLog};
+
 BYTE loop[0x200];
+uint32_t lastClock;
 int steps, frames, updates, renderCost, stepCost;
 double gameTime, seconds;
 int64_t started;
@@ -55,6 +86,9 @@ void __fastcall Simulate(BYTE* manager, int, int) {
     if (manager != loop + 4) return; // called twice a step
     ++steps;
     gameTime += CdeclCall<float>(0x56c070);
+    const uint32_t clock = CdeclCall<uint32_t>(0x56bed0);
+    CHECK(clock >= lastClock);
+    lastClock = clock;
     CHECK(StepScale() > 0 && StepScale() <= 1.03f); // never longer than the original's
     Work(stepCost);
     if (Now() - started > frequency * 2) loop[0] = 1;
@@ -71,13 +105,14 @@ void Update() { ++updates; }
 void Nothing() {}
 
 void Run(int rate, int cost, int simulationCost, double low, double high) {
-    limit = rate; renderCost = cost; stepCost = simulationCost;
-    steps = frames = updates = 0; gameTime = 0; loop[0] = 0;
+    hostLimit = rate; renderCost = cost; stepCost = simulationCost;
+    steps = frames = updates = hostPasses = 0; gameTime = 0; loop[0] = 0;
     CdeclCall<int>(0x56bf10); // the game's own timer set-up
-    Advance(1);
+    if (variable) Advance(1);
     const uint32_t clock = CdeclCall<uint32_t>(0x56bed0);
+    lastClock = clock;
     const auto ticks = At<int64_t>(0x735450);
-    started = frameTime = deadline = Now();
+    started = StepStart() = frameTime = deadline = Now();
     ThisCall<UINT>(0x4229e0, loop);
     seconds = double(Now() - started) / frequency;
     const double fps = frames / seconds, counted = At<int64_t>(0x735450) - ticks;
@@ -140,30 +175,63 @@ float Rotation(int test, int air, bool yaw) {
 
 float __fastcall NoRoll(void*) { return 0; }
 
+constexpr uintptr_t codeStart = 0x401000, codeEnd = 0x634800; // code and the tables of functions
+std::vector<BYTE> Code() { return {&At<BYTE>(codeStart), &At<BYTE>(codeEnd)}; }
+
 void TestRotation() {
     Replace(0x4ba7b0, Nothing); // no wheel forces
     Replace(0x4bde30, NoRoll);
     At<float>(0x6d3dd4) = 0.05f;
     At<float>(0x6d3dcc) = 0.08f;
     At<float>(0x6d3dd8) = At<float>(0x6d3dd0) = 0.1f;
-    float original[2][2];
+    float native[2][2];
     for (int i : {0, 1})
-        for (int yaw : {0, 1}) original[i][yaw] = Rotation(0, i ? 45 : 18, yaw);
+        for (int yaw : {0, 1}) native[i][yaw] = Rotation(0, i ? 45 : 18, yaw);
     // A foreign limiter must leave every timing hook untouched. Accept only the host's exact entry.
     const auto nativeCall = At<int32_t>(0x422b0d);
     RedirectCall(0x422b0c, Nothing);
-    Install(0, Off);
-    CHECK(At<BYTE>(0x56bed0) == 0x51 && At<BYTE>(0x40d0a0) == 0x83);
-    CHECK(At<BYTE>(0x5b8e56) == 0x89);
-    if (std::getenv("MTX_TEST_HOST_FIRST")) Install(reinterpret_cast<uintptr_t>(Nothing), Auto);
-    else {
-        At<int32_t>(0x422b0d) = nativeCall;
-        Install(0, Auto);
+    const auto untouched = Code();
+    CHECK(Install() && std::strstr(MTXFPSUnlockStatus(), "0x422B0C") && Code() == untouched);
+    if (std::getenv("MTX_TEST_HOST_FIRST")) {
+        host = testHost;
+        RedirectCall(0x422b0c, HostLimiter);
+    } else At<int32_t>(0x422b0d) = nativeCall;
+    // Any other surprise is named too, and nothing is half done
+    At<BYTE>(0x4ef2e5) = 0x90;
+    const auto surprised = Code();
+    CHECK(Install() && std::strstr(MTXFPSUnlockStatus(), "0x4EF2E5") && Code() == surprised);
+    At<BYTE>(0x4ef2e5) = 0xe8;
+    const auto original = Code();
+    CHECK(!Install());
+    host = testHost;
+    // At 60 the game runs its own code: only the pacing call, the clock's detour, the menu, VSync and the network tasks differ.
+    const auto fixed = Code();
+    for (size_t i = 0; i < original.size(); ++i) {
+        const uintptr_t address = codeStart + i;
+        bool ours = false;
+        for (const auto& [start, size] : {std::pair<uintptr_t, size_t>{0x422b0c, 5}, {0x56bed0, 5}, {0x40d0a0, 5}, {0x5b8e56, 12}, {0x42c755, 4}, {0x4911bb, 4}})
+            ours |= address >= start && address < start + size;
+        CHECK(ours || original[i] == fixed[i]);
     }
-    CHECK(At<BYTE>(0x40d0a0) == 0xe9 && At<BYTE>(0x422b0c) == 0xe8);
+    for (int64_t tick : {0, 1, 3, 59, 60, 12345, 9999999}) { // the detour gives the original's milliseconds
+        Ticks() = tick;
+        const uint32_t detoured = CdeclCall<uint32_t>(0x56bed0);
+        BYTE jump[5];
+        std::memcpy(jump, reinterpret_cast<void*>(0x56bed0), 5);
+        WriteBytes(0x56bed0, &original[0x56bed0 - codeStart], 5);
+        CHECK(CdeclCall<uint32_t>(0x56bed0) == detoured);
+        WriteBytes(0x56bed0, jump, 5);
+    }
+    Ticks() = 0;
+    SetVariable(true);
+    CHECK(Code() != fixed);
+    SetVariable(false);
+    CHECK(Code() == fixed);
+    SetVariable(true);
+    std::printf("original code at 60 ok, %u changes switched\n", unsigned(patches.size()));
     for (int i : {0, 1}) {
         for (int yaw : {0, 1}) {
-            const float reference = original[i][yaw];
+            const float reference = native[i][yaw];
             CHECK(reference > 0.2f && reference < 1.5f);
             for (int test = 0; test < 4; ++test) {
                 const float angle = Rotation(test, i ? 45 : 18, yaw);
@@ -1630,6 +1698,7 @@ extern "C" { uintptr_t parsedTarget = reinterpret_cast<uintptr_t>(Parsed); void 
 asm(".text\n_ParserBody:\n pop %ebp\n pop %ebx\n add $8, %esp\n jmp *_parsedTarget\n");
 
 void TestMenu(const char* path) {
+    menuReady = false;
     auto script = ReadAll(path);
     CHECK(ScriptEnd(script.data()) == script.data() + script.size());
     Replace(0x40d0a5, ParserBody);
@@ -1638,25 +1707,29 @@ void TestMenu(const char* path) {
     CHECK(commandsAdded == 4);
     CHECK(parsed.size() == script.size() + sizeof(limitList) + sizeof(limitRow) + sizeof(vsyncList) + sizeof(vsyncRow));
     CHECK(std::search(parsed.begin(), parsed.end(), std::begin(limitRow), std::end(limitRow)) != parsed.end());
+    CHECK(menuReady);
+    // Without the Camera page there is no way to turn it off: stay at 60 and say so
+    BYTE other[] = {0};
+    hostLog.clear();
+    CHECK(CdeclCall<int>(0x40d0a0, "scripts\\MotoX\\MotoxMenusMain.qb", other, 0, 1) == 7 && !menuReady && !hostLog.empty());
+    hostLimit = 144;
+    CHECK(FrameRate() == 60);
     CHECK(CdeclCall<int>(0x40d0a0, "other.qb", script.data(), 0, 1) == 7 && parsed == script);
     std::puts("menu row ok");
 }
 
 // Runs the game's own instructions that fill in the refresh rate and interval.
-extern "C" { uintptr_t fillParameters = 0x5b8e56; void FillParameters(); }
-asm(".text\n_FillParameters:\n push %ebx\n xor %ebx, %ebx\n call *_fillParameters\n pop %ebx\n ret\n");
+extern "C" { uintptr_t fillParameters = 0x5b8e56; int FillParameters(); }
+asm(".text\n_FillParameters:\n push %ebx\n xor %ebx, %ebx\n call *_fillParameters\n sete %al\n movzbl %al, %eax\n pop %ebx\n ret\n");
 
 void TestVSync() {
     const BYTE original = At<BYTE>(0x5b8e62);
     At<BYTE>(0x5b8e62) = 0xc3; // return after them
     for (const auto& [choice, interval] : {std::pair{Auto, 0u}, {On, 1u}, {Off, 0x80000000u}}) {
-        BYTE bytes[12];
-        std::memcpy(bytes, reinterpret_cast<void*>(0x5b8e56), sizeof(bytes));
-        At<uint32_t>(0x765550) = 0;
-        InstallVSync(choice);
-        FillParameters();
+        At<uint32_t>(0x765550) = 1;
+        hostVSync = choice;
+        CHECK(FillParameters() == 1); // the comparison before is used after
         CHECK(At<uint32_t>(0x765554) == interval && At<uint32_t>(0x765550) == 0);
-        WriteBytes(0x5b8e56, bytes, sizeof(bytes));
     }
     At<BYTE>(0x5b8e62) = original;
     std::puts("vsync ok");
@@ -1719,17 +1792,24 @@ int main(int count, char** arguments) {
     TestWalk();
     TestCameraRatesAndProp();
     TestLocalCollisions();
-    limit = 144;
-    ridingCap = +[] { return 24; };
-    CHECK(FrameRate() == 24);
-    ridingCap = +[] { return 30; };
-    CHECK(FrameRate() == 30);
-    ridingCap = +[] { return 60; };
+    hostLimit = 144;
+    CHECK(FrameRate() == 60); // the menu wasn't there yet
+    menuReady = true;
     CHECK(FrameRate() == 144);
-    ridingCap = nullptr;
     Run(60, 2, 2, 59, 61);
+    CHECK(!variable && hostPasses == steps && hostFrame == 0);
+    for (hostCap = 24; hostCap <= 30; hostCap += 6) { // the host's own, whatever our limit
+        Run(144, 2, 2, hostCap - 1, hostCap + 1);
+        CHECK(!variable && hostPasses == steps && std::fabs(steps / seconds - 60) < 1);
+    }
+    hostCap = 60;
+    switchEvery = 100;
+    Run(0, 2, 2, 90, 115);
+    CHECK(hostPasses > 0 && hostPasses < steps);
+    switchEvery = 0;
     Run(75, 2, 2, 73, 76);
     Run(144, 2, 2, 140, 145);
+    CHECK(variable && hostPasses == 0 && hostFrame > 5 && hostFrame < 9);
     Run(0, 1, 1, 400, 2000);
     Run(144, 25, 2, 25, 41); // too slow to draw at 60
     if (count > 2) TestMenu(arguments[2]);

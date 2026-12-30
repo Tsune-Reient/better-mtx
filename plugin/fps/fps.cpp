@@ -1,8 +1,10 @@
 // Every frame is simulated with the time that really passed. The bike's forces keep the 1/60 s they were tuned with
 // and only their integration takes the real step. Whatever the game counts in frames advances 60 times a second.
+// At 60 (and for Better MTX's 24 and 30) the game's own code and limiter are put back: no difference to a player without this.
 #include "engine.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <vector>
@@ -10,7 +12,6 @@
 namespace {
 #include "fps_menu.h"
 
-constexpr char settings[] = "Software\\Aspyr Media\\MTX: MotoTrax\\Settings";
 constexpr uint32_t value = 0xe288a7cb; // QB checksum of 'value'
 constexpr int displayRate = 1, originalRate = 60;
 constexpr int longestFrame = 4; // in 1/60 s; the game slows down below 15 fps, as it always did
@@ -19,7 +20,6 @@ volatile bool& SkipDrawing() { return At<volatile bool>(0x735448); }
 int64_t& StepStart() { return At<int64_t>(0x735490); }
 float& StepScale() { return At<float>(0x7353f0); } // game time of this frame, in 1/60 s
 
-int limit = displayRate; // 0 unlimited
 int64_t frequency, deadline, frameTime;
 extern "C" {
 float frame = 1;     // length of this frame in 1/60 s
@@ -29,6 +29,8 @@ void BlendRiderPitch();
 void RemoteSpeed();
 void RemoteFade();
 int clockAdvance = 16; // whole milliseconds the game clock moved this frame
+uint32_t OriginalTime();
+uintptr_t clockBody = 0x56bed7;
 void RewindRemote();
 bool controlTick;
 void AgeThrottle();
@@ -47,6 +49,8 @@ asm(".text\n_RemoteSpeed:\n fdivs _frame\n fildl 0x65e750\n ret\n"
     "_RemoteFade:\n flds 0x25c(%esi)\n fmuls _frame\n fsubrp %st,%st(1)\n ret\n");
 // Replaces -1000 / 60: a remote rider out of packets waits by giving back the time that passed.
 asm(".text\n_RewindRemote:\n movl _clockAdvance,%eax\n negl %eax\n ret\n");
+// The instructions the jump at 0x56bed0 replaces.
+asm(".text\n_OriginalTime:\n push %ecx\n flds 0x616f58\n jmp *_clockBody\n");
 // Both control paths read these ages before returning. Replace only INC [esi+field],
 // not the resets on a button edge or a change of steering state.
 asm(".text\n"
@@ -86,24 +90,48 @@ void WaitUntil(int64_t target) {
     while (Now() < target) YieldProcessor();
 }
 
-using Cap = int (__cdecl*)();
-Cap ridingCap;
+// What BetterMTX.asi exports for us. It keeps our two settings in BetterMTX.ini.
+struct Host {
+    void (__cdecl* limiter)();
+    int (__cdecl* cap)();
+    void (__cdecl* frame)(double milliseconds);
+    int (__cdecl* option)(const char* name);
+    void (__cdecl* setOption)(const char* name, int value);
+    void (__cdecl* log)(const char* text);
+} host;
 
-uintptr_t HostLimiter() {
-    const auto host = GetModuleHandleA("BetterMTX.asi");
-    using Query = uintptr_t (__cdecl*)(Cap*);
-    const auto query = host ? reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(host, "BetterMTXLimiter"))) : nullptr;
-    return query ? query(&ridingCap) : 0;
+template<class Function>
+bool Import(HMODULE module, const char* name, Function& function) {
+    function = reinterpret_cast<Function>(reinterpret_cast<void*>(GetProcAddress(module, name)));
+    return function;
 }
 
+// When loaded first, the host isn't visible until after both ASIs have attached.
+bool FindHost() {
+    if (host.limiter) return true;
+    const auto module = GetModuleHandleA("BetterMTX.asi");
+    uintptr_t (__cdecl* limiter)(int (__cdecl**)());
+    Host found{};
+    if (!module || !Import(module, "BetterMTXLimiter", limiter) || !Import(module, "BetterMTXFrame", found.frame) ||
+        !Import(module, "BetterMTXGetOption", found.option) || !Import(module, "BetterMTXSetOption", found.setOption) ||
+        !Import(module, "BetterMTXLog", found.log)) return false;
+    found.limiter = reinterpret_cast<void (__cdecl*)()>(limiter(&found.cap));
+    host = found;
+    return true;
+}
+
+char status[96] = "installed";
+
+void Tell(const char* text) {
+    if (FindHost()) host.log(text);
+}
+
+bool menuReady; // our rows are in the Camera page: without them nobody could turn this off
+
+// 60 stands for the original limiter, which Better MTX's also makes 24 and 30 of.
 int FrameRate() {
-    // When loaded first, the host isn't visible until after both ASIs have attached.
-    static const auto host = HostLimiter();
-    (void)host;
-    if (ridingCap) {
-        const int cap = ridingCap();
-        if (cap == 24 || cap == 30) return cap;
-    }
+    if (!menuReady || !FindHost() || host.cap() < originalRate) return originalRate;
+    const int limit = host.option("fpsLimit");
     if (limit != displayRate) return limit;
     static int rate;
     static DWORD checked;
@@ -213,9 +241,15 @@ void ScaleAmounts() {
     for (size_t i = 0; i < std::size(amounts); ++i) scaled[i] = Scale(At<float>(amounts[i].source), amounts[i].kind);
 }
 
-uint32_t GameTime() { return uint32_t((double(Ticks()) + sinceTick) * 1000 / originalRate); }
+bool variable; // our timing is in place of the game's
+
+uint32_t GameTime() {
+    if (!variable) return OriginalTime();
+    return uint32_t((double(Ticks()) + sinceTick) * 1000 / originalRate);
+}
 
 void Advance(float length) {
+    const uint32_t clockBefore = GameTime();
     previousFrame = frame;
     frame = StepScale() = length;
     stepSeconds = length / originalRate;
@@ -236,9 +270,7 @@ void Advance(float length) {
     carried -= whole;
     wholeMilliseconds = (whole + 0.25f) / 1000;
     ticksSeen = Ticks();
-    static uint32_t clockBefore;
     clockAdvance = int(GameTime() - clockBefore);
-    clockBefore = GameTime();
     ScaleAmounts();
 }
 
@@ -254,25 +286,25 @@ float TaskTime() {
 uint32_t bikeTick, updatesInTick, lastTickUpdates;
 uint32_t BikeTick() { return bikeTick; }
 uint32_t inputMilliseconds;
+double inputTicks;
+bool newInputTick;
 uint32_t InputTime() { return At<uint32_t>(0x6d2c4c) ? inputMilliseconds : 0; }
 
 uint32_t InputAge(uint32_t start) { return InputTime() - start; }
 
 float AdvanceInputTime() {
     // Called just before the native increment, never while paused.
-    static double inputTicks;
-    static bool newTick;
     if (!At<uint32_t>(0x6d2c4c)) {
         inputTicks = 0;
         bikeTick = updatesInTick = lastTickUpdates = 1;
-    } else if (newTick) {
+    } else if (newInputTick) {
         ++bikeTick;
         lastTickUpdates = updatesInTick;
         updatesInTick = 1;
     } else {
         ++updatesInTick;
     }
-    newTick = Ticked();
+    newInputTick = Ticked();
     inputTicks += Ticks() == ticksSeen ? frame : 1;
     inputMilliseconds = uint32_t(uint64_t(inputTicks * 1000 / originalRate));
     return FrameMilliseconds();
@@ -286,7 +318,39 @@ void StartFrame(float passed) {
     undrawn = steps - 1;
     SkipDrawing() = undrawn > 0;
     drawnFrame = passed;
+    if (host.frame) host.frame(passed * 1000 / originalRate);
     Advance(passed / steps);
+}
+
+// Everything that differs from the original while our timing runs.
+struct Patch {
+    uintptr_t address;
+    std::vector<BYTE> original, changed;
+};
+std::vector<Patch> patches;
+std::vector<BYTE*> landings; // bikes whose landing the dirt has not seen yet
+
+// Only between two frames, when none of the changed code is running.
+void SetVariable(bool on) {
+    if (on == variable) return;
+    if (on) {
+        for (const Patch& patch : patches) WriteBytes(patch.address, patch.changed.data(), patch.changed.size());
+        frameTime = deadline = StepStart();
+        // The input clock went by the game's own counter so far
+        bikeTick = At<uint32_t>(0x6d2c4c);
+        inputTicks = bikeTick;
+        inputMilliseconds = uint32_t(uint64_t(inputTicks * 1000 / originalRate));
+        updatesInTick = lastTickUpdates = 1;
+        newInputTick = true;
+    } else {
+        for (auto patch = patches.rbegin(); patch != patches.rend(); ++patch) // some lie within others
+            WriteBytes(patch->address, patch->original.data(), patch->original.size());
+        frame = StepScale() = 1;
+        ticked = true; // sinceTick stays, for when we are back: dropping it would lose time
+        landings.clear();
+        if (host.frame) host.frame(0);
+    }
+    variable = on;
 }
 
 void EndFrame() {
@@ -296,6 +360,8 @@ void EndFrame() {
         return;
     }
     const int rate = FrameRate();
+    SetVariable(rate != originalRate);
+    if (!variable) return host.limiter ? host.limiter() : CdeclCall<void>(0x56bbc0);
     deadline += rate ? frequency / rate : 0;
     if (deadline > Now()) WaitUntil(deadline);
     else deadline = Now();
@@ -312,8 +378,6 @@ int Counted(int before, int after) {
     const bool counting = before && after && (before > 0) == (after > 0) && std::abs(after - before) <= 5;
     return counting && !Ticked() ? before : after; // anything else is a change of state
 }
-
-std::vector<BYTE*> landings; // bikes whose landing the dirt has not seen yet
 
 void NoteLanding(BYTE* bike, int airBefore) {
     const int air = *reinterpret_cast<int*>(bike + 2600);
@@ -833,16 +897,6 @@ void Present() {
     StepStart() = frameTime;
 }
 
-int ReadSetting(const char* name, int fallback) {
-    int saved;
-    DWORD size = sizeof(saved);
-    return RegGetValueA(HKEY_CURRENT_USER, settings, name, RRF_RT_REG_DWORD, nullptr, &saved, &size) == ERROR_SUCCESS ? saved : fallback;
-}
-
-bool SaveSetting(const char* name, int saved) {
-    return RegSetKeyValueA(HKEY_CURRENT_USER, settings, name, REG_DWORD, &saved, sizeof(saved)) == ERROR_SUCCESS;
-}
-
 bool ReturnIndex(BYTE* script, int index) {
     ThisCall<void>(0x4121b0, *reinterpret_cast<void**>(script + 0x14), value, index);
     return true;
@@ -853,40 +907,46 @@ bool ChosenIndex(void* params, int count, int& index) {
 }
 
 bool ReadLimit(void*, BYTE* script) {
-    const auto found = std::find(std::begin(limits), std::end(limits), limit);
+    const auto found = std::find(std::begin(limits), std::end(limits), host.option("fpsLimit"));
     return ReturnIndex(script, found == std::end(limits) ? 0 : int(found - limits));
 }
 
 bool WriteLimit(void* params, BYTE*) {
     int index;
-    if (!ChosenIndex(params, int(std::size(limits)), index) || !SaveSetting("fpsLimit", limits[index])) return false;
-    limit = limits[index];
+    if (!ChosenIndex(params, int(std::size(limits)), index)) return false;
+    host.setOption("fpsLimit", limits[index]);
     return true;
 }
 
 enum VSync { Auto, On, Off };
 
-int SavedVSync() {
-    const int saved = ReadSetting("vsync", Auto);
-    return saved == On || saved == Off ? saved : Auto;
-}
-
-bool ReadVSync(void*, BYTE* script) { return ReturnIndex(script, SavedVSync()); }
+bool ReadVSync(void*, BYTE* script) { return ReturnIndex(script, host.option("vsync")); }
 
 bool WriteVSync(void* params, BYTE*) { // used when the device is next created
     int index;
-    return ChosenIndex(params, Off + 1, index) && SaveSetting("vsync", index);
+    if (!ChosenIndex(params, Off + 1, index)) return false;
+    host.setOption("vsync", index);
+    return true;
 }
 
 // The game asks for the default interval, which BetterMTX replaces by window mode. It keeps an explicit one.
-void InstallVSync(int choice) {
-    constexpr uintptr_t clearRefreshAndInterval = 0x5b8e56; // both already zero: the whole structure was cleared
-    if (choice == Auto || std::memcmp(reinterpret_cast<void*>(clearRefreshAndInterval),
-                                      "\x89\x1d\x50\x55\x76\x00\x89\x1d\x54\x55\x76\x00", 12)) return;
-    BYTE setInterval[12] = {0xc7, 0x05, 0x54, 0x55, 0x76, 0, 0, 0, 0, 0, 0x66, 0x90};
-    const uint32_t interval = choice == On ? 1 : 0x80000000; // D3DPRESENT_INTERVAL_ONE, _IMMEDIATE
-    std::memcpy(setInterval + 6, &interval, sizeof(interval));
-    WriteBytes(clearRefreshAndInterval, setInterval, sizeof(setInterval));
+constexpr uintptr_t clearRefreshAndInterval = 0x5b8e56; // both already zero: the whole structure was cleared
+extern "C" {
+uint32_t PresentInterval() {
+    const int choice = FindHost() ? host.option("vsync") : Auto;
+    return choice == On ? 1 : choice == Off ? 0x80000000 : 0; // D3DPRESENT_INTERVAL_ONE, _IMMEDIATE, _DEFAULT
+}
+void SetInterval();
+}
+// The game's comparison before these two instructions is only used after them.
+asm(".text\n_SetInterval:\n pushfl\n pushal\n call _PresentInterval\n movl %eax, 0x765554\n movl $0, 0x765550\n"
+    " popal\n popfl\n ret\n");
+
+// Asked for when the device is made: by then the host is loaded and has read its settings.
+void InstallVSync() {
+    const BYTE call[12] = {0xe8, 0, 0, 0, 0, 0x0f, 0x1f, 0x80, 0, 0, 0, 0};
+    WriteBytes(clearRefreshAndInterval, call, sizeof(call));
+    RedirectCall(clearRefreshAndInterval, SetInterval);
 }
 
 extern "C" {
@@ -910,7 +970,11 @@ int ParseMenu(const char* path, BYTE* bytes, int reload, int names) {
     if (!path || lstrcmpiA(path, "scripts\\MotoX\\MotoxMenusMain.qb")) return OriginalParse(path, bytes, reload, names);
     const auto end = ScriptEnd(bytes);
     const auto page = end ? std::search(bytes, end, std::begin(cameraPage), std::end(cameraPage)) : end;
-    if (page == end) return OriginalParse(path, bytes, reload, names);
+    menuReady = page != end;
+    if (!menuReady) {
+        Tell("Better MTX's Camera page wasn't found in the menu scripts, so there are no menu options: off, 60 fps as before");
+        return OriginalParse(path, bytes, reload, names);
+    }
     struct Command { const char* name; bool (*run)(void*, BYTE*); };
     static constexpr Command commands[] = {{"MTXFPSRead", ReadLimit}, {"MTXFPSWrite", WriteLimit},
                                            {"MTXVSyncRead", ReadVSync}, {"MTXVSyncWrite", WriteVSync}};
@@ -937,11 +1001,11 @@ Hook Call(uintptr_t site, uintptr_t original, Function* replacement) {
 }
 
 template<class Function>
-void Jump(uintptr_t address, Function* target) {
+void Jump(uintptr_t address, Function* target, void (*write)(uintptr_t, const void*, size_t) = WriteBytes) {
     BYTE jump[5] = {0xe9};
     const uint32_t offset = reinterpret_cast<uintptr_t>(target) - address - 5;
     std::memcpy(jump + 1, &offset, sizeof(offset));
-    WriteBytes(address, jump, sizeof(jump));
+    write(address, jump, sizeof(jump));
 }
 
 // Makes an x87 or mov instruction with a [register+disp32] or absolute operand read one of our floats.
@@ -986,12 +1050,29 @@ constexpr Operand operands[] = {
     {0x53c8e1, 0xdc, 0x05, 0xd8, &garageCameraStep},
 };
 
-void Install(uintptr_t hostLimiter, int vsync) {
+const char* Unexpected(uintptr_t address) {
+    std::snprintf(status, sizeof(status), "off: unexpected bytes at 0x%X (another mod or game version?)", unsigned(address));
+    return status;
+}
+
+void Change(uintptr_t address, const void* bytes, size_t size) {
+    const BYTE* const original = &At<BYTE>(address), * const changed = static_cast<const BYTE*>(bytes);
+    patches.push_back({address, {original, original + size}, {changed, changed + size}});
+}
+
+template<class Function>
+void ChangeCall(uintptr_t site, Function* replacement) {
+    const uint32_t offset = reinterpret_cast<uintptr_t>(replacement) - site - 5;
+    Change(site + 1, &offset, sizeof(offset));
+}
+
+// Checks everything first; returns what stopped it, or null. The timing itself waits for SetVariable.
+const char* Install() {
+    const auto hostLimiter = reinterpret_cast<uintptr_t>(host.limiter);
     constexpr uintptr_t site = 0x422b0c;
     const auto target = site + 5 + At<int32_t>(site + 1);
-    if (At<BYTE>(site) != 0xe8 || (target != 0x56bbc0 && (!hostLimiter || target != hostLimiter))) return;
+    if (At<BYTE>(site) != 0xe8 || (target != 0x56bbc0 && (!hostLimiter || target != hostLimiter))) return Unexpected(site);
     const Hook hooks[] = {
-        Call(site, target, EndFrame),
         Call(0x4b2398, 0x4bd850, ScheduleBike),
         Call(0x57f9f0, 0x57d6b0, UpdateParticles),
         Call(0x57913f, 0x56c070, FrameMilliseconds),    // marks on the ground
@@ -1083,8 +1164,6 @@ void Install(uintptr_t hostLimiter, int vsync) {
     };
     const Hook slots[] = { // the same, for stored function pointers
         Call(0x63474c, 0x58ded0, RotateElement),
-        Call(0x42c755, 0x429dc0, ReceivePackets), // network tasks
-        Call(0x4911bb, 0x48d320, RelayMovement),
         Call(0x61d224, 0x4b7790, SmoothRemote<0x4b7790>),
         Call(0x61d228, 0x4b6ad0, SmoothRemote<0x4b6ad0>),
         Call(0x62bd88, 0x5384b0, SmoothRemote<0x5384b0>),
@@ -1098,6 +1177,10 @@ void Install(uintptr_t hostLimiter, int vsync) {
         Call(0x61e4b0, 0x4d4270, TimeLap),
         Call(0x61ee38, 0x4ea460, OnTick<0x4ea460>), // crowd excitement
     };
+    const Hook tasks[] = { // copied when a network game starts, so these stay. Every original frame is a tick to them
+        Call(0x42c755, 0x429dc0, ReceivePackets),
+        Call(0x4911bb, 0x48d320, RelayMovement),
+    };
     // All or nothing: half of these would run parts of the game too fast.
     // Sound delays use the 60 Hz clock, not the bike's integration counter (+4D0).
     constexpr uintptr_t soundTimes[] = {
@@ -1105,10 +1188,10 @@ void Install(uintptr_t hostLimiter, int vsync) {
         0x4cc50e, 0x4cc671, 0x4cc6eb, 0x4cc72a, 0x4cc7aa, 0x4cc86d, 0x4cc8b7, 0x4cc941, 0x4cc9cb
     };
     for (auto site : soundTimes)
-        if (At<BYTE>(site) != 0x8b || (At<BYTE>(site + 1) & 0xc0) != 0x80 || At<int>(site + 2) != 0x4d0) return;
-    if (std::memcmp(reinterpret_cast<void*>(0x4b0835), "\x8b\x87\x8c\x02\x00\x00\x8b\x94\x86\x58\x03\x00\x00", 13)) return;
-    if (std::memcmp(reinterpret_cast<void*>(0x4c2b85), "\x39\x9e\x28\x0a\x00\x00\x7f\x20\x8b", 9)) return;
-    if (At<uint32_t>(0x4bc5d7) != 0x616f54) return;
+        if (At<BYTE>(site) != 0x8b || (At<BYTE>(site + 1) & 0xc0) != 0x80 || At<int>(site + 2) != 0x4d0) return Unexpected(site);
+    if (std::memcmp(reinterpret_cast<void*>(0x4b0835), "\x8b\x87\x8c\x02\x00\x00\x8b\x94\x86\x58\x03\x00\x00", 13)) return Unexpected(0x4b0835);
+    if (std::memcmp(reinterpret_cast<void*>(0x4c2b85), "\x39\x9e\x28\x0a\x00\x00\x7f\x20\x8b", 9)) return Unexpected(0x4c2b85);
+    if (At<uint32_t>(0x4bc5d7) != 0x616f54) return Unexpected(0x4bc5d7);
     struct Load { Hook hook; uint16_t opcode; };
     const Load loads[] = {
         {Call(0x4c2e46, 2772, AgeThrottle), 0x86ff}, {Call(0x4aaab0, 2772, AgeThrottle), 0x86ff},
@@ -1124,84 +1207,95 @@ void Install(uintptr_t hostLimiter, int vsync) {
         {Call(0x4b766b, 0x25c, RemoteFade), 0xa6d8},
     };
     for (const auto& [hook, opcode] : loads)
-        if (At<uint16_t>(hook.site) != opcode || At<uint32_t>(hook.site + 2) != hook.original) return;
+        if (At<uint16_t>(hook.site) != opcode || At<uint32_t>(hook.site + 2) != hook.original) return Unexpected(hook.site);
     for (const Hook& hook : hooks) // a call or a jump
-        if ((At<BYTE>(hook.site) & 0xfe) != 0xe8 || hook.site + 5 + At<int32_t>(hook.site + 1) != hook.original) return;
+        if ((At<BYTE>(hook.site) & 0xfe) != 0xe8 || hook.site + 5 + At<int32_t>(hook.site + 1) != hook.original) return Unexpected(hook.site);
     for (const Operand& operand : operands)
-        if (At<BYTE>(operand.address) != operand.opcode || At<BYTE>(operand.address + 1) != operand.mode) return;
-    if (std::memcmp(reinterpret_cast<void*>(0x59463c), "\x8b\x81\x30\xe7\x73\x00\x3b\xc3\x7e\x07\x48\x89", 12) ||
-        std::memcmp(reinterpret_cast<void*>(0x57d80a), "\xd9\x85\x68\x01\x00\x00", 6) ||
-        std::memcmp(reinterpret_cast<void*>(0x57d8c1), "\xd9\x44\x24\x10\x8b\x55\x00\xd8\x4e\x08\x83\xec", 12)) return;
+        if (At<BYTE>(operand.address) != operand.opcode || At<BYTE>(operand.address + 1) != operand.mode) return Unexpected(operand.address);
+    if (std::memcmp(reinterpret_cast<void*>(0x59463c), "\x8b\x81\x30\xe7\x73\x00\x3b\xc3\x7e\x07\x48\x89", 12)) return Unexpected(0x59463c);
+    if (std::memcmp(reinterpret_cast<void*>(0x57d80a), "\xd9\x85\x68\x01\x00\x00", 6)) return Unexpected(0x57d80a);
+    if (std::memcmp(reinterpret_cast<void*>(0x57d8c1), "\xd9\x44\x24\x10\x8b\x55\x00\xd8\x4e\x08\x83\xec", 12)) return Unexpected(0x57d8c1);
     for (uintptr_t site : {0x494130, 0x494160})
-        if (std::memcmp(reinterpret_cast<void*>(site), "\x51\xa1\x4c\x2c\x6d\x00", 6)) return;
+        if (std::memcmp(reinterpret_cast<void*>(site), "\x51\xa1\x4c\x2c\x6d\x00", 6)) return Unexpected(site);
     constexpr uintptr_t clock = 0x56bed0;
-    if (std::memcmp(reinterpret_cast<void*>(clock), "\x51\xd9\x05\x58\x6f", 5)) return;
+    if (std::memcmp(reinterpret_cast<void*>(clock), "\x51\xd9\x05\x58\x6f", 5)) return Unexpected(clock);
+    constexpr uintptr_t parse = 0x40d0a0;
+    if (std::memcmp(reinterpret_cast<void*>(parse), "\x83\xec\x08\x53\x55", 5)) return Unexpected(parse);
+    if (std::memcmp(reinterpret_cast<void*>(clearRefreshAndInterval), "\x89\x1d\x50\x55\x76\x00\x89\x1d\x54\x55\x76\x00", 12))
+        return Unexpected(clearRefreshAndInterval);
     for (const Hook& slot : slots)
-        if (At<uint32_t>(slot.site) != slot.original) return;
+        if (At<uint32_t>(slot.site) != slot.original) return Unexpected(slot.site);
+    for (const Hook& task : tasks)
+        if (At<uint32_t>(task.site) != task.original) return Unexpected(task.site);
     for (const Amount& amount : amounts)
         if (At<BYTE>(amount.address) != amount.opcode || At<BYTE>(amount.address + 1) != amount.mode ||
-            At<uint32_t>(amount.address + 2) != amount.source) return;
+            At<uint32_t>(amount.address + 2) != amount.source) return Unexpected(amount.address);
     for (const auto& load : loads) {
         const Hook& rate = load.hook;
         BYTE call[6] = {0xe8, 0, 0, 0, 0, 0x90};
         const uint32_t offset = reinterpret_cast<uintptr_t>(rate.replacement) - rate.site - 5;
         std::memcpy(call + 1, &offset, sizeof(offset));
-        WriteBytes(rate.site, call, sizeof(call));
+        Change(rate.site, call, sizeof(call));
     }
-    for (const Hook& hook : hooks) RedirectCall(hook.site, static_cast<BYTE*>(hook.replacement));
+    for (const Hook& hook : hooks) ChangeCall(hook.site, static_cast<BYTE*>(hook.replacement));
     for (const Operand& operand : operands) {
         BYTE bytes[6] = {operand.newOpcode, BYTE((operand.mode & 0x38) | 5)};
         std::memcpy(bytes + 2, &operand.source, sizeof(operand.source));
-        WriteBytes(operand.address, bytes, sizeof(bytes));
+        Change(operand.address, bytes, sizeof(bytes));
     }
     for (auto site : soundTimes) {
         const BYTE load[] = {BYTE((At<BYTE>(site + 1) & 0x38) | 5), 0x50, 0x54, 0x73, 0}; // mov reg,[735450]
-        WriteBytes(site + 1, load, sizeof(load));
+        Change(site + 1, load, sizeof(load));
     }
     // Separation inlines the same pair-counter halving as 4ADDE0(false).
     // push 0; push esi; mov ecx,edi; call; jmp 4B085A. Contact impulses still run every step.
     const BYTE separate[] = {0x6a, 0, 0x56, 0x8b, 0xcf, 0xe8, 0, 0, 0, 0, 0xeb, 0x19};
-    WriteBytes(0x4b0835, separate, sizeof(separate));
-    RedirectCall(0x4b083a, OnTick<0x4adde0, void*, int>);
+    Change(0x4b0835, separate, sizeof(separate));
+    ChangeCall(0x4b083a, OnTick<0x4adde0, void*, int>);
     // Held clutch only: mov ecx,esi; call ChargeClutch; jmp 4C2BBC. Release remains immediate.
     const BYTE clutch[] = {0x8b, 0xce, 0xe8, 0, 0, 0, 0, 0xeb, 0x2e};
-    WriteBytes(0x4c2b85, clutch, sizeof(clutch));
-    RedirectCall(0x4c2b87, ChargeClutch);
+    Change(0x4c2b85, clutch, sizeof(clutch));
+    ChangeCall(0x4c2b87, ChargeClutch);
     // HUD: ECX is the player's byte offset. Pass both visibility flags, then resume at the script checks.
     const BYTE hud[] = {0x57, 0x56, 0xe8, 0, 0, 0, 0, 0xe9, 0xba, 0, 0, 0};
-    WriteBytes(0x59463c, hud, sizeof(hud));
-    RedirectCall(0x59463e, HudFade);
+    Change(0x59463c, hud, sizeof(hud));
+    ChangeCall(0x59463e, HudFade);
     // Skip native acceleration, keeping age, trail copies and expiration in the engine.
     const BYTE skipAcceleration[] = {0x8b, 0xcd, 0xeb, 0x61}; // mov ecx,ebp; jmp 57D86F
-    WriteBytes(0x57d80a, skipAcceleration, sizeof(skipAcceleration));
+    Change(0x57d80a, skipAcceleration, sizeof(skipAcceleration));
     // push ebx; mov edx,esi; mov ecx,ebp; call MoveVertex; skip the native vertex call.
     const BYTE move[] = {0x53, 0x8b, 0xd6, 0x8b, 0xcd, 0xe8, 0, 0, 0, 0, 0xeb, 0x21};
-    WriteBytes(0x57d8c1, move, sizeof(move));
-    RedirectCall(0x57d8c6, MoveVertex);
-    Jump(clock, GameTime);
-    Jump(0x494130, InputTime);
-    Jump(0x494160, InputAge);
-    for (const Hook& slot : slots) WriteBytes(slot.site, &slot.replacement, sizeof(slot.replacement));
+    Change(0x57d8c1, move, sizeof(move));
+    ChangeCall(0x57d8c6, MoveVertex);
+    Jump(0x494130, InputTime, Change);
+    Jump(0x494160, InputAge, Change);
+    for (const Hook& slot : slots) Change(slot.site, &slot.replacement, sizeof(slot.replacement));
     for (size_t i = 0; i < std::size(amounts); ++i) {
         const float* const copy = &scaled[i];
-        WriteBytes(amounts[i].address + 2, &copy, sizeof(copy));
+        Change(amounts[i].address + 2, &copy, sizeof(copy));
     }
-    ScaleAmounts();
 
-    InstallVSync(vsync);
-    constexpr uintptr_t parse = 0x40d0a0;
-    if (!std::memcmp(reinterpret_cast<void*>(parse), "\x83\xec\x08\x53\x55", 5)) Jump(parse, ParseMenu);
+    for (const Hook& task : tasks) WriteBytes(task.site, &task.replacement, sizeof(task.replacement));
+    Jump(clock, GameTime);
+    Jump(parse, ParseMenu);
+    InstallVSync();
+    RedirectCall(site, EndFrame);
+    return nullptr;
 }
 }
+
+// For a host loaded after us, which writes it to its log.
+extern "C" __declspec(dllexport) const char* MTXFPSUnlockStatus() { return status; }
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void*) {
-    if (reason != DLL_PROCESS_ATTACH || !SupportedGame()) return TRUE;
+    if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(module);
     LARGE_INTEGER ticks;
     QueryPerformanceFrequency(&ticks);
     frequency = ticks.QuadPart;
-    const int saved = ReadSetting("fpsLimit", displayRate);
-    if (saved == 0 || (saved >= originalRate && saved <= 1000)) limit = saved;
-    Install(HostLimiter(), SavedVSync());
+    FindHost();
+    if (SupportedGame()) Install();
+    else std::strcpy(status, "off: not the MTX.exe it is made for");
+    Tell(status);
     return TRUE;
 }
