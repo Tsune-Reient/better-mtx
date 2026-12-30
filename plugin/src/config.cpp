@@ -264,6 +264,9 @@ static void LoadV2() {
     g_cfg.brakeFull = std::clamp(ReadF("Controls", "BrakeFull", 1.0f), 0.5f, 1.0f);
     g_cfg.joyCon2 = ReadB("Controls", "JoyCon2", false);
     g_cfg.gyroSteering = Lower(ReadStr("Controls", "Steering", "stick")) == "gyro";
+    g_cfg.mouseSteering = Lower(ReadStr("Controls", "Steering", "stick")) == "mouse";
+    g_cfg.mouseSensitivity = std::clamp(ReadI("Controls", "MouseSensitivity", d.mouseSensitivity), 1, 10);
+    g_cfg.mouseReturn = std::clamp(ReadF("Controls", "MouseReturn", d.mouseReturn), 0.0f, 10.0f);
     // GyroSensitivity 1..10 (a 1.5 test build wrote GyroAngle in degrees instead: converted to the nearest step)
     if (ReadStr("Controls", "GyroSensitivity", "?") == "?" && ReadStr("Controls", "GyroAngle", "?") != "?")
         g_cfg.gyroSensitivity = (int)std::lround((65.0f - ReadF("Controls", "GyroAngle", 35.0f)) / 5.0f);
@@ -430,11 +433,16 @@ static bool WriteIni(const Config& c = g_cfg) {
         "BrakeStart=" + F(c.brakeStart) + "\nBrakeFull=" + F(c.brakeFull) + "\n"
         "; stick = steer with the left stick; gyro = also steer by turning the controller like a steering wheel\n"
         ";     (DualShock 4, DualSense and other controllers with motion sensors; the stick keeps working too)\n"
-        "Steering=" + std::string(c.gyroSteering ? "gyro" : "stick") + "\n"
+        "; mouse = also steer by moving the mouse left and right (stick and keys keep working too)\n"
+        "Steering=" + std::string(c.mouseSteering ? "mouse" : c.gyroSteering ? "gyro" : "stick") + "\n"
         "; Gyro sensitivity 1-10: higher = less turning for full lock (1 = 60 degrees, 6 = 35, 10 = 15)\n"
         "GyroSensitivity=" + std::to_string(c.gyroSensitivity) + "\n"
         "; Degrees around level that do nothing (small wobbles of your hands)\n"
         "GyroDeadzone=" + std::to_string((int)std::lround(c.gyroDeadzone)) + "\n"
+        "; Mouse sensitivity 1-10: higher = less movement for full lock\n"
+        "MouseSensitivity=" + std::to_string(c.mouseSensitivity) + "\n"
+        "; Seconds until half of the steering is gone once the mouse rests (0 = it stays where you put it)\n"
+        "MouseReturn=" + F(c.mouseReturn) + "\n"
         "; Joy-Con 2 (Switch 2), left and right together, over Bluetooth: 1 = look for them. Start the game, then hold the\n"
         "; sync button on both until they connect. Experimental; Windows 10 or newer\n"
         "JoyCon2=" + B(c.joyCon2) + "\n\n"
@@ -569,7 +577,7 @@ SettingsResult LoadConfig(const std::string& gameDir) {
     // (values kept, nothing else changes).
     else if (result == SettingsResult::Existing &&
              (ReadStr("Display", "SkipIntro", "?") == "?" || ReadStr("Controls", "Steering", "?") == "?" ||
-              ReadStr("Controls", "GyroSensitivity", "?") == "?" || ReadStr("Camera", "FieldOfView", "?") == "?" ||
+              ReadStr("Controls", "GyroSensitivity", "?") == "?" || ReadStr("Controls", "MouseSensitivity", "?") == "?" || ReadStr("Camera", "FieldOfView", "?") == "?" ||
               ReadStr("Camera", "CameraMotion", "?") == "?" || ReadStr("Display", "RenderSize", "?") == "?" || ReadStr("Display", "Ruts", "?") == "?" || ReadStr("Display", "RainOnCamera", "?") == "?" || ReadStr("Display", "Contrast", "?") == "?" || ReadStr("Display", "FrameRate", "?") == "?" || ReadStr("Display", "Supersampling", "?") == "?") &&
              WriteIni())
         Log("config: added the new options to " BMTX_FILE ".ini, values kept");

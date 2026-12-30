@@ -368,6 +368,8 @@ void PadUpdate(uint8_t* self, void* edx, int arg) {
 }
 void __fastcall PadUpdateHook(uint8_t* self, void* edx, int arg) {
     PadUpdate(self, edx, arg);
+    if (const float m = MouseSteer(); *(int*)(self + 0xC) == 0 && m != 0 && self[0xE0] && !PhotoBlocksInput())   // on top of the stick or the keys
+        self[0x22] = StickByte(std::clamp(self[0x22] / 127.5f - 1.0f + m, -1.0f, 1.0f));
     if (*(int*)(self + 0xC) == 0) { KonamiTick(self); DirtWash(); EngineSoundTick(); NetRidersTick(); }
 }
 // ---- console button prompts ------------------------------------------------------------------

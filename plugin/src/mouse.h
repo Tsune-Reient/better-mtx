@@ -15,6 +15,10 @@ bool MouseInMenu();
 void MouseDraw(IDirect3DDevice9* dev);
 // The pointer for a window and borderless: the game's own yellow arrow, in a size that fits the picture (Windows' arrow without its file).
 HCURSOR MousePointer();
+// Mouse steering ([Controls] Steering=mouse): what it adds to player 1's stick now, -1 to 1 (0 off the bike).
+float MouseSteer();
+// Photo Mode: turns the row under the pointer by this many steps; false when there is none.
+bool MouseTurnRow(int steps);
 // Script CFunction for mtxe_mouse_focus: item = the menu item to select.
 bool __cdecl MTXE_MouseTarget(void* params, void* script);
 bool __cdecl MTXE_MouseFocused(void* params, void* script);   // the script took it (not a greyed out item)

@@ -48,8 +48,11 @@ const char* kQbBright = "8c764866158f01276da1d28f9828df5565d69a54e9ec64ef42944a4
 const char* kQbFull = "b8a1474b9b131625a53a5c6ca2963b0f527c80322af090b4c4eb1580002d0d44";     // + brightness sliders (1.1)
 // The retail 2004 data (compressed archive; the v0.1 community data above is a rebuilt copy).
 const char* kQbRetail = "a4b258867eb4ff6950d3b3a4156388c519828996e0ba7a795370cfca6e15c189";
-const char* kQbRetailFull = "7cb2b8286a7002ed8b92a584862a4d0bd7a68d7a7fc20c2a7c222460bd57148c";   // retail + all (1.6: Units, Trigger Calibration, the logo)
-const char* kQbFull2 = "42a4ab92245cfbd16784ede71bd4b4c0333d3e122be55bf61760fb426f86a34d";    // + Better MTX settings page (1.6: Units, Trigger Calibration, the logo)
+const char* kQbRetailFull = "e3cca16c6a717e8a316151dc27128f45ce106a5086d8156fed8fe6de8966d1e7";   // retail + all (1.7: Steering > Mouse; 1.6: Units, Trigger Calibration, the logo)
+const char* kQbFull2 = "3d6d2c29b0d9b959bba309220de36d369423b5b8f398872b177d19a2d0d3ee20";    // + Better MTX settings page (1.7: Steering > Mouse; 1.6: Units, Trigger Calibration, the logo)
+// 1.7 test builds: before Steering > Mouse, and the team's 1.7.0-pre1 (without Supersampling and Sharpening)
+const char* const kQb17Tests[] = {"42a4ab92245cfbd16784ede71bd4b4c0333d3e122be55bf61760fb426f86a34d", "7cb2b8286a7002ed8b92a584862a4d0bd7a68d7a7fc20c2a7c222460bd57148c",
+                                  "51d3b1f8a8784992dfff2b005d059651255ea5a4aa8ff1378ea7170f6b8fa081", "058c883817e8700d19cc3fb4410af65db18a27264c9d107d38fbfc31d950b672"};
 // 1.6.0 results (uninstall knows them as ours; install updates the page)
 const char* kQbFull2V160 = "da05fbddcad31de32238b4abe232f5d34c2a161c309f16215465c61664640477";
 const char* kQbRetailFullV160 = "1b40868670db33e5fc5b7e6b6c0a386a6961933daf137612a77afddb908cd009";
@@ -884,6 +887,7 @@ bool IsOurQb(const std::string& path, const std::string& hc) {
     const std::string mk = ReadMarker(path);
     Bytes pm;
     if (ReadFileAll(PspMarker(path), pm) && std::string(pm.begin(), pm.end()) == hc) return true;
+    for (const char* t : kQb17Tests) if (hc == t) return true;
     return hc == kQbBright || hc == kQbFull || hc == kQbFull2 || hc == kQbRetailFull || hc == kQbFull2Old ||
            hc == kQbRetailFullOld || hc == kQbFull2V12 || hc == kQbRetailFullV12 || hc == kQbFull2V13 || hc == kQbRetailFullV13 ||
            hc == kQbFull2V14 || hc == kQbRetailFullV14 || hc == kQbFull2V141 || hc == kQbRetailFullV141 ||

@@ -71,7 +71,7 @@ OPTION_LISTS = {
     'mtxe_arr_deadzone': [str(v) for v in range(0, 31, 2)],                  # 16
     'mtxe_arr_trigger': [str(v) for v in range(5, 51, 5)],                   # 10
     'mtxe_arr_color': ['Yellow', 'Orange', 'Red', 'Pink', 'Purple', 'Blue', 'Cyan', 'Green', 'White', 'Custom'],
-    'mtxe_arr_steering': ['Stick', 'Gyro'],
+    'mtxe_arr_steering': ['Stick', 'Gyro', 'Mouse'],
     'mtxe_arr_gyro_sens': [str(v) for v in range(1, 11)],                    # 10 (1 = 60 deg full lock .. 10 = 15)
     'mtxe_arr_fov': ['-10', '-5', 'Original'] + ['+%d' % v for v in range(5, 31, 5)],   # 9 (degrees added)
 }
@@ -216,7 +216,7 @@ PAGES = [
         option_item(4, 'Analog Triggers', 'analog_triggers', 'mtxe_arr_off_on'),
         link_item(5, 'Trigger Calibration', 'mtxe_create_menu_triggers', 'mtxe_create_menu_controls'),
         option_item(6, 'Steering', 'steering', 'mtxe_arr_steering'),
-        option_item(7, 'Gyro Sensitivity', 'gyro_sensitivity', 'mtxe_arr_gyro_sens'),
+        option_item(7, 'Sensitivity', 'steer_sensitivity', 'mtxe_arr_gyro_sens'),
     ]),
     # user 2026-12-26: "lt r2 brake calibration (all controllers)". Start / Full: the part of the pull that counts; Now:
     # what the game gets from the trigger with the values on this page (settings_menu.cpp, title and rows 3 / 6)
@@ -1100,6 +1100,12 @@ def build_defs():
         o += kv('params', LB + kv('mtxe_opt', N(opt)) + RB) + EOL + ENDIF + EOL
     o += ENDSCRIPT + EOL
     # Lighting: Supersampling and Sharpening again (the plugin runs it: Sharpening goes with Supersampling, and the card can refuse a size)
+    o += SCRIPT + N('mtxe_refresh_steering') + EOL
+    item = N('MotoxVmenuItem7')
+    o += IF + N('ScreenElementExists') + kv('id', item) + EOL
+    o += N('RunScriptOnScreenElement') + kv('id', item) + N('motox_array_option_update')
+    o += kv('params', LB + kv('mtxe_opt', N('steer_sensitivity')) + RB) + EOL + ENDIF + EOL
+    o += ENDSCRIPT + EOL
     o += SCRIPT + N('mtxe_refresh_picture') + EOL
     for row, opt in ((6, 'supersampling'), (7, 'sharpening')):
         item = N('MotoxVmenuItem%d' % row)

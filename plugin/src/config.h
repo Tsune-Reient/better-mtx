@@ -26,11 +26,14 @@ struct Config {
     // value): Start = still nothing, Full = already all the way (worn or short triggers, trigger stops). pads.cpp
     float gasStart = 0.0f, gasFull = 1.0f, brakeStart = 0.0f, brakeFull = 1.0f;
     bool analogTriggers = true;            // trigger travel -> PS2 pressure bytes
-    // [Controls] Steering = stick | gyro: gyro = turning the controller like a steering wheel also steers
+    // [Controls] Steering = stick | gyro | mouse: mouse = moving the mouse left / right leans the stick (mouse.cpp); gyro = turning the controller like a steering wheel also steers
     // (controllers with motion sensors: DualShock 4, DualSense, Switch Pro; added to the left stick while riding,
     // in the air too: turning there changes how you land, as with the stick)
     bool joyCon2 = false;                   // look for Joy-Con 2 over Bluetooth (joycon2.h)
     bool gyroSteering = false;
+    bool mouseSteering = false;
+    int mouseSensitivity = 5;              // 1..10: full lock after 640 (1) .. 107 (10) pixels of movement
+    float mouseReturn = 0.5f;              // seconds for half of the steering to go once the mouse rests, 0 = it stays
     int gyroSensitivity = 5;               // 1..10: full lock at 60 (1) .. 15 (10) degrees of turn, 5 per step
     float gyroDeadzone = 3.0f;             // degrees around level that do nothing
     bool engineRumble = true;              // engine vibration from throttle/revs

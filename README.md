@@ -305,6 +305,7 @@ This is the MTX Mototrax you remember, in a light you've never seen it in. 1.6 r
 <li>The triggers are fully analog: a light pull gives gentle throttle or light braking, and the full effect comes as you squeeze them all the way</li>
 <li>Gyro steering: on a DualShock 4, DualSense or Switch Pro, steer by tilting the controller like a wheel, with adjustable sensitivity (Controls &gt; Steering)</li>
 <li>Trigger Calibration: set where the gas and brake triggers start and where they reach full, with live readings</li>
+<li>Mouse steering: set Controls &gt; Steering to Mouse and lean by moving it left and right, with adjustable sensitivity</li>
 <li>Menus can be navigated with the d-pad, the sticks or the mouse</li>
 <li>The pause menu's Help page shows the controls for the connected controller</li>
 </ul>

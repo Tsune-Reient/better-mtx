@@ -31,7 +31,9 @@
 #include "patches.h"
 #include "photo_engine.h"
 #include "photo_mode.h"
+#include "audio_hook.h"
 #include "ruts.h"
+#include "terrain.h"
 #include "test.h"
 
 namespace {
@@ -189,6 +191,7 @@ void TestDoStep() {
     if (k == 'h') g_test.fps = std::atoi(arg);
     if (k == 'X') DisplaySetSupersampling(std::atoi(arg));
     if (k == 'H') g_cfg.sharpening = std::atoi(arg);
+    if (k == 'M') { int x = 0, y = 0; std::sscanf(arg, "%d:%d", &x, &y); KeysTestMove(x, y); }   // M X:Y: the mouse moves
     if (k == 'F') TestPhotoFly((float)std::atof(arg));
     if (k == '#') g_test.off = std::strtoul(arg, nullptr, 0);
     if (k == '@') g_test.old = std::strtoul(arg, nullptr, 0);
@@ -640,6 +643,42 @@ HCURSOR MousePointer() {
     return cur;
 }
 
+// ---- steering (user 2026-12-30: "mouse steering ... please add one if we dont") ------------------------------------------
+// The mouse holds a stick: moving it leans the stick by that much, and once it rests the stick goes back to the middle.
+namespace {
+float g_steer = 0;
+float g_x = 0, g_y = 0;   // the pointer in the menus' units
+void SteerStep(int dx, bool on) {
+    static bool was = false;
+    static LARGE_INTEGER f{}, last{};
+    static float rest = 0;
+    LARGE_INTEGER now;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&now);
+    const float dt = std::clamp((float)(now.QuadPart - last.QuadPart) / f.QuadPart, 0.0f, 0.1f);
+    last = now;
+    const bool began = on && !was;
+    if (on != was && g_test.on) Log("mouse steering: %s", on ? "riding" : "off");
+    was = on;
+    if (!on) { g_steer = rest = 0; return; }
+    if (began) dx = 0;
+    g_steer = std::clamp(g_steer + dx / (640.0f * std::pow(0.82f, g_cfg.mouseSensitivity - 1.0f)), -1.0f, 1.0f);
+    rest = dx ? 0 : rest + dt;
+    if (dx && g_test.on) Log("mouse steering: %d px, now %.2f", dx, g_steer);
+    if (rest > 0.12f && g_cfg.mouseReturn > 0) g_steer *= std::exp2(-dt / g_cfg.mouseReturn);
+    if (std::fabs(g_steer) < 0.01f && !dx) g_steer = 0;
+    // the pointer (not shown) is kept away from the window's edges, where it would stop
+    HWND w = DisplayWindow();
+    RECT r{};
+    POINT p{};
+    unsigned a, b;
+    if (!KeysFront() || !w || !GetClientRect(w, &r) || r.right <= 0) return;
+    POINT c{r.right / 2, r.bottom / 2};
+    ClientToScreen(w, &c);
+    if (began || (KeysMouse(p, a, b) && (std::abs(p.x - c.x) > r.right / 4 || std::abs(p.y - c.y) > r.bottom / 4))) KeysMouseRecenter(c.x, c.y);
+}
+}  // namespace
+float MouseSteer() { return g_steer; }
 // (g_polledAt: a loading screen stops the game's frames with the menu still "open")
 bool MouseInMenu() { return g_inMenu && g_visible && GetTickCount() - g_polledAt < 250; }
 uint32_t MouseMenuPad() { return g_now; }
@@ -681,6 +720,8 @@ void MousePoll() {
     uint8_t* menu = nullptr;
     if (valid && !photo && (EngineGamePaused() || GameInFrontEnd() || GameInPaddock() || NetMenuOpen())) menu = Find(Crc(MapperOpen() ? "mtxe_mapper_vmenu" : "current_menu"));
     g_inMenu = menu != nullptr;
+    SteerStep(dx, g_cfg.mouseSteering && !menu && !photo && (KeysFront() || g_test.on) && !EngineGamePaused() && !GameInFrontEnd() && !GameInPaddock() &&
+                  (TerrainHookActive() ? PlayerRiding() : EngineRunning()));
     if (!menu) { g_visible = false; g_menu = nullptr; g_presses.clear(); g_now = 0; last = p; return; }
     if (menu != g_menu) { g_menu = menu; g_menuSince = GetTickCount(); g_selected = g_refused = 0; g_presses.clear(); }
 
