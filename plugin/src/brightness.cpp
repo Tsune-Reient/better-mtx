@@ -834,8 +834,8 @@ void BrightnessTestPresent(IDirect3DDevice9* dev) {
         PhotoFxCapture(dev) ? "taken" : "failed");
 }
 
-void BrightnessBlend(IDirect3DDevice9* dev, float f) {
-    if (f == 1.0f || !dev) return;
+void BrightnessBlend(IDirect3DDevice9* dev, float f, unsigned less) {
+    if ((f == 1.0f && !less) || !dev) return;
     IDirect3DSurface9* rt = nullptr;
     if (FAILED(dev->GetRenderTarget(0, &rt)) || !rt) return;   // the blur path renders into a texture: use what's bound
     D3DSURFACE_DESC d{};
@@ -867,7 +867,12 @@ void BrightnessBlend(IDirect3DDevice9* dev, float f) {
     dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
     dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
     unsigned v;
-    if (f < 1.0f) {   // dest * f
+    if (less) {   // dest - less
+        dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_REVSUBTRACT);
+        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        v = less;
+    } else if (f < 1.0f) {   // dest * f
         dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
         dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
         v = (unsigned)std::lround(f * 255.0f);
@@ -942,6 +947,9 @@ void __cdecl BlurResolveHook() {
     ((void(__cdecl*)())0x5BEF30)();
     auto* dev = *(IDirect3DDevice9**)0x79CC4C;
     if (!dev || *(volatile uint8_t*)0x7656E4) return;
+    // The PS2 shows its finished frame through a dithered 16-bit copy (GS ALPHA 0x7F00000064, DIMX 0x6273041573621504, PSMCT16S).
+    // Averaged over the dither that is 5 levels off every channel, without the 640 x 448 pattern itself.
+    if (g_cfg.lighting == Config::Lighting::PS2) BrightnessBlend(dev, 1.0f, 5);
     if (PhotoActive()) PhotoAfterUi(dev);
     MouseDraw(dev);
 }

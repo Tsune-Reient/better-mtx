@@ -80,3 +80,24 @@ The four native GS captures contain 112, 724, 40 and 44 nondegenerate all-Z=0 XY
 D3D9 INTZ clears to 1.0; treating it as a finite far-plane point underestimates the sky's fog opacity. The PS_ConsoleFog shader now uses start/z=0 at exactly depth 1.0, retaining the existing finite-depth formula below 1.0. The regenerated Pixel Shader Model 3.0 bytecode is 392 bytes and matches the compiled shader object.
 
 Isolated 1920×1080 Proton A/B runs on Rock Quarry and Everglades with the previous shadow binary and new shader completed controlled 22-second runs, captured four images, and restored the earlier isolated binary. Each measured 10.02 game seconds in 10.02 real seconds. Coarse separate-frame comparisons are illustrative only; matched depth-masked sky/foreground, transparent surfaces, clear-depth overlays and far-plane geometry still require validation. This is not full per-material PS2 fog parity.
+
+## 16-bit display copy
+
+This corrects the renderer audit's statement that there is no evidence for a PS2 full-frame pass. EE `0x170490` builds one: the finished 32-bit frame, HUD included, is copied into a PSMCT16S display buffer (FRAME `0x0A0A008C`) with ALPHA `0x7F00000064`, DTHE on and DIMX `0x6273041573621504`. FIX is `(255 - blur) >> 1` (`0x151820`), so 127 is the value without screen blur.
+
+The dither matrix holds each of -4..3 twice, and the result is cut to five bits. Iterated to its steady state, the copy takes exactly 5 levels off every input from 8 to 247. Reading both buffers from the video memory in two GS dumps gives:
+
+| Scene | Drawn mean RGB | Displayed mean RGB | Shift |
+|---|---|---|---|
+| Compound start | 55.8/66.4/38.3 | 51.1/61.7/33.6 | -4.7 |
+| Rock Quarry start | 132.8/133.8/121.2 | 128.0/129.0/116.4 | -4.8 |
+
+The shift is -4.5 to -5.4 in every brightness band above 8, slightly less below that because black clips. Compound ground was drawn at 62/77/44 and displayed at 57/72/39; the stock PC capture above has 66/79/42.
+
+The Original PS2 preset subtracts 5 levels after the 2D drawing (PC `0x59CD04`). The visible 640x448 dither pattern, the cut to 32 levels and the ceiling of 248 are left out on purpose. Videos do not pass through this hook. **Status: the Win32 Release ASI builds with MSVC 14.51 (Unix Makefiles generator, runtimeobject.lib added locally) and its brightness hooks install 4/4 under Wine. The picture itself has not been checked in the game yet.**
+
+## Findings not implemented yet
+
+- **Palettes.** Compound and Rock Quarry store 131/231 and 141/200 textures with 16-bit palettes (CPSM 2), which the GS expands as `v << 3`. Over 86 shared DXT1 textures in Compound, PS2 texels are 3.1 levels darker on average (about `0.98 * PC - 1`). All 110 shared textures have the same size on both.
+- **Mip selection.** World draws use TEX1 MMIN 4 (bilinear, nearest mip) with LOD from Q and a K per material (-8 to -11.06), not trilinear filtering. In the Compound start view this averages 1.7 levels sharper than a footprint-based choice at 640x448. The current clamp to bias 0 is therefore not PS2 parity; the right bias depends on the output resolution.
+- **Vertex colours and materials.** Not compared yet.
