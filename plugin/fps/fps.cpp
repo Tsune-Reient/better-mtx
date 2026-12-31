@@ -1285,7 +1285,14 @@ const char* Install() {
 }
 
 // For a host loaded after us, which writes it to its log.
-extern "C" __declspec(dllexport) const char* MTXFPSUnlockStatus() { return status; }
+// GNU ld emits a relocation table for images with exports even when the
+// executable is linked with --disable-reloc-section. Keep the ASI export,
+// but don't export it from the fixed-address developer test executable.
+extern "C"
+#ifndef MTX_FPS_TEST
+__declspec(dllexport)
+#endif
+const char* MTXFPSUnlockStatus() { return status; }
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, void*) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;

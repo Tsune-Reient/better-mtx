@@ -1,9 +1,21 @@
 // Runs the main loop and limiter of a mapped MTX.exe against the FPS plugin; the rest of the simulation and drawing are stand-ins.
 // usage: fps-test.exe MTX.exe [menu.qb]
+#define MTX_FPS_TEST
 #include "fps.cpp"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+
+// The linker puts this zero-filled PE section at the retail game's preferred
+// address. Reserving it in the executable itself prevents the Windows loader,
+// heaps or DLLs from claiming any of the fixture's absolute-address range.
+extern "C" BYTE mtxImage[], mtxImageEnd[];
+asm(".section .mtxmap,\"bw\"\n"
+    ".globl _mtxImage, _mtxImageEnd\n"
+    "_mtxImage:\n"
+    ".space 0x3a8000\n"
+    "_mtxImageEnd:\n"
+    ".text\n");
 
 namespace {
 #define CHECK(condition) do { if (!(condition)) { std::printf("line %d: %s\n", __LINE__, #condition); std::exit(1); } } while (0)
@@ -21,14 +33,36 @@ std::vector<BYTE> ReadAll(const char* path) {
 }
 
 void Map(const char* path) {
-    const auto base = static_cast<BYTE*>(VirtualAlloc(reinterpret_cast<void*>(0x400000), 0x3a8000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-    CHECK(base);
+    constexpr size_t imageSize = 0x3a8000;
+    auto* const base = mtxImage;
+    CHECK(reinterpret_cast<uintptr_t>(base) == 0x400000);
+    CHECK(reinterpret_cast<uintptr_t>(mtxImageEnd) - reinterpret_cast<uintptr_t>(base) == imageSize);
     const auto file = ReadAll(path);
-    const auto header = reinterpret_cast<const IMAGE_NT_HEADERS*>(file.data() + reinterpret_cast<const IMAGE_DOS_HEADER*>(file.data())->e_lfanew);
+    CHECK(file.size() >= sizeof(IMAGE_DOS_HEADER));
+    const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(file.data());
+    CHECK(dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew >= 0);
+    const auto pe = size_t(dos->e_lfanew);
+    CHECK(pe <= file.size() && sizeof(IMAGE_NT_HEADERS) <= file.size() - pe);
+    const auto header = reinterpret_cast<const IMAGE_NT_HEADERS*>(file.data() + pe);
+    CHECK(header->Signature == IMAGE_NT_SIGNATURE && header->FileHeader.Machine == IMAGE_FILE_MACHINE_I386);
     CHECK(header->FileHeader.TimeDateStamp == 0x416ee5b7);
+    CHECK(header->OptionalHeader.ImageBase == 0x400000);
+    CHECK(header->OptionalHeader.SizeOfImage == imageSize);
+    CHECK(header->OptionalHeader.AddressOfEntryPoint == 0x1fd649);
+    const auto sections = pe + offsetof(IMAGE_NT_HEADERS, OptionalHeader) + header->FileHeader.SizeOfOptionalHeader;
+    CHECK(sections <= file.size() && header->FileHeader.NumberOfSections <= (file.size() - sections) / sizeof(IMAGE_SECTION_HEADER));
+    DWORD protection;
+    if (!VirtualProtect(base, imageSize, PAGE_EXECUTE_READWRITE, &protection)) {
+        std::printf("Could not protect the reserved MTX image section (Win32 error %lu)\n", GetLastError());
+        std::exit(1);
+    }
     auto section = IMAGE_FIRST_SECTION(header);
-    for (int i = 0; i < header->FileHeader.NumberOfSections; ++i, ++section)
-        std::memcpy(base + section->VirtualAddress, file.data() + section->PointerToRawData, std::min(section->SizeOfRawData, section->Misc.VirtualSize));
+    for (int i = 0; i < header->FileHeader.NumberOfSections; ++i, ++section) {
+        const auto size = std::min(section->SizeOfRawData, section->Misc.VirtualSize);
+        CHECK(section->VirtualAddress <= imageSize && size <= imageSize - section->VirtualAddress);
+        CHECK(section->PointerToRawData <= file.size() && size <= file.size() - section->PointerToRawData);
+        std::memcpy(base + section->VirtualAddress, file.data() + section->PointerToRawData, size);
+    }
     auto import = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + header->OptionalHeader.DataDirectory[1].VirtualAddress);
     for (; import->Name; ++import) {
         const auto library = GetModuleHandleA(reinterpret_cast<char*>(base + import->Name));
@@ -37,6 +71,8 @@ void Map(const char* path) {
         for (auto entry = reinterpret_cast<uintptr_t*>(base + import->FirstThunk); *name; ++name, ++entry)
             if (!(*name >> 31)) *entry = reinterpret_cast<uintptr_t>(GetProcAddress(library, reinterpret_cast<char*>(base + *name + 2)));
     }
+    CHECK(FlushInstructionCache(GetCurrentProcess(), base, imageSize));
+    std::puts("native MTX fixture mapped into reserved 0x400000-0x7a7fff section");
 }
 
 template<class Function>

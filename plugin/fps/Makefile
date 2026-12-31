@@ -16,10 +16,19 @@ build/fps_menu.h: fps_menu.py $(TOOLS)/menu_settings.py | build
 build/menu.qb: $(TOOLS)/menu_settings.py | build
 	PYTHONPATH=$(TOOLS) python3 -B -c 'import menu_settings as qb; open("$@", "wb").write(qb.DEFS + qb.NAMES + bytes(1))'
 
-build/fps-test.exe: test.cpp $(SOURCES)
-	$(CXX) $(CXXFLAGS) -Wl,--image-base,0x10000000 test.cpp engine.cpp -o $@
+# The developer harness maps absolute game addresses. The loader must reserve
+# that range before the CRT or another DLL can allocate it. Only this test EXE
+# is fixed-base; the shipping ASI keeps its usual ASLR/relocation settings.
+TEST_LDFLAGS := -Wl,--image-base,0x3f0000,--disable-dynamicbase,--disable-reloc-section \
+	-Wl,--section-start,.mtxmap=0x400000,--section-start,.text=0x800000
+
+build/fps-test.exe: test.cpp $(SOURCES) Makefile
+	$(CXX) $(CXXFLAGS) $(TEST_LDFLAGS) test.cpp engine.cpp -o $@
+
+# MSYS2/MinGW on Windows runs the native test directly; Linux can use Wine.
+TEST_RUNNER ?= $(if $(filter Windows_NT,$(OS)),,wine)
 
 .PHONY: test
 test: build/fps-test.exe build/menu.qb
-	wine $< "$(GAME)/MTX.exe" build/menu.qb
-	MTX_TEST_HOST_FIRST=1 wine $< "$(GAME)/MTX.exe" build/menu.qb
+	env -u MTX_TEST_HOST_FIRST $(TEST_RUNNER) ./$< "$(GAME)/MTX.exe" build/menu.qb
+	MTX_TEST_HOST_FIRST=1 $(TEST_RUNNER) ./$< "$(GAME)/MTX.exe" build/menu.qb
