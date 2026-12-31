@@ -24,7 +24,8 @@ float4 cFogRGBA : register(c0);
 float4 cFogDepth : register(c1);
 float4 PS_ConsoleFog(float2 uv : TEXCOORD0) : COLOR {
     float depth = tex2D(sSrc, uv).r;
-    float startOverZ = cFogDepth.x + (1.0 - depth) * cFogDepth.y;
+    // GS Z=0 sky vertices use full fog gain. INTZ clears to 1, not a finite world distance.
+    float startOverZ = depth == 1.0 ? 0.0 : cFogDepth.x + (1.0 - depth) * cFogDepth.y;
     return float4(cFogRGBA.rgb, cFogRGBA.a * saturate(1.0 - startOverZ));
 }
 
