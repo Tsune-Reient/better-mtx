@@ -159,18 +159,19 @@ bool OldWillDo(const uint8_t* e) {
 bool g_ps2Shadow = false;
 void ProjectCaster(uint8_t* e) {
     static float* previous = nullptr;
-    static float view[16], scale[4];
+    static float view[16], scale[6];
     if (previous) {
         std::memcpy(previous, view, sizeof view);
         previous[16] = scale[0]; previous[21] = scale[1];
         previous[32] = scale[2]; previous[37] = scale[3];
+        previous[42] = scale[4]; previous[46] = scale[5];
         previous = nullptr;
     }
     if (!e) return;
     float* m = (float*)(e + 12);
     previous = m;
     std::memcpy(view, m, sizeof view);
-    scale[0] = m[16]; scale[1] = m[21]; scale[2] = m[32]; scale[3] = m[37];
+    scale[0] = m[16]; scale[1] = m[21]; scale[2] = m[32]; scale[3] = m[37]; scale[4] = m[42]; scale[5] = m[46];
 
     // PC 5856C0: the eye is 72 inches back from the target along the light axis.
     // EE 1761A0: project straight down onto X/Z, 128 inches across for both axes.
@@ -180,6 +181,19 @@ void ProjectCaster(uint8_t* e) {
     const float top[16] = {-1,0,0,0, 0,0,1,0, 0,1,0,0, target[0],-target[2],-target[1]-72,1};
     std::memcpy(m, top, sizeof top);
     m[16] = m[21] = m[32] = m[37] = 2.0f / 128;
+
+    // Which ground gets it (0x5BA830: depth 0 to 1). VU 0x2DB leaves out triangles 48.5 inches or more above the caster's
+    // origin and has no limit below; the PC's far plane took the shadow away in a high jump.
+    m[42] = -1e-5f;
+    m[46] = -(72 + 36 - 48.5f) * 1e-5f;   // the target is 36 inches above the origin
+    if (g_test.on) {
+        static DWORD told = 0;
+        float me[3];
+        if (GetTickCount() - told > 250 && CameraRiderPos(me)) {
+            told = GetTickCount();
+            Log("shadow test: target %.0f %.0f %.0f, rider %.0f %.0f %.0f; the game's depth %.6f %.4f: to %.0f in from the light", target[0], target[1], target[2], me[0], me[1], me[2], scale[4], scale[5], (scale[5] - 1) / scale[4]);
+        }
+    }
 }
 uint8_t* __fastcall NextCaster(void* list, void* /*edx*/, int arg) {   // the game's list of who has a shadow
     for (;;) {
