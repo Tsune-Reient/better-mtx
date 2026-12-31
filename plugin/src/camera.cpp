@@ -352,6 +352,7 @@ void __cdecl FrameSetupHook() {   // 0x59C48B: world render starts
         if (g_cfg.lighting == Config::Lighting::PS2) PhotoFxDepthBegin(dev);
         if (PhotoFxSmoothEdges() || GameExposure() != 1.0f || GameContrast() > 0) PhotoFxSceneBegin(dev);
     }
+    SurfacePS2Bias(dev, true);
 }
 
 // Where the rider was over the last frames before the game paused (the bike's speed and direction for the motion

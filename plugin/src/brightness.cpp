@@ -45,6 +45,7 @@
 #include "ride_blur.h"
 #include "vignette.h"
 #include "rider_mask.h"
+#include "surface.h"
 #include "lighting.h"
 #include "test.h"
 #include "units.h"
@@ -907,6 +908,7 @@ void __cdecl DrawAllHook() {
     auto* dev = *(IDirect3DDevice9**)0x79CC4C;
     LightingTimerMark(1);
     ProfMark(dev, "the world");
+    if (dev) SurfacePS2Bias(dev, false);
     RiderMaskWorldEnd(dev);
     const bool photo = PhotoActive() && dev && !*(volatile uint8_t*)0x7656E4;   // not while the device is lost
     if (dev) PhotoFxDepthEnd(dev);   // photo mode's readable depth: the game's depth buffer goes back
