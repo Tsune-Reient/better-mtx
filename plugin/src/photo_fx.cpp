@@ -509,17 +509,21 @@ namespace {
 bool StateBlock(IDirect3DDevice9* d);
 
 void ConsoleFog(IDirect3DDevice9* d) {
-    const float start = *(const float*)0x65ED60;
     const DWORD rgba = *(const DWORD*)0x65ED7C;
+    const float gain = std::clamp((rgba >> 24) / 128.f, 0.003f, 0.997f);
+    // SLUS-20399 0x18C748 scales the projection's w by the gain, and VU1 0x15F compares that w with the script's distance:
+    // visibility = 1 - gain + distance / z, so the fog begins at distance / gain.
+    const float start = *(const float*)0x65ED60 / gain;
     float n, f;
     if (!(start > 0) || !CameraClip(n, f) || !StateBlock(d)) return;
+    static DWORD told = 0;
+    if (g_test.on && GetTickCount() - told > 5000) { told = GetTickCount(); Log("console fog: start %.1f, colour %08lX, clip %.1f to %.0f", start, rgba, n, f); }
     if (!g_psConsoleFog && FAILED(d->CreatePixelShader(kPsConsoleFog, &g_psConsoleFog))) return;
     D3DVIEWPORT9 vp;
     if (FAILED(d->GetViewport(&vp)) || !vp.Width || !vp.Height) return;
 
-    // SLUS-20399 0x15EA10, 0x18BE28, 0x17CD4C: visibility = 1 + gain * (start / z - 1) beyond start.
     const float c[2][4] = {{(rgba & 255) / 255.f, ((rgba >> 8) & 255) / 255.f, ((rgba >> 16) & 255) / 255.f,
-                            std::clamp((rgba >> 24) / 128.f, 0.003f, 0.997f)},
+                            gain},
                            {start / f, start * (f - n) / (n * f), 0, 0}};
     SbCapture(g_rideSb);
     BaseStates(d);
