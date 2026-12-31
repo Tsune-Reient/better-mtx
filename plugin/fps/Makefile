@@ -2,15 +2,14 @@ CXX := i686-w64-mingw32-g++
 # D3D9 reduces x87 precision; keep clock arithmetic on SSE2.
 CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -msse2 -mfpmath=sse -mstackrealign -static -Ibuild
 TOOLS := ../../tools
-SOURCES := fps.cpp engine.cpp engine.h build/fps_menu.h
+SOURCES := fps.cpp engine.cpp engine.h fps.h fps_menu.h
 
-build/MTXFPSUnlock.asi: $(SOURCES)
-	$(CXX) $(CXXFLAGS) -shared -s fps.cpp engine.cpp -o $@
+.DEFAULT_GOAL := build/fps-test.exe
 
 build:
 	mkdir -p $@
 
-build/fps_menu.h: fps_menu.py $(TOOLS)/menu_settings.py | build
+fps_menu.h: fps_menu.py $(TOOLS)/menu_settings.py
 	PYTHONPATH=$(TOOLS) python3 -B $< > $@.tmp && mv $@.tmp $@
 
 build/menu.qb: $(TOOLS)/menu_settings.py | build
@@ -22,7 +21,7 @@ build/menu.qb: $(TOOLS)/menu_settings.py | build
 TEST_LDFLAGS := -Wl,--image-base,0x3f0000,--disable-dynamicbase,--disable-reloc-section \
 	-Wl,--section-start,.mtxmap=0x400000,--section-start,.text=0x800000
 
-build/fps-test.exe: test.cpp $(SOURCES) Makefile
+build/fps-test.exe: test.cpp $(SOURCES) Makefile | build
 	$(CXX) $(CXXFLAGS) $(TEST_LDFLAGS) test.cpp engine.cpp -o $@
 
 # MSYS2/MinGW on Windows runs the native test directly; Linux can use Wine.

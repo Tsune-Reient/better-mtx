@@ -1,6 +1,5 @@
 // Runs the main loop and limiter of a mapped MTX.exe against the FPS plugin; the rest of the simulation and drawing are stand-ins.
 // usage: fps-test.exe MTX.exe [menu.qb]
-#define MTX_FPS_TEST
 #include "fps.cpp"
 #include <cstdio>
 #include <cstdlib>
@@ -100,15 +99,14 @@ void HostLimiter() {
 }
 int HostCap() { return hostCap; }
 void HostFrame(double milliseconds) { hostFrame = milliseconds; }
-int& HostValue(const char* name) { return std::strcmp(name, "vsync") ? hostLimit : hostVSync; }
-int HostOption(const char* name) {
+int HostLimit() {
     // Switch between the original and our timing while the game runs
-    if (switchEvery && !std::strcmp(name, "fpsLimit")) return Now() * 1000 / frequency / switchEvery % 2 ? 144 : 60;
-    return HostValue(name);
+    if (switchEvery) return Now() * 1000 / frequency / switchEvery % 2 ? 144 : 60;
+    return hostLimit;
 }
-void HostSetOption(const char* name, int value) { HostValue(name) = value; }
+int HostVSync() { return hostVSync; }
 void HostLog(const char* text) { hostLog = text; }
-constexpr Host testHost{HostLimiter, HostCap, HostFrame, HostOption, HostSetOption, HostLog};
+constexpr FpsHost testHost{HostLimiter, HostCap, HostFrame, HostLimit, HostVSync, HostLog};
 
 BYTE loop[0x200];
 uint32_t lastClock;
@@ -227,7 +225,7 @@ void TestRotation() {
     const auto nativeCall = At<int32_t>(0x422b0d);
     RedirectCall(0x422b0c, Nothing);
     const auto untouched = Code();
-    CHECK(Install() && std::strstr(MTXFPSUnlockStatus(), "0x422B0C") && Code() == untouched);
+    CHECK(Install() && std::strstr(status, "0x422B0C") && Code() == untouched);
     if (std::getenv("MTX_TEST_HOST_FIRST")) {
         host = testHost;
         RedirectCall(0x422b0c, HostLimiter);
@@ -235,17 +233,18 @@ void TestRotation() {
     // Any other surprise is named too, and nothing is half done
     At<BYTE>(0x4ef2e5) = 0x90;
     const auto surprised = Code();
-    CHECK(Install() && std::strstr(MTXFPSUnlockStatus(), "0x4EF2E5") && Code() == surprised);
+    CHECK(Install() && std::strstr(status, "0x4EF2E5") && Code() == surprised);
     At<BYTE>(0x4ef2e5) = 0xe8;
     const auto original = Code();
     CHECK(!Install());
     host = testHost;
-    // At 60 the game runs its own code: only the pacing call, the clock's detour, the menu, VSync and the network tasks differ.
+    FpsMenuRegistered();
+    // At 60 the game runs its own code: only the pacing call, the clock's detour, the menu observer and the network tasks differ.
     const auto fixed = Code();
     for (size_t i = 0; i < original.size(); ++i) {
         const uintptr_t address = codeStart + i;
         bool ours = false;
-        for (const auto& [start, size] : {std::pair<uintptr_t, size_t>{0x422b0c, 5}, {0x56bed0, 5}, {0x40d0a0, 5}, {0x5b8e56, 12}, {0x42c755, 4}, {0x4911bb, 4}})
+        for (const auto& [start, size] : {std::pair<uintptr_t, size_t>{0x422b0c, 5}, {0x56bed0, 5}, {0x40d0a0, 5}, {0x42c755, 4}, {0x4911bb, 4}})
             ours |= address >= start && address < start + size;
         CHECK(ours || original[i] == fixed[i]);
     }
@@ -1727,9 +1726,7 @@ void TestCounters() {
 }
 
 std::vector<BYTE> parsed;
-int commandsAdded;
 int Parsed(const char*, BYTE* bytes, int, int) { parsed.assign(bytes, ScriptEnd(bytes)); return 7; }
-void Commands(const void*, unsigned count) { commandsAdded += count; }
 extern "C" { uintptr_t parsedTarget = reinterpret_cast<uintptr_t>(Parsed); void ParserBody(); }
 asm(".text\n_ParserBody:\n pop %ebp\n pop %ebx\n add $8, %esp\n jmp *_parsedTarget\n");
 
@@ -1737,48 +1734,65 @@ void TestMenu(const char* path) {
     auto script = ReadAll(path);
     CHECK(ScriptEnd(script.data()) == script.data() + script.size());
     Replace(0x40d0a5, ParserBody);
-    Replace(0x409680, Commands);
-    // The Camera page without a host, or with one too old to have our functions: no rows that would call it
-    const Host found = host;
-    host = {};
-    menuReady = true;
+    menuRegistered = false;
+    hostLimit = 144;
+    // The setup-generated Camera page has native rows but cannot enable variable timing before settings registration.
     CHECK(CdeclCall<int>(0x40d0a0, "scripts\\MotoX\\MotoxMenusMain.qb", script.data(), 0, 1) == 7);
-    CHECK(!menuReady && commandsAdded == 0 && parsed == script && FrameRate() == 60);
-    host = found;
-    CHECK(CdeclCall<int>(0x40d0a0, "scripts\\MotoX\\MotoxMenusMain.qb", script.data(), 0, 1) == 7);
-    CHECK(commandsAdded == 4);
-    CHECK(parsed.size() == script.size() + sizeof(limitList) + sizeof(limitRow) + sizeof(vsyncList) + sizeof(vsyncRow));
-    CHECK(std::search(parsed.begin(), parsed.end(), std::begin(limitRow), std::end(limitRow)) != parsed.end());
-    CHECK(menuReady);
-    // Without the Camera page there is no way to turn it off: stay at 60 and say so
+    CHECK(menuReady && parsed == script && FrameRate() == 60);
+    FpsMenuRegistered();
+    CHECK(FpsMenuAvailable() && FrameRate() == 144);
+    CHECK(std::search(parsed.begin(), parsed.end(), std::begin(cameraPage), std::end(cameraPage)) != parsed.end());
+    // No runtime insertion, no extra CFunctions. A missing page or altered list must stay off.
+    auto altered = script;
+    auto list = std::search(altered.begin(), altered.end(), std::begin(limitList), std::end(limitList));
+    CHECK(list != altered.end());
+    list[1] ^= 1;
+    CHECK(CdeclCall<int>(0x40d0a0, "scripts\\MotoX\\MotoxMenusMain.qb", altered.data(), 0, 1) == 7 && !menuReady && parsed == altered);
     BYTE other[] = {0};
     hostLog.clear();
     CHECK(CdeclCall<int>(0x40d0a0, "scripts\\MotoX\\MotoxMenusMain.qb", other, 0, 1) == 7 && !menuReady && !hostLog.empty());
-    hostLimit = 144;
-    CHECK(FrameRate() == 60);
-    CHECK(CdeclCall<int>(0x40d0a0, "other.qb", script.data(), 0, 1) == 7 && parsed == script);
-    std::puts("menu row ok");
+    CHECK(FrameRate() == 60 && FpsVSyncChoice(hostVSync) == 0);
+    CHECK(CdeclCall<int>(0x40d0a0, "other.qb", script.data(), 0, 1) == 7 && parsed == script && !menuReady);
+    std::puts("native menu gate ok");
 }
 
-// Runs the game's own instructions that fill in the refresh rate and interval.
-extern "C" { uintptr_t fillParameters = 0x5b8e56; int FillParameters(); }
-asm(".text\n_FillParameters:\n push %ebx\n xor %ebx, %ebx\n call *_fillParameters\n sete %al\n movzbl %al, %eax\n pop %ebx\n ret\n");
+void TestLegacyFps() {
+    char path[MAX_PATH], dir[MAX_PATH];
+    CHECK(GetTempPathA(MAX_PATH, path) && GetTempFileNameA(path, "mtx", 0, dir));
+    CHECK(DeleteFileA(dir) && CreateDirectoryA(dir, nullptr));
+    std::string file = std::string(dir) + "\\MTXFPSUnlock.asi";
+    CHECK(!FpsLegacyPresent(dir));
+    HANDLE f = CreateFileA(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(f != INVALID_HANDLE_VALUE);
+    CloseHandle(f);
+    CHECK(FpsLegacyPresent(dir));
+    CHECK(DeleteFileA(file.c_str()) && RemoveDirectoryA(dir));
+    CHECK(!FpsLegacyPresent(dir));
+    std::puts("obsolete companion detection ok");
+}
 
 void TestVSync() {
-    const BYTE original = At<BYTE>(0x5b8e62);
-    At<BYTE>(0x5b8e62) = 0xc3; // return after them
-    hostVSync = On;
-    CHECK(FillParameters() == 1 && At<uint32_t>(0x765554) == 0); // no Camera page: Auto
-    menuReady = true;
-    for (const auto& [choice, interval] : {std::pair{Auto, 0u}, {On, 1u}, {Off, 0x80000000u}}) {
-        At<uint32_t>(0x765550) = 1;
-        hostVSync = choice;
-        CHECK(FillParameters() == 1); // the comparison before is used after
-        CHECK(At<uint32_t>(0x765554) == interval && At<uint32_t>(0x765550) == 0);
-    }
+    hostVSync = 1;
     menuReady = false;
-    At<BYTE>(0x5b8e62) = original;
-    std::puts("vsync ok");
+    CHECK(FpsVSyncChoice(hostVSync) == 0);
+    menuReady = true;
+    menuRegistered = false;
+    CHECK(FpsVSyncChoice(hostVSync) == 0);
+    FpsMenuRegistered();
+    for (const auto& [choice, interval] : {std::pair{0, 0x1234u}, {1, 1u}, {2, 0x80000000u}}) {
+        hostVSync = choice;
+        CHECK(FpsVSyncChoice(hostVSync) == choice && FpsPresentationInterval(FpsVSyncChoice(hostVSync), 0x1234) == interval);
+    }
+    hostVSync = 99;
+    CHECK(FpsVSyncChoice(hostVSync) == 0);
+    const int captured = 2;
+    menuReady = false;
+    CHECK(FpsVSyncChoice(captured) == 0);
+    menuReady = true;
+    CHECK(FpsVSyncChoice(captured) == 2); // startup choice still applies on a later reset after menu parsing
+    menuReady = false;
+    CHECK(FpsVSyncChoice(captured) == 0);
+    std::puts("native vsync choice ok");
 }
 }
 
@@ -1795,6 +1809,7 @@ int main(int count, char** arguments) {
     for (const uintptr_t unused : {0x5f5000, 0x56ae00, 0x46f530, 0x460fb0, 0x57f9b0, 0x579120, 0x579430, 0x579590, 0x59cd70, 0x5839a0, 0x59b290}) Replace(unused, Nothing);
     At<BYTE>(0x6d2a92) = 1; // focused
 
+    TestLegacyFps();
     TestVSync();
     TestCounters();
     CdeclCall<int>(0x56bf10);
