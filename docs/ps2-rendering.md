@@ -55,11 +55,11 @@ The preset restores fog, not the entire PS2 renderer. It uses neutral world expo
 * Pause Quarry, open Display → Advanced → Lighting. Cycle Original PS2 → Classic PC → Better → Original PS2. The world changed live behind the menu. Leaving the page saved 0 for Classic and 2 for PS2; restarting restored PS2 without changing brightness 125 or contrast 7. Check the photo orbit and HUD separately.
 * Proton/WineD3D: 1920×1080 exclusive and borderless, Minneapolis at night and Atlanta indoors (GS FOGCOL `0x464D4D` and `0x808080`), Butterfinger FMX and the four outdoor starts. Stadium flyovers and grid slots differ; compare qualitatively. The virtual display had to advertise 1080p for exclusive mode. DXVK failed to start on this virtual display.
 * Background race: eight riders, limiter 30, 2560×2048. Quarry: 60 setting, 1920×1080 base, 2× supersampling, sharpening 4, confirmed 3840×2160 depth and saved images. With `BMTX_TEST=quit=29,start=7,ride=9,prof=4,bshot=17,bshots=2,level=RockQuarry`, four median fog GPU query intervals were 5.89–6.46 ms on software rendering; a 10 s sample averaged 0.047 ms of instrumented BetterMTX CPU work, not fog alone. This is not hardware GPU performance or proof of hitting either cap.
-* Outstanding: replay, Windows and hardware GPU profiling, matching output ranges, vertex/material decoding, individual shadow draws and transparency. No Xbox preset or claim of parity.
+* Outstanding: replay, Windows and hardware GPU profiling, and transparency. No Xbox preset or claim of parity.
 
 ## World mip bias and rider shadows
 
-Original PS2 clamps negative world sampler biases on stages 0–3, including the depth-only path when Speed Blur and Smooth Edges are off. Requested bias is restored before HUD; effects settings remain independent. In isolated Everglades tests negative bound-stage samples fell from 1,185/2,566 to zero, and paired foliage motion residual fell from 0.931 to 0.776. This is not exact GS texture-filter parity.
+Original PS2 clamps negative world sampler biases on stages 0–3, including the depth-only path when Speed Blur and Smooth Edges are off. Requested bias is restored before HUD; effects settings remain independent. In isolated Everglades tests negative bound-stage samples fell from 1,185/2,566 to zero, and paired foliage motion residual fell from 0.931 to 0.776. See "Mip selection" for what the bias means.
 
 SLUS-20399 projects the rider shadow onto X/Z over a 128-inch square (EE 0x1761A0, 0x17C418); shadow type 1 is vertical at distance 72 (0x1C9DFC). On PC the caster target is reconstructed from the existing 72-inch view at 0x5856C0. Original PS2 changes the view and both projection scales from 2/120 to 2/128 without altering the near/far planes or blend. Both native loops advance their caster iterator (0x57CAB0) to null, so the hook restores the original matrix even when casters are skipped. A preset transition invalidates prior crowd mask reuse.
 
@@ -94,10 +94,52 @@ The dither matrix holds each of -4..3 twice, and the result is cut to five bits.
 
 The shift is -4.5 to -5.4 in every brightness band above 8, slightly less below that because black clips. Compound ground was drawn at 62/77/44 and displayed at 57/72/39; the stock PC capture above has 66/79/42.
 
-The Original PS2 preset subtracts 5 levels after the 2D drawing (PC `0x59CD04`). The visible 640x448 dither pattern, the cut to 32 levels and the ceiling of 248 are left out on purpose. Videos do not pass through this hook. **Status: the Win32 Release ASI builds with MSVC 14.51 (Unix Makefiles generator, runtimeobject.lib added locally) and its brightness hooks install 4/4 under Wine. The picture itself has not been checked in the game yet.**
+The Original PS2 preset subtracts 5 levels after the 2D drawing (PC `0x59CD04`). The visible 640x448 dither pattern, the cut to 32 levels and the ceiling of 248 are left out on purpose. Videos do not pass through this hook. **Status: builds with MSVC 14.51 and installs its hooks in the real MTX.exe under Wine. The picture has not been checked in the game (see "Not verified").**
 
-## Findings not implemented yet
+## 16-bit palettes
 
-- **Palettes.** Compound and Rock Quarry store 131/231 and 141/200 textures with 16-bit palettes (CPSM 2), which the GS expands as `v << 3`. Over 86 shared DXT1 textures in Compound, PS2 texels are 3.1 levels darker on average (about `0.98 * PC - 1`). All 110 shared textures have the same size on both.
-- **Mip selection.** World draws use TEX1 MMIN 4 (bilinear, nearest mip) with LOD from Q and a K per material (-8 to -11.06), not trilinear filtering. In the Compound start view this averages 1.7 levels sharper than a footprint-based choice at 640x448. The current clamp to bias 0 is therefore not PS2 parity; the right bias depends on the output resolution.
-- **Vertex colours and materials.** Not compared yet.
+About half of the PS2 textures have a palette in PSMCT16 (CPSM 2), which the GS expands as `v << 3`, so white is 248. The PC has the same pictures as DXT1, expanded as `v * 255 / 31`. That predicts PS2 = 248/255 * PC (0.9725) for these and no difference for 32-bit palettes. Textures were paired by checksum, or by picture where the checksum differs, and compared texel by texel over all levels, bikes, riders and spectators:
+
+| PS2 palette | Textures | PS2 / PC | Mean difference | After * 248/255 |
+|---|---:|---:|---:|---:|
+| Levels, 16-bit | 1,995 | 0.9741 | -2.78 | +0.10 |
+| Levels, 32-bit (control) | 2,181 | 1.0020 | +0.45 | not applied |
+| Models, 16-bit | 293 | 0.9718 | -3.14 | -0.30 |
+| Models, 32-bit (control) | 227 | 1.0023 | +0.56 | not applied |
+
+Every world shader the PC game writes (`0x5BD540`) multiplies each texture by its own material colour, c0 to c3. Original PS2 scales that constant by 248/255 on its way to the card (`0x5BB294`, `0x5BB307`) for the 2,198 textures that are 16-bit wherever they were found (`ps2_palette_table.h`). The game only sends colours again when they change, so `0x5B2D0C` also compares which textures are 16-bit. No texture is changed and no colour is quantised. 81 textures that differ between places are left out, as are textures without a safe pair. `ps2_palette_test` covers the choice, alpha, and switching to Classic and Better.
+
+## Mip selection
+
+The PC scene files carry the PS2's K for each texture pass; -11.1 there is -11.0625 in the GS register. The PC turns it into a bias of `min(K + 8, 0)` (`0x5B3D48`, `0x5B46A8`). PS2 level minus the level a footprint-based sampler picks at 640x448, area-weighted median:
+
+| Scene | Longest side of the footprint | Shortest side |
+|---|---:|---:|
+| Compound start | -1.71 | -0.38 |
+| Rock Quarry start | -1.29 | -0.14 |
+
+With K the PS2 lands near the shortest side, which is what anisotropic filtering picks. K evens out how large textures lie on the geometry; it is not a request for sharpness on top of a footprint. So Original PS2 keeps the bias at 0 and now always filters the world anisotropically, not only with Smooth Edges. Higher resolutions then pick finer levels than the PS2 did, on purpose. The PS2's hard steps between levels (nearest mip) are not copied.
+
+## Vertex colours and materials: no difference
+
+`.geom.ps2` holds colours as VIF V3-8 followed by V4-16 positions in 1/16 units, relative to each packet. 500 packets each from Compound and Rock Quarry were placed against the PC scenes, all 1,000 successfully, 54,132 vertices:
+
+| Scene | Material colour | PS2 = PC vertex * material |
+|---|---|---:|
+| Compound | plain (0.5) | 99.0% within 2 levels |
+| Compound | coloured | 98.1% |
+| Rock Quarry | plain (0.5) | 99.8% |
+| Rock Quarry | coloured | 100.0% |
+
+The PS2 has the material colour multiplied into the vertices, the PC multiplies in the shader. Nothing to correct.
+
+## Fog and shadows: checked against the draws
+
+* GS fog F is a straight line in GS Z: 100% (Compound) and 92.5% (Rock Quarry) of the partly fogged vertices within one step. Z is linear in 1/z, and so is `start/z` in PS_ConsoleFog, so both agree inside a triangle.
+* All 1,236 vertices of unfogged Rock Quarry draws lie before the start plane: no fog-exempt world draws in these views.
+* Triangles across the start plane are the exception (GS interpolates past the bend). They cover 0.8% and 2.6% of the picture and change it by 0.02 levels at most on average. Not worth a pass.
+* Projected shadows: 256x256, ALPHA `0x3000000066` (keeps 0.625), nearest filtering. Strength matches the PC. The blocky nearest edge is left out on purpose.
+
+## Not verified
+
+The two fixes above, the display brightness and the captures side by side have **not** been seen in the running PC game. MTX.exe checks a serial number bound to the Wine drive, and no prefix on the development machine has the game registered. Only the plugin's start-up was run. Still open once it runs: matched screenshots in the three presets, live switching, replay, split screen, and the shadow of a rider high in the air.
