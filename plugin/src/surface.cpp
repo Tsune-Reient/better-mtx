@@ -760,7 +760,7 @@ HRESULT STDMETHODCALLTYPE GetTexHook(IDirect3DDevice9* d, DWORD s, IDirect3DBase
 }
 void Filters(IDirect3DDevice9* d, bool world) {
     HookSlot(d, 69, (void*)&SetSsHook, (void**)&g_setSs);
-    if (world && (!g_cfg.smoothEdges || TestOff(kOffFilter) || (g_test.on && g_test.oldBias))) return;
+    if (world && (!(g_cfg.smoothEdges || g_cfg.lighting == Config::Lighting::PS2) || TestOff(kOffFilter) || (g_test.on && g_test.oldBias))) return;
     if (!world && !g_inWorld) return;
     g_inWorld = world;
     for (DWORD s = 0; s < 4; ++s) {
@@ -776,6 +776,9 @@ void SurfacePS2Bias(IDirect3DDevice9* d, bool world) {
         if (g_cfg.lighting != Config::Lighting::PS2 || TestOff(kOffFilter) || (g_test.on && g_test.oldBias)) return;
         HookSlot(d, 69, (void*)&SetSsHook, (void**)&g_setSs);
     } else if (!g_ps2Bias) return;
+    // The PS2 picks a texture's size by depth alone (TEX1 K, Q): on average the size a filter along the ground picks, not the blurrier one of the
+    // longest side. Its K only evens out how large the textures lie, the bias the PC makes of it (K + 8) is no sharpness.
+    Filters(d, world);
     g_ps2Bias = world;
     for (DWORD s = 0; s < 4; ++s) {
         if (world) d->GetSamplerState(s, D3DSAMP_MIPMAPLODBIAS, &g_worldBias[s]);

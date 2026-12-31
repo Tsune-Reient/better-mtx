@@ -378,7 +378,7 @@ static bool WriteIni(const Config& c = g_cfg) {
         "SkipIntro=" + B(c.skipIntro) + "\n"
         "; 1 = smooth the jagged edges of the 3D world (anti-aliasing; menus and text stay sharp)\n"
         "SmoothEdges=" + B(c.smoothEdges) + "\n"
-        "; 0 = Classic PC, 1 = Better, 2 = Original PS2 (distance fog, neutral game brightness and contrast)\n"
+        "; 0 = Classic PC, 1 = Better, 2 = Original PS2 (its distance fog, brightness, texture colours and shadows)\n"
         "RealisticLighting=" + std::to_string((int)c.lighting) + "\n"
         "; 1 = bumps, shine and metal on the world and the bikes (riders: shine only), worked out from their textures (needs RealisticLighting=1)\n"
         "SurfaceDetail=" + B(c.surfaceDetail) + "\n"
