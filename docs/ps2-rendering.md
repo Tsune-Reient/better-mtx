@@ -56,3 +56,19 @@ The preset restores fog, not the entire PS2 renderer. It uses neutral world expo
 * Proton/WineD3D: 1920×1080 exclusive and borderless, Minneapolis at night and Atlanta indoors (GS FOGCOL `0x464D4D` and `0x808080`), Butterfinger FMX and the four outdoor starts. Stadium flyovers and grid slots differ; compare qualitatively. The virtual display had to advertise 1080p for exclusive mode. DXVK failed to start on this virtual display.
 * Background race: eight riders, limiter 30, 2560×2048. Quarry: 60 setting, 1920×1080 base, 2× supersampling, sharpening 4, confirmed 3840×2160 depth and saved images. With `BMTX_TEST=quit=29,start=7,ride=9,prof=4,bshot=17,bshots=2,level=RockQuarry`, four median fog GPU query intervals were 5.89–6.46 ms on software rendering; a 10 s sample averaged 0.047 ms of instrumented BetterMTX CPU work, not fog alone. This is not hardware GPU performance or proof of hitting either cap.
 * Outstanding: replay, Windows and hardware GPU profiling, matching output ranges, vertex/material decoding, individual shadow draws and transparency. No Xbox preset or claim of parity.
+
+## World mip bias and rider shadows
+
+Original PS2 clamps negative world sampler biases on stages 0–3, including the depth-only path when Speed Blur and Smooth Edges are off. Requested bias is restored before HUD; effects settings remain independent. In isolated Everglades tests negative bound-stage samples fell from 1,185/2,566 to zero, and paired foliage motion residual fell from 0.931 to 0.776. This is not exact GS texture-filter parity.
+
+SLUS-20399 projects the rider shadow onto X/Z over a 128-inch square (EE 0x1761A0, 0x17C418); shadow type 1 is vertical at distance 72 (0x1C9DFC). On PC the caster target is reconstructed from the existing 72-inch view at 0x5856C0. Original PS2 changes the view and both projection scales from 2/120 to 2/128 without altering the near/far planes or blend. Both native loops advance their caster iterator (0x57CAB0) to null, so the hook restores the original matrix even when casters are skipped. A preset transition invalidates prior crowd mask reuse.
+
+In four GS dumps the projected shadows use context-2 ALPHA 0x3000000066, TEST 0x5080B, and a 256-square texture. The blend retains 0.625 of the destination, consistent with PC 160/255; a global blend or gamma change is not justified. Matched Quarry and Everglades captures moved the shadow beneath the rider. Previous shadow terrain ratios were 0.626 and 0.631.
+
+Isolated Proton/DXVK tests:
+
+- Eight-rider Miami grid: 33,351 receiver draws and 41,760 restores in PS2; zero matrix mismatches. Classic was also checked. Paused preset transitions PS2 → Classic → Better → PS2 restored correctly under direct config changes.
+- Freestyle ramp approach, jump and landing: no near rejection in 15,497 overlapping sphere tests; Miami had zero in 100,745 tests. Actual sphere near was 2, distinct from receiver-ortho near 80. The existing far plane rejected high airborne receivers; PS2 airborne cutoff has not yet been matched, so leave depth limits unchanged.
+- Uninstrumented eight-rider Miami event-driven replay produced twelve 3840×2160 images with soft shadows and exited normally. Directly invoking the replay script from the console crashed; that route is excluded from successful tests.
+
+Manual feedback on the shadow candidate, native Windows, split-screen and unlocked-FPS regression remain pending. The existing Classic/Better modes and regular installation are unchanged.

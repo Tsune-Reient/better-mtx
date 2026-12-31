@@ -154,15 +154,47 @@ bool OldWillDo(const uint8_t* e) {
     q->frame = g_passes;
     return false;
 }
+// Both game loops advance once more after their last draw. Restore the previous
+// light on each advance so a paused preset switch needs no game update.
+bool g_ps2Shadow = false;
+void ProjectCaster(uint8_t* e) {
+    static float* previous = nullptr;
+    static float view[16], scale[4];
+    if (previous) {
+        std::memcpy(previous, view, sizeof view);
+        previous[16] = scale[0]; previous[21] = scale[1];
+        previous[32] = scale[2]; previous[37] = scale[3];
+        previous = nullptr;
+    }
+    if (!e) return;
+    float* m = (float*)(e + 12);
+    previous = m;
+    std::memcpy(view, m, sizeof view);
+    scale[0] = m[16]; scale[1] = m[21]; scale[2] = m[32]; scale[3] = m[37];
+
+    // PC 5856C0: the eye is 72 inches back from the target along the light axis.
+    // EE 1761A0: project straight down onto X/Z, 128 inches across for both axes.
+    float target[3];
+    for (int k = 0; k < 3; ++k)
+        target[k] = -(view[12] * view[4*k] + view[13] * view[4*k+1] + (view[14] + 72) * view[4*k+2]);
+    const float top[16] = {-1,0,0,0, 0,0,1,0, 0,1,0,0, target[0],-target[2],-target[1]-72,1};
+    std::memcpy(m, top, sizeof top);
+    m[16] = m[21] = m[32] = m[37] = 2.0f / 128;
+}
 uint8_t* __fastcall NextCaster(void* list, void* /*edx*/, int arg) {   // the game's list of who has a shadow
-    uint8_t* e = ((Next_t)0x57CAB0)(list, arg);
-    if (g_test.on && (g_test.old & kCheckShadows)) { g_nowOut = e && LeftOut(e); return e; }
-    while (e && (LeftOut(e) || OldWillDo(e))) e = ((Next_t)0x57CAB0)(list, arg);
-    return e;
+    for (;;) {
+        uint8_t* e = ((Next_t)0x57CAB0)(list, arg);
+        if (g_ps2Shadow) ProjectCaster(e);
+        if (g_test.on && (g_test.old & kCheckShadows)) { g_nowOut = e && LeftOut(e); return e; }
+        if (!e || (!LeftOut(e) && !OldWillDo(e))) return e;
+    }
 }
 void __cdecl ShadowPassHook() {   // 0x59C47B: before the world, the riders as their light sees them
+    const bool ps2 = g_cfg.lighting == Config::Lighting::PS2;
     g_crowd = 0;
-    for (int i = 0; i < g_nCasters; ++i) g_crowd += !g_casters[i].mine && !g_casters[i].out;
+    if (ps2 == g_ps2Shadow)   // never reuse a mask from the other projection
+        for (int i = 0; i < g_nCasters; ++i) g_crowd += !g_casters[i].mine && !g_casters[i].out;
+    g_ps2Shadow = ps2;
     g_nCasters = 0;
     ++g_passes;
     // (0x73E6D8: how many views; what the camera will be is known only later in the frame: out of sight both for the game's own and the last picture's)
