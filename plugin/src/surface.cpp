@@ -773,7 +773,7 @@ void Filters(IDirect3DDevice9* d, bool world) {
 void SurfaceWorldBegin(IDirect3DDevice9* d) {
     if (d) Filters(d, true);
     if (d) { HookSlot(d, 64, (void*)&GetTexHook, (void**)&g_getTex); HookSlot(d, 65, (void*)&SetTexHook, (void**)&g_setTex); DropChanged(); }
-    g_bigOn = d && g_cfg.surfaceDetail && (g_test.on && g_test.lighting >= 0 ? g_test.lighting > 0 : g_cfg.realisticLighting) && !(g_test.on && g_test.noBig) && (!(g_test.on && g_test.bigAB) || (GetTickCount() / 2000) % 2 != 0);
+    g_bigOn = d && g_cfg.surfaceDetail && (g_test.on && g_test.lighting >= 0 ? g_test.lighting > 0 : g_cfg.lighting == Config::Lighting::Better) && !(g_test.on && g_test.noBig) && (!(g_test.on && g_test.bigAB) || (GetTickCount() / 2000) % 2 != 0);
     if (!FlipOn() && g_flat) HookSlot(g_flat, 19, (void*)&LockTexHook, (void**)&g_lockTex);   // (all textures share it; flip.cpp has its own)
     g_ready = g_held = false;
     g_draws = g_waiting = g_nClose = 0;

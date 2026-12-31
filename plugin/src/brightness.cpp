@@ -801,12 +801,13 @@ const DrawAll_t DrawAll = (DrawAll_t)0x5BF180;
 bool GameTalking() { return g_talkBox; }
 
 float GameExposure() {
+    if (g_cfg.lighting == Config::Lighting::PS2) return 1.0f;
     const int v = g_game.load();
     return v == 100 ? 1.0f : std::pow(2.0f, (v - 100) / 50.0f);
 }
 
 float GameContrast() {
-    if (TestOff(kOffPunch)) return 0;
+    if (g_cfg.lighting == Config::Lighting::PS2 || TestOff(kOffPunch)) return 0;
     return std::clamp(g_test.on && g_test.contrast >= 0 ? g_test.contrast : g_cfg.contrast, 0, 10) * 0.078f;   // (more would cut off the brightest parts)
 }
 
