@@ -72,3 +72,11 @@ Isolated Proton/DXVK tests:
 - Uninstrumented eight-rider Miami event-driven replay produced twelve 3840×2160 images with soft shadows and exited normally. Directly invoking the replay script from the console crashed; that route is excluded from successful tests.
 
 Manual feedback on the shadow candidate, native Windows, split-screen and unlocked-FPS regression remain pending. The existing Classic/Better modes and regular installation are unchanged.
+
+## Clear-depth sky fog
+
+The four native GS captures contain 112, 724, 40 and 44 nondegenerate all-Z=0 XYZF2 strip/fan triangles respectively, with uniform F values 185, 115, 95 and 175 (full scripted fog). Raw F=255/Z=0 records alone do not establish an unfogged sky. This supports correcting the depth-clear endpoint, not exempting all translucent materials from fog.
+
+D3D9 INTZ clears to 1.0; treating it as a finite far-plane point underestimates the sky's fog opacity. The PS_ConsoleFog shader now uses start/z=0 at exactly depth 1.0, retaining the existing finite-depth formula below 1.0. The regenerated Pixel Shader Model 3.0 bytecode is 392 bytes and matches the compiled shader object.
+
+Isolated 1920×1080 Proton A/B runs on Rock Quarry and Everglades with the previous shadow binary and new shader completed controlled 22-second runs, captured four images, and restored the earlier isolated binary. Each measured 10.02 game seconds in 10.02 real seconds. Coarse separate-frame comparisons are illustrative only; matched depth-masked sky/foreground, transparent surfaces, clear-depth overlays and far-plane geometry still require validation. This is not full per-material PS2 fog parity.
