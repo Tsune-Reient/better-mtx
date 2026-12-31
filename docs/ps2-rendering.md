@@ -25,7 +25,7 @@ Different containers and sizes do not prove different source art. Material and v
 
 ## Renderer audit
 
-* EE: `0x217438/58` enable/disable, `0x217478` distance, `0x2174D0` exponent (platform stub `0x15EA08`), `0x217508` RGBA. `0x15E9E8/0x15E9F8` store enable and start. `0x15EA10` keeps low 24 bits and saturates A/128. `0x18BE28` clamps enabled gain to 0.003–0.997; `0x18BF1C` writes RGB. `0x17CD4C–0x17CD9C` takes z = negative view Z; visibility is 1 up to start or when disabled, otherwise `1 + gain * (start/z - 1)`. `0x16871C–0x168768` scales visibility by 255.99 and packs it into the high byte. This is EE evidence, not a disassembly of every VU program.
+* EE: `0x217438/58` enable/disable, `0x217478` distance, `0x2174D0` exponent (platform stub `0x15EA08`), `0x217508` RGBA. `0x15E9E8/0x15E9F8` store enable and start. `0x15EA10` keeps low 24 bits and saturates A/128. `0x18BE28` clamps enabled gain to 0.003–0.997; `0x18BF1C` writes RGB. `0x17CD4C–0x17CD9C` takes z = negative view Z; visibility is 1 up to start or when disabled, otherwise `1 + gain * (start/z - 1)`. That is the path for single objects; level geometry differs, see "Fog start". `0x16871C–0x168768` scales visibility by 255.99 and packs it into the high byte. This is EE evidence, not a disassembly of every VU program.
 * GS: PCSX2 2.9.271 software captures, native scale, automatic 4:3, FXAA, anisotropy, Shade Boost, TV shader and widescreen patches off. Free Ride, default chase, no throttle. GIF path 3 shows FOGCOL (0x3D, BGR hex above) matching scripts; also zero on some passes. PRIM 0x7C/0x17C enables textured, shaded, fogged, blended strips. TEX1_1 `0xF8000000120` has linear magnification and mip filtering. ALPHA_1 includes `0x44` (source alpha interpolation) and `0x0A` (source only); RGBAQ includes `0x80808080`. Register writes alone don't establish a full-screen effect.
 * In Compound, Everglades, Quarry and Redwoods, packed XYZF2 at Z=0 includes F=185, 115, 95 and 175 respectively, consistent with truncating `255.99 * (1 - A/128)` for A=35, 70, 80 and 40. There are also F=255 draws. With PRMODECONT clear, PRMODE `0x250` selects context 2, TEST_2 `0x5080B` and ALPHA_2 `0x3000000066`: `(0 - Cd) * 48/128 + Cd`. This retains 62.5% of the destination, close to PC `0x5BC3A0`'s projected shadow factor 160/255 (ZERO/SRCCOLOR). This does not prove equal shadow projections, mask coverage or caster positions.
 * PC script entry points `0x4F1EB0/C0`, `0x4F8030`, `0x4F8080` dispatch to `0x578DA0/DC0/DE0`. Read enable (byte `0x73E230`), distance (float `0x65ED60`) and RGBA (`0x65ED7C`). `0x5A2560` scales alpha by 1/128. `0x5A24B0` writes D3DRS_FOGENABLE (28) but `0x5A24E8` forces it off, as does `0x5BB340` case 19 at `0x5BB59A`. Restoring that switch alone would give a linear end at start + 7200. Sample enable before `0x59CCFA` disables fog for UI (`0x59CCFF`); blur resolves at `0x59CD04` and the flag returns at `0x59CD0E`.
@@ -47,7 +47,7 @@ Use the same career Free Ride start, default chase and no throttle. Local `compa
 | Quarry sky (x 63–78%, y 2–13%) | 159/201/235 | 148/165/162 | 149/165/155 |
 | Quarry far wall (x 12–23%, y 33–39%) | 67/65/60 | 100/99/85 | 89/90/79 |
 
-The preset restores fog, not the entire PS2 renderer. It uses neutral world exposure and contrast, retaining the user's sliders for the other modes. One RGB-only SRCALPHA/INVSRCALPHA draw reads the existing INTZ depth before the HUD. For normalized depth d and clip planes n,f, `start/z = start/f + (1-d)*start*(f-n)/(n*f)`. This is a per-pixel approximation to interpolated GS vertex fog. It cannot separate translucent layers, fog-exempt draws or individual vertices on triangles crossing the start plane. Without readable depth this pass is unavailable. No per-level overrides, frame history, extra color copy or ISO import.
+The preset restores fog, not the entire PS2 renderer. It uses neutral world exposure and contrast, retaining the user's sliders for the other modes. One RGB-only SRCALPHA/INVSRCALPHA draw reads the existing INTZ depth before the HUD. For normalized depth d and clip planes n,f, with start = script distance / gain, `start/z = start/f + (1-d)*start*(f-n)/(n*f)`. This is a per-pixel approximation to interpolated GS vertex fog. It cannot separate translucent layers, fog-exempt draws or individual vertices on triangles crossing the start plane. Without readable depth this pass is unavailable. No per-level overrides, frame history, extra color copy or ISO import.
 
 ### Regression procedure and observed results
 
@@ -61,14 +61,14 @@ The preset restores fog, not the entire PS2 renderer. It uses neutral world expo
 
 Original PS2 clamps negative world sampler biases on stages 0–3, including the depth-only path when Speed Blur and Smooth Edges are off. Requested bias is restored before HUD; effects settings remain independent. In isolated Everglades tests negative bound-stage samples fell from 1,185/2,566 to zero, and paired foliage motion residual fell from 0.931 to 0.776. See "Mip selection" for what the bias means.
 
-SLUS-20399 projects the rider shadow onto X/Z over a 128-inch square (EE 0x1761A0, 0x17C418); shadow type 1 is vertical at distance 72 (0x1C9DFC). On PC the caster target is reconstructed from the existing 72-inch view at 0x5856C0. Original PS2 changes the view and both projection scales from 2/120 to 2/128 without altering the near/far planes or blend. Both native loops advance their caster iterator (0x57CAB0) to null, so the hook restores the original matrix even when casters are skipped. A preset transition invalidates prior crowd mask reuse.
+SLUS-20399 projects the rider shadow onto X/Z over a 128-inch square (EE 0x1761A0, 0x17C418); shadow type 1 is vertical at distance 72 (0x1C9DFC). On PC the caster target is reconstructed from the existing 72-inch view at 0x5856C0. Original PS2 changes the view and both projection scales from 2/120 to 2/128 without altering the blend. The height limits are described under "Shadows in high jumps". Both native loops advance their caster iterator (0x57CAB0) to null, so the hook restores the original matrix even when casters are skipped. A preset transition invalidates prior crowd mask reuse.
 
 In four GS dumps the projected shadows use context-2 ALPHA 0x3000000066, TEST 0x5080B, and a 256-square texture. The blend retains 0.625 of the destination, consistent with PC 160/255; a global blend or gamma change is not justified. Matched Quarry and Everglades captures moved the shadow beneath the rider. Previous shadow terrain ratios were 0.626 and 0.631.
 
 Isolated Proton/DXVK tests:
 
 - Eight-rider Miami grid: 33,351 receiver draws and 41,760 restores in PS2; zero matrix mismatches. Classic was also checked. Paused preset transitions PS2 → Classic → Better → PS2 restored correctly under direct config changes.
-- Freestyle ramp approach, jump and landing: no near rejection in 15,497 overlapping sphere tests; Miami had zero in 100,745 tests. Actual sphere near was 2, distinct from receiver-ortho near 80. The existing far plane rejected high airborne receivers; PS2 airborne cutoff has not yet been matched, so leave depth limits unchanged.
+- Freestyle ramp approach, jump and landing: no near rejection in 15,497 overlapping sphere tests; Miami had zero in 100,745 tests. Actual sphere near was 2, distinct from receiver-ortho near 80. The PC's far plane rejected high airborne receivers; see "Shadows in high jumps" for the fix.
 - Uninstrumented eight-rider Miami event-driven replay produced twelve 3840×2160 images with soft shadows and exited normally. Directly invoking the replay script from the console crashed; that route is excluded from successful tests.
 
 Manual feedback on the shadow candidate, native Windows, split-screen and unlocked-FPS regression remain pending. The existing Classic/Better modes and regular installation are unchanged.
@@ -94,7 +94,7 @@ The dither matrix holds each of -4..3 twice, and the result is cut to five bits.
 
 The shift is -4.5 to -5.4 in every brightness band above 8, slightly less below that because black clips. Compound ground was drawn at 62/77/44 and displayed at 57/72/39; the stock PC capture above has 66/79/42.
 
-The Original PS2 preset subtracts 5 levels after the 2D drawing (PC `0x59CD04`). The visible 640x448 dither pattern, the cut to 32 levels and the ceiling of 248 are left out on purpose. Videos do not pass through this hook. **Status: builds with MSVC 14.51 and installs its hooks in the real MTX.exe under Wine. The picture has not been checked in the game (see "Not verified").**
+The Original PS2 preset subtracts 5 levels after the 2D drawing (PC `0x59CD04`). The visible 640x448 dither pattern, the cut to 32 levels and the ceiling of 248 are left out on purpose. Videos do not pass through this hook. Measured in the game: see "In-game results".
 
 ## 16-bit palettes
 
@@ -136,10 +136,53 @@ The PS2 has the material colour multiplied into the vertices, the PC multiplies 
 ## Fog and shadows: checked against the draws
 
 * GS fog F is a straight line in GS Z: 100% (Compound) and 92.5% (Rock Quarry) of the partly fogged vertices within one step. Z is linear in 1/z, and so is `start/z` in PS_ConsoleFog, so both agree inside a triangle.
-* All 1,236 vertices of unfogged Rock Quarry draws lie before the start plane: no fog-exempt world draws in these views.
+* All 1,236 vertices of unfogged Rock Quarry draws lie before the start plane of the captures: no fog-exempt world draws in these views.
 * Triangles across the start plane are the exception (GS interpolates past the bend). They cover 0.8% and 2.6% of the picture and change it by 0.02 levels at most on average. Not worth a pass.
 * Projected shadows: 256x256, ALPHA `0x3000000066` (keeps 0.625), nearest filtering. Strength matches the PC. The blocky nearest edge is left out on purpose.
 
+## Fog start
+
+The fog of level geometry does not begin at the script's distance but at **distance / gain**. EE `0x18C748` puts the gain into the [3][3] of the projection, so the clip w is gain * z. VU1 `0x72`-`0x16B` limits w to the script's distance and takes `1 - gain + gain * min(1, distance / w)`, which is `1 - gain + distance / z`.
+
+| Scene | Script distance | Gain | distance / gain | Measured in the GS dump |
+|---|---:|---:|---:|---:|
+| Compound | 1000 | 0.273 | 3657 | 3658 |
+| Rock Quarry | 2000 | 0.625 | 3200 | 3197 |
+
+The dumps give GS Z = 8392718 + 2^23 / z. The scale of z was checked with the shadow texture, which is 128 inches wide on the ground: median length ratio 1.000 and 1.002. An earlier reading took the texture Q for 1/w and put the start at the script's distance. The preset then fogged everything between the two distances, 6 to 8 levels too bright.
+
+Bikes, riders and other single objects take the EE path above, which begins at the script's distance. One pass over the depth buffer cannot tell them apart, so a rider farther away than that distance has less fog than on the PS2.
+
+## Shadows in high jumps
+
+VU1 `0x2DB` leaves a triangle without shadow when it is outside the 128-inch square or 48.5 inches or more above the caster's origin (clip mask 0x1F). It has no limit below. The PC's far plane dropped the shadow 428 inches above the ground. Original PS2 now uses the PS2's limits.
+
+A test build moved only the shadow's camera, with the rider standing at Rock Quarry. Darkened pixels: 12,179 at 0 inches, 12,135 at 450, 12,377 at 3,000; with the ground 40 inches above the origin 12,545, at 60 inches 400. The old limits gave no shadow at 450. A real jump of that height was not photographed.
+
+## In-game results
+
+BetterMTX with a registered copy of the game, Wine with DXVK on a Radeon 780M, 1280x1024, free ride start, chase camera, all other effects off. The camera stands farther back than on the PS2, so the boxes were set on the same objects in both pictures.
+
+| Place | PCSX2 | Original PS2 | Classic PC |
+|---|---|---|---|
+| Compound ground | 57/72/39 | 58/73/38 | 64/80/45 |
+| Compound gate | 30/27/18 | 32/28/19 | 37/33/24 |
+| Compound bank | 52/48/28 | 55/51/29 | 61/57/35 |
+| Everglades deck | 64/61/48 | 65/62/48 | 72/68/54 |
+| Rock Quarry ground | 142/137/121 | 141/137/121 | 146/142/126 |
+| Rock Quarry far wall | 86/88/76 | 87/89/78 | |
+| Rock Quarry hills | 131/132/111 | 131/133/112 | |
+| Rock Quarry sky | 145/159/150 | 148/164/158 | |
+| Redwoods ground | 38/33/25 | 41/36/27 | 34/30/24 |
+
+* The Quarry sky stays 3 to 8 levels brighter. The clouds are framed differently, so this is not explained.
+* Checked by eye: Compound, Everglades, Rock Quarry, Redwoods, Minneapolis, Bayou, Hawaii, Daytona, Southwick, Freestyle 1, an eight-rider race, a freestyle run with its HUD, chase and head cameras, the menus, and changing the preset while riding and while paused. Compound, Everglades, Rock Quarry, Redwoods, Bayou and Daytona were seen again after the fog start was corrected, the rest only before.
+* Graphics card time for a frame: 1920x1080 1.2 to 1.4 ms (fog 0.13), 3840x2160 through 2x supersampling 5.2 to 5.4 ms against 3.55 in Classic.
+* Against the build before these PS2 fixes, pixels that stand still: Classic 99.99% identical at Rock Quarry and 100.00% at Everglades, Better 99.92% at Rock Quarry, none more than 2 levels apart. One earlier Everglades pair differed by a few levels both ways without a colour shift; two later pairs, one of them old against old, did not. Tracks with a start gate put the rider at a random gate and cannot be compared this way.
+
 ## Not verified
 
-The two fixes above, the display brightness and the captures side by side have **not** been seen in the running PC game. MTX.exe checks a serial number bound to the Wine drive, and no prefix on the development machine has the game registered. Only the plugin's start-up was run. Still open once it runs: matched screenshots in the three presets, live switching, replay, split screen, and the shadow of a rider high in the air.
+* Native Windows, and presenting on a real screen: the tests ran on a hidden display, where DXVK draws but cannot show the picture.
+* Split screen, and a replay with the present build.
+* Particles and transparent surfaces were seen but not measured against the PS2.
+* GhostTown crashes when the test mode loads it (`0x5A06DD`, a missing texture), in Classic and with older builds too.
