@@ -1,3 +1,5 @@
+> **Fork collaboration:** [Start here: current branches, status and technical handoff](docs/COLLABORATION.md). This branch is documentation only, not a combined build.
+
 
 
 <h1 align=center>Better MTX for MTX Mototrax PC</h1>
