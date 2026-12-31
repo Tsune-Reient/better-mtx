@@ -1,0 +1,58 @@
+# PS2 rendering: evidence and implementation plan
+
+## Scope
+
+1. Use the existing level script state. Do not import lighting tables or grade scenes by eye.
+2. Restore distance fog before the HUD with the existing readable world depth. Compare against GS vertex fog, especially silhouettes, sky and translucent draws. Leave Better's separate ground mist alone.
+3. Compare unmodified PC captures with the same starting views before changing transfer, geometry, material or shadow code. Require draw-level evidence before adding another effect. Keep Xbox out of the selector until independently verified.
+
+## Sources
+
+US NTSC, SYSTEM.CNF 1.01, SLUS_203.99 (PCSX2 CRC 5920CED6), ELF SHA-256 `e9d7c0a90eff515bf818c07f46a60f31ec10bcd5567bd45be75152a9a919fd59`. PC: BetterMTX's supported LAA executable `36dafab235753363b4746626e42cbda0402ddca3977cb2ccd97482af8c29bf20`. Addresses below are virtual, not file offsets.
+
+MTX.HED has 8,580 little-endian offset/length pairs followed by zero-terminated paths aligned to four bytes. WAD base on this image: `0x1C086000`. Comparing `Levels/*/*_scripts.qb` against gzip-decoded retail and installed PC `*_scriptsZqb` using `tools/qbdis.py` and shared names: all 29 light blocks agree, two pairs lack the block. `scripts/Game/Levels.qb` (`set_level_lights`) feeds ambient, directional lights, modulation and fog to the engine. A nonzero distance enables fog for a non-default load; zero disables it.
+
+The PS2 `.geom.ps2` is outside `Pre/<level>scn.pre`; its `.tex.ps2` is inside. PC `scnZpre` contains `.scn.xbx` and `.tex.xbx` despite running on PC. Main scene sizes in bytes after PRE decompression (sky excluded):
+
+| Level | PS2 geometry | PC scene | PS2 textures | PC textures | GS FOGCOL |
+|---|---:|---:|---:|---:|---|
+| Compound | 3311504 | 2428762 | 2343888 | 2864248 | 505050 |
+| Everglades | 4051984 | 3724029 | 2231308 | 2824440 | 645050 |
+| Rock Quarry | 2845968 | 2904246 | 1329200 | 2051172 | 78918C |
+| Redwoods | 2317792 | 1876288 | 1387872 | 1616848 | 826464 |
+
+Different containers and sizes do not prove different source art. Material and vertex equivalence remains unverified.
+
+## Renderer audit
+
+* EE: `0x217438/58` enable/disable, `0x217478` distance, `0x2174D0` exponent (platform stub `0x15EA08`), `0x217508` RGBA. `0x15E9E8/0x15E9F8` store enable and start. `0x15EA10` keeps low 24 bits and saturates A/128. `0x18BE28` clamps enabled gain to 0.003–0.997; `0x18BF1C` writes RGB. `0x17CD4C–0x17CD9C` takes z = negative view Z; visibility is 1 up to start or when disabled, otherwise `1 + gain * (start/z - 1)`. `0x16871C–0x168768` scales visibility by 255.99 and packs it into the high byte. This is EE evidence, not a disassembly of every VU program.
+* GS: PCSX2 2.9.271 software captures, native scale, automatic 4:3, FXAA, anisotropy, Shade Boost, TV shader and widescreen patches off. Free Ride, default chase, no throttle. GIF path 3 shows FOGCOL (0x3D, BGR hex above) matching scripts; also zero on some passes. PRIM 0x7C/0x17C enables textured, shaded, fogged, blended strips. TEX1_1 `0xF8000000120` has linear magnification and mip filtering. ALPHA_1 includes `0x44` (source alpha interpolation) and `0x0A` (source only); RGBAQ includes `0x80808080`. Register writes alone don't establish a full-screen effect.
+* In Compound, Everglades, Quarry and Redwoods, packed XYZF2 at Z=0 includes F=185, 115, 95 and 175 respectively, consistent with truncating `255.99 * (1 - A/128)` for A=35, 70, 80 and 40. There are also F=255 draws. With PRMODECONT clear, PRMODE `0x250` selects context 2, TEST_2 `0x5080B` and ALPHA_2 `0x3000000066`: `(0 - Cd) * 48/128 + Cd`. This retains 62.5% of the destination, close to PC `0x5BC3A0`'s projected shadow factor 160/255 (ZERO/SRCCOLOR). This does not prove equal shadow projections, mask coverage or caster positions.
+* PC script entry points `0x4F1EB0/C0`, `0x4F8030`, `0x4F8080` dispatch to `0x578DA0/DC0/DE0`. Read enable (byte `0x73E230`), distance (float `0x65ED60`) and RGBA (`0x65ED7C`). `0x5A2560` scales alpha by 1/128. `0x5A24B0` writes D3DRS_FOGENABLE (28) but `0x5A24E8` forces it off, as does `0x5BB340` case 19 at `0x5BB59A`. Restoring that switch alone would give a linear end at start + 7200. Sample enable before `0x59CCFA` disables fog for UI (`0x59CCFF`); blur resolves at `0x59CD04` and the flag returns at `0x59CD0E`.
+* PS2 `GetGammaValues`/`ApplyChangeGamma` (`0x212210/18`) just return true. PC `0x5B92DE` supplies RGB 0.14/0.13/0.12 to `0x5B1040`; `0x5B0F80` builds a display ramp `65536 * (i/256)^(1/((2*x+0.5)*1.3))`. Presentation-dependent, not a world shader. No evidence yet for a PS2 full-frame gamma, saturation, bloom or glare pass.
+
+## Reference protocol
+
+Keep captures and IDBs local, not in Git. Capture the first stationary chase view and a GIF dump with Shift+F8. Compare equivalent crops, not raw stretched pixels. The supplied PC/PCSX2 pairs have mean ground RGB (x 22–35%, y 62–76%) of 93/115/64 vs 57/72/39, 101/96/76 vs 64/60/48, 188/184/162 vs 141/137/121 and 44/38/30 vs 28/24/18 respectively. Unknown display transfer and mod settings: these are not calibration targets.
+
+## First native comparison
+Use the same career Free Ride start, default chase and no throttle. Local `comparison.png` columns: unmodified retail PC, BetterMTX Original PS2, PCSX2. PC used Proton/WineD3D at 1280×1024, no soft shadows, blur, vignette, extra dirt or edge smoothing. Values are mean screenshot RGB (0–255), not linear light. Framing, motion on the Redwoods slope and uncalibrated display transfer prevent pixel-level conclusions.
+
+| Crop | Stock PC | Original PS2 preset | PCSX2 |
+|---|---|---|---|
+| Compound ground | 66/79/42 | 66/79/42 | 57/72/39 |
+| Everglades deck | 72/67/50 | 73/67/50 | 64/61/48 |
+| Quarry ground | 147/140/122 | 147/140/122 | 141/137/121 |
+| Redwoods ground | 50/42/31 | 34/28/21 | 38/33/25 |
+| Quarry sky (x 63–78%, y 2–13%) | 159/201/235 | 148/165/162 | 149/165/155 |
+| Quarry far wall (x 12–23%, y 33–39%) | 67/65/60 | 100/99/85 | 89/90/79 |
+
+The preset restores fog, not the entire PS2 renderer. It uses neutral world exposure and contrast, retaining the user's sliders for the other modes. One RGB-only SRCALPHA/INVSRCALPHA draw reads the existing INTZ depth before the HUD. For normalized depth d and clip planes n,f, `start/z = start/f + (1-d)*start*(f-n)/(n*f)`. This is a per-pixel approximation to interpolated GS vertex fog. It cannot separate translucent layers, fog-exempt draws or individual vertices on triangles crossing the start plane. Without readable depth this pass is unavailable. No per-level overrides, frame history, extra color copy or ISO import.
+
+### Regression procedure and observed results
+
+* Install over clean retail, repeat, then uninstall. Both installs produced `qb.pre` SHA-256 `77a677e402674a86bf86c1e1995bd9bb995067ddcc15cd238344628c5673ed28`; uninstall restored the original menu and executable byte for byte. The community package needs a separate install test.
+* Pause Quarry, open Display → Advanced → Lighting. Cycle Original PS2 → Classic PC → Better → Original PS2. The world changed live behind the menu. Leaving the page saved 0 for Classic and 2 for PS2; restarting restored PS2 without changing brightness 125 or contrast 7. Check the photo orbit and HUD separately.
+* Proton/WineD3D: 1920×1080 exclusive and borderless, Minneapolis at night and Atlanta indoors (GS FOGCOL `0x464D4D` and `0x808080`), Butterfinger FMX and the four outdoor starts. Stadium flyovers and grid slots differ; compare qualitatively. The virtual display had to advertise 1080p for exclusive mode. DXVK failed to start on this virtual display.
+* Background race: eight riders, limiter 30, 2560×2048. Quarry: 60 setting, 1920×1080 base, 2× supersampling, sharpening 4, confirmed 3840×2160 depth and saved images. With `BMTX_TEST=quit=29,start=7,ride=9,prof=4,bshot=17,bshots=2,level=RockQuarry`, four median fog GPU query intervals were 5.89–6.46 ms on software rendering; a 10 s sample averaged 0.047 ms of instrumented BetterMTX CPU work, not fog alone. This is not hardware GPU performance or proof of hitting either cap.
+* Outstanding: replay, Windows and hardware GPU profiling, matching output ranges, vertex/material decoding, individual shadow draws and transparency. No Xbox preset or claim of parity.

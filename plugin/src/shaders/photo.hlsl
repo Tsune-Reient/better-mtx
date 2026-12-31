@@ -19,6 +19,15 @@ VsOut VS_Quad(float4 pos : POSITION, float2 uv : TEXCOORD0) {
 
 sampler2D sSrc : register(s0);
 
+// A single depth read; source-alpha blending leaves the destination alpha and HUD alone.
+float4 cFogRGBA : register(c0);
+float4 cFogDepth : register(c1);
+float4 PS_ConsoleFog(float2 uv : TEXCOORD0) : COLOR {
+    float depth = tex2D(sSrc, uv).r;
+    float startOverZ = cFogDepth.x + (1.0 - depth) * cFogDepth.y;
+    return float4(cFogRGBA.rgb, cFogRGBA.a * saturate(1.0 - startOverZ));
+}
+
 // Exposure e (a factor, 2^stops), shared by photo mode's Exposure and Game Brightness (1.5.1). A plain multiply up to half
 // brightness; brighter than that it eases into white by the pixel's strongest channel (white stays white), so skies and sunlit
 // dirt keep their colour and detail instead of clipping, as they did with a multiply all the way.
