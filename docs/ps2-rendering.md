@@ -200,10 +200,11 @@ BetterMTX with a registered copy of the game, Wine with DXVK on a Radeon 780M, 1
 
 Split screen, tried with two riders in Southwick and Denver: both halves, HUDs and shadows are drawn, and the fog reaches both. Against Classic, the far rows of Southwick shift by -12/-7/+11 in the upper half and -12/-8/+11 in the lower one.
 
+Supersampling switched while riding (1x, 2x, 1x, 3x, 1x), Proton (proton-cachyos-slr, its DXVK) on a real screen, this preset: each switch is done in about 20 ms and the pictures are right. On the hidden test display, where DXVK cannot show a picture, the same switch hangs, also with the build from before the PS2 work in Classic: a limit of that test display.
+
 ## Not verified
 
-* Native Windows, and presenting on a real screen: the tests ran on a hidden display, where DXVK draws but cannot show the picture.
+* Native Windows. Nearly all tests ran on a hidden display, where DXVK draws but cannot show the picture; only the supersampling run was on a real screen.
 * A replay with the present build. The ghost race, an eight-rider race and its finish screen draw as they should, but none of them shows a recorded run or a replay camera.
-* Switching supersampling while riding hangs the game in the hidden-display tests. The build from before the PS2 work does the same in Classic, so this preset is not the cause; whether it happens on a real screen is unknown. 2x from the start works.
 * Dust and dirt while riding, and transparent surfaces, were seen but not measured against the PS2. Only the exhaust was.
 * GhostTown crashes when the test mode loads it (`0x5A06DD`, a missing texture), in Classic and with older builds too.
