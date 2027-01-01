@@ -28,6 +28,7 @@ void ScaleSteering();
 float pitchShare;
 void BlendRiderPitch();
 void RemoteSpeed();
+void LocalFade();
 void RemoteFade();
 int clockAdvance = 16; // whole milliseconds the game clock moved this frame
 uint32_t OriginalTime();
@@ -36,6 +37,8 @@ void RewindRemote();
 bool controlTick;
 void AgeThrottle();
 void AgeBrake();
+float bikeStep = 1 / 60.f;
+void BrakeKick();
 void AgeLean();
 void AgeTurn();
 }
@@ -65,6 +68,14 @@ __declspec(naked) void RemoteSpeed() {
     __asm {
         fdiv dword ptr [frame]
         fild dword ptr ds:[65e750h]
+        ret
+    }
+}
+__declspec(naked) void LocalFade() {
+    __asm {
+        fld dword ptr [esi+554h]
+        fmul dword ptr [frame]
+        fsubp st(1), st(0)
         ret
     }
 }
@@ -108,6 +119,15 @@ __declspec(naked) void AgeBrake() {
         ret
     }
 }
+// Consume age zero only when the kick fires. A press can start in the
+// donut branch and reach the kick later in the same tick. Release resets age.
+__declspec(naked) void BrakeKick() {
+    __asm {
+        fdiv dword ptr [bikeStep]
+        inc dword ptr [esi+2780]
+        ret
+    }
+}
 __declspec(naked) void AgeLean() {
     __asm {
         cmp byte ptr [controlTick], 0
@@ -135,6 +155,7 @@ asm(".text\n_ScaleSteering:\n flds 28(%esp)\n fmuls _frame\n fstps 28(%esp)\n fl
 asm(".text\n_BlendRiderPitch:\n cmpl $0,0xa1c(%esi)\n jg 1f\n fmuls _pitchShare\n ret\n1: fmuls 0x616f54\n ret\n");
 // Convert distance since the last packet interpolation to distance per native tick.
 asm(".text\n_RemoteSpeed:\n fdivs _frame\n fildl 0x65e750\n ret\n"
+    "_LocalFade:\n flds 0x554(%esi)\n fmuls _frame\n fsubrp %st,%st(1)\n ret\n"
     "_RemoteFade:\n flds 0x25c(%esi)\n fmuls _frame\n fsubrp %st,%st(1)\n ret\n");
 // Replaces -1000 / 60: a remote rider out of packets waits by giving back the time that passed.
 asm(".text\n_RewindRemote:\n movl _clockAdvance,%eax\n negl %eax\n ret\n");
@@ -145,6 +166,7 @@ asm(".text\n_OriginalTime:\n push %ecx\n flds 0x616f58\n jmp *_clockBody\n");
 asm(".text\n"
     "_AgeThrottle:\n cmpb $0,_controlTick\n je 1f\n incl 2772(%esi)\n1: ret\n"
     "_AgeBrake:\n cmpb $0,_controlTick\n je 1f\n incl 2780(%esi)\n1: ret\n"
+    "_BrakeKick:\n fdivs _bikeStep\n incl 2780(%esi)\n ret\n"
     "_AgeLean:\n cmpb $0,_controlTick\n je 1f\n incl 2648(%esi)\n1: ret\n"
     "_AgeTurn:\n cmpb $0,_controlTick\n je 1f\n incl 2656(%esi)\n1: ret\n");
 #endif
@@ -158,7 +180,7 @@ float drawnFrame = 1; // time since the last drawn frame in 1/60 s
 float stepSeconds = 1 / 60.f;
 float garageCameraStep = 0.08f;
 int undrawn;         // steps left of a frame longer than 1/60 s
-float bikeStep = 1 / 60.f, bikeRate = 60; // patched into the bike's code
+float bikeRate = 60;
 float leanReleaseStep = 1 / 60.f; // how long the turn is braked for after a lean
 float pathSpeedStep; // how fast riders on their racing line change speed
 float wholeMilliseconds = 0.016f;
@@ -218,7 +240,7 @@ int64_t& Ticks() { return At<int64_t>(0x735450); }
 bool Ticked() { return ticked || Ticks() != ticksSeen; }
 
 // What an amount meant for 1/60 s comes to in this frame.
-enum Kind { Step, Decay, Blend, DrawnStep, TickStep, PerTick };
+enum Kind { Step, Decay, Blend, DrawnStep, TickStep, PerTick, TickImpulse };
 
 float Scale(float amount, Kind kind) {
     switch (kind) {
@@ -227,6 +249,7 @@ float Scale(float amount, Kind kind) {
     case DrawnStep: return amount * drawnFrame;
     case TickStep: return Ticked() ? amount : 0;
     case PerTick: return amount / frame;
+    case TickImpulse: return Ticked() ? amount / frame : 0;
     default: return amount * frame;
     }
 }
@@ -248,6 +271,9 @@ constexpr Amount amounts[] = {
     // Rider roll, pitch and reach must be scaled before the pose is sent to the skeleton.
     {0x4bc437, 0xd8, 0x25, 0x6d3d14, Blend}, {0x4bc445, 0xd8, 0x0d, 0x6d3d14, Blend},
     {0x4bf867, 0xd8, 0x05, 0x617598, TickStep}, // grow an invalid landing search by 0.2 per tick
+    // Donuts check yaw before adding a full tick of torque. Fractional pushes
+    // stall at the threshold instead of carrying the bike through it.
+    {0x4babe7, 0xd9, 0x05, 0x6d3dc4, TickImpulse},
     {0x4c1d0c, 0xd8, 0x0d, 0x61de38, Decay}, {0x4c1d5a, 0xd8, 0x0d, 0x61de38, Decay},
     {0x4b9796, 0xd8, 0x25, 0x6d3da4, Step}, {0x4b979e, 0xd9, 0x05, 0x6d3da0, Step}, // whoops
     {0x4bfe5e, 0xd9, 0x05, 0x6d3d84, Step}, {0x4bfe6e, 0xd9, 0x05, 0x6d3d80, Step}, // wheelie balance
@@ -681,6 +707,14 @@ int __fastcall Walk(BYTE* pedestrian) {
     return result;
 }
 
+void __fastcall ScrollList(BYTE* list) {
+    float& speed = *reinterpret_cast<float*>(list + 400);
+    const float saved = speed;
+    if (speed != 10000.f) speed *= frame; // Native default snaps to the selection.
+    ThisCall<void>(0x597fc0, list);
+    speed = saved;
+}
+
 // 3D screen elements include the quest sign. Hover already uses the millisecond clock.
 void __fastcall RotateElement(BYTE* element) {
     float* velocity = reinterpret_cast<float*>(element + 0x3c8);
@@ -1042,8 +1076,7 @@ constexpr Operand operands[] = {
     {0x4b2245, 0xd9, 0x81, 0xd9, &bikeStep}, // where the bike will be half a step on
     {0x4b9765, 0xd8, 0x89, 0xd8, &bikeStep}, // turn of a rider sliding on the ground
     {0x4b93a3, 0xd9, 0x86, 0xd9, &bikeStep}, // time on the brake
-    {0x4bad7e, 0xd8, 0xb6, 0xd8, &bikeStep}, // one-shot brake and throttle turn kicks
-    {0x4baf30, 0xd8, 0xb6, 0xd8, &bikeStep},
+    {0x4baf30, 0xd8, 0xb6, 0xd8, &bikeStep}, // throttle turn kick
     {0x4bb02b, 0xd8, 0xb6, 0xd8, &leanReleaseStep},
     {0x4bb08d, 0xd8, 0xa6, 0xd8, &bikeStep}, // boost time left
     {0x4bb115, 0xd9, 0x86, 0xd9, &bikeStep}, // velocity
@@ -1150,6 +1183,7 @@ const char* Install() {
         Call(0x4b2778, 0x4aba70, StepThrownRider),
         Call(0x4a84e5, 0x4136f0, WheelSpeed),
         Call(0x434241, 0x4321a0, OnTick<0x4321a0>), // model phases truncate to 12 bits after each add
+        Call(0x48b872, 0x4ab4f0, OnTick<0x4ab4f0>), // track oscillators reverse by a whole phase step
         Call(0x57250f, 0x56c070, TaskTime),
         Call(0x4c5efb, 0x4136c0, CameraTurnShare),
         Call(0x43e95d, 0x431c80, TowardsPoint),
@@ -1185,6 +1219,9 @@ const char* Install() {
     };
     const Hook slots[] = { // the same, for stored function pointers
         Call(0x63474c, 0x58ded0, RotateElement),
+        Call(0x6349fc, 0x597fc0, ScrollList),
+        Call(0x634a30, 0x597fc0, ScrollList),
+        Call(0x634a64, 0x597fc0, ScrollList),
         Call(0x61d224, 0x4b7790, SmoothRemote<0x4b7790>),
         Call(0x61d228, 0x4b6ad0, SmoothRemote<0x4b6ad0>),
         Call(0x62bd88, 0x5384b0, SmoothRemote<0x5384b0>),
@@ -1217,6 +1254,7 @@ const char* Install() {
     const Load loads[] = {
         {Call(0x4c2e46, 2772, AgeThrottle), 0x86ff}, {Call(0x4aaab0, 2772, AgeThrottle), 0x86ff},
         {Call(0x4c2f09, 2780, AgeBrake), 0x86ff},    {Call(0x4aaacd, 2780, AgeBrake), 0x86ff},
+        {Call(0x4bad7e, 1216, BrakeKick), 0xb6d8},
         {Call(0x4aab94, 2648, AgeLean), 0x86ff}, // player 4C303A counts edges, not elapsed time
         {Call(0x4c3056, 2656, AgeTurn), 0x86ff},     {Call(0x4aabb1, 2656, AgeTurn), 0x86ff},
         {Call(0x4be62a, 0x65e750, LoadPitchRate), 0x05db},
@@ -1225,6 +1263,7 @@ const char* Install() {
         {Call(0x4bc5fe, 0x616f54, BlendRiderPitch), 0x0dd8},
         {Call(0x4b6447, 0x65e750, RewindRemote), 0x3df7}, {Call(0x538bf5, 0x65e750, RewindRemote), 0x3df7},
         {Call(0x4b705e, 0x65e750, RemoteSpeed), 0x05db},
+        {Call(0x4b270e, 0x554, LocalFade), 0xa6d8}, // camera target moves from bike to thrown rider
         {Call(0x4b766b, 0x25c, RemoteFade), 0xa6d8},
     };
     for (const auto& [hook, opcode] : loads)
@@ -1323,6 +1362,7 @@ bool FpsLegacyPresent(const char* installDir) {
     const DWORD attrs = GetFileAttributesA((std::string(installDir) + "\\MTXFPSUnlock.asi").c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
+unsigned FpsTickCount() { return unsigned(Ticks()); }
 void FpsMenuRegistered() { menuRegistered = true; }
 bool FpsMenuAvailable() { return installed && menuReady && menuRegistered && host.fpsLimit; }
 int FpsVSyncChoice(int configuredAtStartup) {

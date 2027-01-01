@@ -22,6 +22,7 @@ inline constexpr int FpsLimitIndex(int value) {
 // Call after installing BetterMTX's precise limiter, before the game starts.
 void InstallFpsUnlock(const FpsHost&);
 bool FpsLegacyPresent(const char* installDir);   // never activate new timing alongside the obsolete companion
+unsigned FpsTickCount(); // native 60 Hz clock, including menus; subtract unsigned for wrap
 // Called from the existing game's CFunction registration hook; no runtime menu injection.
 void FpsMenuRegistered();
 bool FpsMenuAvailable();             // the verified hooks, menu rows and standard settings commands are all present

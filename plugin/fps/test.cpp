@@ -594,6 +594,37 @@ float markerY;
 void __fastcall SetVisible(void*, int, int) {}
 void __fastcall DrawMarker(void*, int, float* matrix, int, int, int) { markerY = matrix[13]; }
 
+void TestListScroll() {
+    for (uintptr_t slot : {0x6349fc, 0x634a30, 0x634a64}) {
+        alignas(16) BYTE list[432] = {}, parent[432] = {}, item[432] = {};
+        *reinterpret_cast<BYTE**>(list + 376) = parent;
+        *reinterpret_cast<BYTE**>(parent + 76) = item;
+        *Fields(parent, 152) = *Fields(item, 152) = 1;
+        *Fields(list, 412) = -1;
+        *Fields(list, 408) = *Fields(item, 328) = 40;
+        *Fields(item, 320) = -1;
+        *Fields(list, 400) = 8;
+        for (int parts : {1, 4, 25}) {
+            for (float target : {16.f, 0.f}) {
+                *Fields(item, 196) = target;
+                for (int i = 1; i <= 3 * parts; ++i) {
+                    Advance(1.f / parts);
+                    ThisCall<void>(At<uintptr_t>(slot), list);
+                    const float distance = std::min(16.f, 8.f * i / parts);
+                    CHECK(std::fabs(*Fields(parent, 196) + (target ? distance : 16 - distance)) < 0.0001f);
+                    CHECK(*Fields(list, 400) == 8);
+                }
+            }
+        }
+        *Fields(list, 400) = 10000;
+        *Fields(item, 196) = 600;
+        Advance(0.04f);
+        ThisCall<void>(At<uintptr_t>(slot), list);
+        CHECK(*Fields(parent, 196) == -600);
+    }
+    std::puts("native list scrolling, reversal and instant selection ok");
+}
+
 void TestMarker() {
     Replace(0x583be0, +[](int) { return 0; }); // no viewport
     Replace(0x57a760, SetVisible);
@@ -796,6 +827,20 @@ void TestRiderPose() {
             }
             CHECK(std::fabs(*Fields(skeleton, 40) - (phase ? 0.05f : 0.045f)) < 1e-5f);
             CHECK(std::fabs(*Fields(skeleton, 52) - (phase ? 0.1f : 0.09f)) < 1e-5f);
+        }
+    }
+    for (int fps : {60, 700, 1500}) {
+        SetVariable(fps != 60);
+        *Fields(bike, 2216) = 0.5f;
+        *Fields(bike, 2224) = 0.25f;
+        for (int i = 0; i < fps / 5; ++i) {
+            // First contact, then sustained ground with a neutral pose target.
+            *reinterpret_cast<int*>(bike + 2600) = -2 * (i * 60 / fps);
+            Advance(60.f / fps);
+            ThisCall<void>(0x4bc2a0, bike);
+            const float decay = std::pow(0.9f, (i + 1) * 60.f / fps);
+            CHECK(std::fabs(*Fields(skeleton, 40) - 0.5f * decay) < 1e-5f);
+            CHECK(std::fabs(*Fields(skeleton, 52) - 0.25f * decay) < 1e-5f);
         }
     }
 }
@@ -1033,7 +1078,7 @@ void TestPlayerControls() {
     auto turnLost = [&] {
         *Fields(bytes, 88) = 0;
         ThisCall<void>(0x4baa60, bike);
-        return -*Fields(bytes, 88) * bikeStep;
+        return -*Fields(bytes, 88) * (variable ? bikeStep : *Fields(bytes, 1216));
     };
     controlsForTrick[580 / 4] = 128;
     steer();
@@ -1045,6 +1090,68 @@ void TestPlayerControls() {
     bike[2648 / 4] = 1;
     leanReleaseStep = 1 / 60.f; // AI: the age stays above zero for whole ticks
     CHECK(std::fabs(turnLost() - 0.5f * 0.25f) < 1e-5f);
+    // Exercise the real control and torque paths, not just the input timer.
+    table[26] = reinterpret_cast<void*>(+[]() { return 0; });
+    throttle = 255;
+    *Fields(bytes, 2908) = 1.5f;
+    *Fields(bytes, 1428) = 10;
+    for (int fps : {60, 700, 1500}) {
+        SetVariable(fps != 60);
+        for (int stick : {0, 255}) {
+            controlsForTrick[580 / 4] = stick;
+            sinceTick = 0;
+            // Hold both past the native half-second throttle-turn window.
+            controlsForTrick[364 / 4] = 255;
+            for (int i = 0; i < fps * 3 / 5; ++i) {
+                Advance(60.f / fps);
+                ThisCall<void>(Target(0x4c3606), bike, 1);
+                turnLost();
+            }
+            controlsForTrick[364 / 4] = 0;
+            Advance(60.f / fps);
+            ThisCall<void>(Target(0x4c3606), bike, 1);
+            for (int tap = 0; tap < 4; ++tap) {
+                float impulse = 0;
+                for (int i = 0; i < fps / 10; ++i) {
+                    controlsForTrick[364 / 4] = i < fps / 20 ? 255 : 0;
+                    // A donut can end after the press but before the next tick.
+                    const bool donut = tap == 3 && fps > 60 && !i;
+                    *Fields(bytes, 1428) = donut ? 0.f : 10.f;
+                    Advance(60.f / fps);
+                    ThisCall<void>(Target(0x4c3606), bike, 1);
+                    CHECK((*Fields(bytes, 2672) != 0) == donut);
+                    const float torque = turnLost();
+                    if (i < fps / 20) impulse += torque;
+                }
+                CHECK(std::fabs(impulse - (stick ? 1.5f : -1.5f)) < 1e-5f);
+            }
+        }
+    }
+    // Feed the resulting yaw back through the game's donut threshold. A full
+    // native push crosses it, then the next push waits until yaw drops again.
+    At<float>(0x6d3dc8) = 2.5f;
+    At<float>(0x6d3dc4) = 5400.f;
+    *Fields(bytes, 1428) = *Fields(bytes, 1432) = 0;
+    controlsForTrick[364 / 4] = 255;
+    for (int fps : {60, 144, 700, 1500}) {
+        SetVariable(fps != 60);
+        for (int stick : {0, 255}) {
+            controlsForTrick[580 / 4] = stick;
+            sinceTick = 0;
+            float& yaw = *Fields(bytes, 72);
+            yaw = 0;
+            const float push = stick ? -3.75f : 3.75f;
+            for (int i = 1; i <= fps; ++i) {
+                Advance(60.f / fps);
+                ThisCall<void>(Target(0x4c3606), bike, 1);
+                CHECK(*Fields(bytes, 2672) == 1);
+                yaw -= turnLost();
+                const int elapsed = i > fps / 2 ? i - fps / 2 : i;
+                CHECK(std::fabs(yaw - (elapsed * 60 >= fps ? push : 0)) < 1e-5f);
+                if (i == fps / 2) yaw = 0;
+            }
+        }
+    }
     At<int*>(0x6d2c28) = nullptr;
 
     BYTE savedFactor[5];
@@ -1092,8 +1199,36 @@ int peer[1840], localPlayer[16];
 int* __fastcall Peer(void*, int, void*) { return peer; }
 int* __fastcall LocalPlayer(void*) { return localPlayer; }
 
-extern "C" { float __fastcall FadeRemote(void*); }
-asm(".text\n@FadeRemote@4:\n push %esi\n mov %ecx,%esi\n flds 0x258(%esi)\n mov $0x4b766b,%eax\n call *%eax\n pop %esi\n ret\n");
+extern "C" void __fastcall CrashBlend(void*, uintptr_t);
+asm(".text\n@CrashBlend@8:\n push %esi\n mov %ecx,%esi\n call *%edx\n pop %esi\n ret\n");
+
+void TestCrashBlend() {
+    for (bool local : {true, false}) {
+        const uintptr_t start = local ? 0x4b26f5 : 0x4b7652;
+        BYTE& end = At<BYTE>(local ? 0x4b271a : 0x4b7677);
+        const BYTE saved = end;
+        end = 0xc3;
+        float rider[342] = {};
+        float* blend = rider + (local ? 0x550 : 0x258) / 4;
+        blend[1] = 0.03f;
+        for (int fps : {60, 144, 700, 1500, 0}) {
+            blend[0] = 1;
+            double elapsed = 0;
+            while (elapsed < 36) {
+                const float length = fps ? 60.f / fps : FrameLength(3);
+                Advance(length);
+                elapsed += length;
+                const float before = blend[0];
+                CrashBlend(rider, start);
+                if (before > 0) CHECK(std::fabs(blend[0] - (1 - 0.03 * elapsed)) < 0.00005);
+                else CHECK(blend[0] == before);
+            }
+            CHECK(blend[0] <= 0);
+        }
+        end = saved;
+    }
+    std::puts("local and remote crash camera transition and expiry ok");
+}
 
 void TestRemoteBike() {
     alignas(16) int bike[800] = {}, rider[240] = {}, status[12] = {}, model[64] = {};
@@ -1102,16 +1237,9 @@ void TestRemoteBike() {
     bike[1224 / 4] = 1;
     rider[848 / 4] = reinterpret_cast<int>(status);
     for (int i : {96, 116, 136, 156}) *Fields(reinterpret_cast<BYTE*>(rider), i) = 1;
-    float remote[160] = {};
-    remote[150] = 1;
-    remote[151] = 0.03f;
-    const BYTE saved = At<BYTE>(0x4b7671);
-    At<BYTE>(0x4b7671) = 0xc3;
     sinceTick = 0;
     for (int i = 1; i <= 8; ++i) {
         Advance(0.25f);
-        remote[150] = FadeRemote(remote);
-        CHECK(std::fabs(remote[150] - (1 - 0.03f * i / 4)) < 1e-5f);
         status[8] = i > 4;
         ThisCall<int>(Target(0x4b7779), bike, nullptr);
         CHECK(bike[1224 / 4] == 1);
@@ -1121,7 +1249,6 @@ void TestRemoteBike() {
     Advance(0.25f);
     ThisCall<int>(Target(0x4b7779), bike, nullptr);
     CHECK(bike[2600 / 4] == 1);
-    At<BYTE>(0x4b7671) = saved;
 }
 
 void TestRemote() {
@@ -1526,6 +1653,27 @@ void TestCameraRatesAndProp() {
     std::puts("camera command rates and final prop tick ok");
 }
 
+void TestTrackOscillators() {
+    for (int fps : {60, 144, 700, 1500, 0}) {
+        alignas(16) BYTE oscillator[68] = {};
+        float object[20] = {};
+        *reinterpret_cast<float**>(oscillator) = object;
+        *Fields(oscillator, 32) = 2;
+        *Fields(oscillator, 44) = 0.1f;
+        int group[] = {reinterpret_cast<int>(oscillator), 1};
+        sinceTick = 0;
+        for (double elapsed = 0; elapsed < 30;) {
+            const float length = fps ? 60.f / fps : FrameLength(3);
+            Advance(length);
+            elapsed += length;
+            ThisCall<void>(Target(0x48b872), group);
+            const int tick = int(elapsed + tickTolerance);
+            CHECK(std::fabs(object[17] + 2 * std::sin(0.1 * std::min(tick, 30 - tick))) < 0.0001);
+        }
+    }
+    std::puts("native track oscillator height and direction reversal ok");
+}
+
 void TestModelPhases() {
     int model[25] = {};
     float records[2][52] = {};
@@ -1819,6 +1967,7 @@ int main(int count, char** arguments) {
     TestAnimations();
     TestWheeliePoses();
     TestWhip();
+    TestListScroll();
     TestMarker();
     TestReplay();
     TestScriptWait();
@@ -1830,6 +1979,7 @@ int main(int count, char** arguments) {
     TestLapTimer();
     TestSuspension();
     TestDistantRiders();
+    TestTrackOscillators();
     TestModelPhases();
     TestWheelContact();
     TestWheelSlip();
@@ -1841,6 +1991,7 @@ int main(int count, char** arguments) {
     TestPlayerControls();
     TestRiderPose();
     TestSoundClock();
+    TestCrashBlend();
     TestRemoteBike();
     TestRemote();
     TestNetworkRate();
