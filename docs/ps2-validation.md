@@ -50,3 +50,26 @@ The first retail-menu attempt confirmed DBG_MM was missing and selected Select L
 ## Status
 
 Preserve the latest five commits and the associated private IDB update. The new PS2 preset has actual independent playback and moving particle coverage; the remaining discrepancies (exact translucent layer fog and shading details) and validation gaps (native Windows, other hardware, exact high-airborne receiver geometry) are explicitly identified above. No additional code change is justified without a matching discrepancy. Treat the current PS2 restoration as evidence-limited rather than claiming exact parity.
+
+## 2027-01-01: integration smoke with native high-FPS work
+
+The PS2 restoration source was compared with the subsequent local combined
+build. The separate timing fixes belong to #5; the combined installer
+also has to regenerate the menu definitions and validate both sets of
+archive hashes. They are intentionally not bundled into this independent
+PS2 pull request.
+
+Actual Compound smoke tests on RX 7800 XT, CachyOS Proton/DXVK, with
+Original PS2 selected: 2198 texture palettes recognized; fog start
+3657.1 with packed color 0x23505050 and clip 2 to 120000. A 1500 FPS
+target measured 1063.7 FPS in the first ten-second interval, then saved a
+world photo and exited normally (22.02 s). A later 700 target measured
+577.9 FPS in the first ten-second interval including loading, then
+saved another world photo and exited normally (23.02 s). The timing
+audit also completed mouse navigation at 697.6 FPS.
+
+This is compatibility evidence for the combined build, not a new
+PS2 reference comparison or proof of rendering parity at all frame rates.
+The independent PS2 branch retains the same restoration logic and
+prior validation; Windows and the documented renderer limitations
+remain open.
