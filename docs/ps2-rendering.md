@@ -159,6 +159,24 @@ VU1 `0x2DB` leaves a triangle without shadow when it is outside the 128-inch squ
 
 A test build moved only the shadow's camera, with the rider standing at Rock Quarry. Darkened pixels: 12,179 at 0 inches, 12,135 at 450, 12,377 at 3,000; with the ground 40 inches above the origin 12,545, at 60 inches 400. The old limits gave no shadow at 450. A real jump of that height was not photographed.
 
+## Dust and smoke
+
+The PC draws its sprites in `0x5A5F10` (slot `0x63531C`) with `MODULATE2X` for colour and alpha. That equals the GS's `texture * vertex / 128`; the textures, the scripts (`motox_particlesys`, `DustParticles`, `MotoxBike`) and the number of sprites (9 on the PC, 9 or 10 in the captures) agree too. Yet the exhaust looked thicker on the PC.
+
+The difference is rounding. The GS multiplies the alphas and blends in whole numbers, both rounded down, and the exhaust's alpha only runs from 15 to 0 of 128. Ten of its sprites over dark ground, calculated: 20/19/34 added on the GS, 29/28/45 with the PC's rounding.
+
+`ps2_particles.cpp` puts the shader `PS_GsSprite` in where the game sets "no shader" (`0x5A600F`), only in this preset and only for plain alpha or additive blends. Added over the rider's shadow, Rock Quarry, standing (six pictures averaged; PCSX2 is one frame from a slightly different camera):
+
+| | R/G/B |
+| --- | --- |
+| before | 26/29/39 |
+| now | 19/22/30 |
+| PCSX2 | 12/12/16 |
+
+So it is closer, not proven equal. Classic and Better: 99.99% and 99.92% of the still pixels identical, none more than 2 levels off. With Speed Blur on, this preset no longer gets the plugin's brown tint of dust: the tint steps aside for a shader, and the PS2 has none.
+
+`kPsGsSprite` was compiled with Wine's `d3dcompiler_47`, with the swizzles that `ps_2_0` forbids replaced; `tools/build_shaders.ps1` makes it with `fxc`.
+
 ## In-game results
 
 BetterMTX with a registered copy of the game, Wine with DXVK on a Radeon 780M, 1280x1024, free ride start, chase camera, all other effects off. The camera stands farther back than on the PS2, so the boxes were set on the same objects in both pictures.
@@ -175,7 +193,7 @@ BetterMTX with a registered copy of the game, Wine with DXVK on a Radeon 780M, 1
 | Rock Quarry sky | 145/159/150 | 148/164/158 | |
 | Redwoods ground | 38/33/25 | 41/36/27 | 34/30/24 |
 
-* The Quarry sky stays 3 to 8 levels brighter. The clouds are framed differently, so this is not explained.
+* The Quarry sky stays 3 to 8 levels brighter. The PS2's dome has vertex colour 114/130/139, a 32-bit palette and fog F=95; the textures have the same mean on both and the PC picture fits the same tint. What is left is most likely another patch of cloud plus about one level of GS rounding; no missing colour was found.
 * Checked by eye: Compound, Everglades, Rock Quarry, Redwoods, Minneapolis, Bayou, Hawaii, Daytona, Southwick, Freestyle 1, an eight-rider race, a freestyle run with its HUD, chase and head cameras, the menus, and changing the preset while riding and while paused. Compound, Everglades, Rock Quarry, Redwoods, Bayou and Daytona were seen again after the fog start was corrected, the rest only before.
 * Graphics card time for a frame: 1920x1080 1.2 to 1.4 ms (fog 0.13), 3840x2160 through 2x supersampling 5.2 to 5.4 ms against 3.55 in Classic.
 * Against the build before these PS2 fixes, pixels that stand still: Classic 99.99% identical at Rock Quarry and 100.00% at Everglades, Better 99.92% at Rock Quarry, none more than 2 levels apart. One earlier Everglades pair differed by a few levels both ways without a colour shift; two later pairs, one of them old against old, did not. Tracks with a start gate put the rider at a random gate and cannot be compared this way.
@@ -184,5 +202,5 @@ BetterMTX with a registered copy of the game, Wine with DXVK on a Radeon 780M, 1
 
 * Native Windows, and presenting on a real screen: the tests ran on a hidden display, where DXVK draws but cannot show the picture.
 * Split screen, and a replay with the present build.
-* Particles and transparent surfaces were seen but not measured against the PS2.
+* Dust and dirt while riding, and transparent surfaces, were seen but not measured against the PS2. Only the exhaust was.
 * GhostTown crashes when the test mode loads it (`0x5A06DD`, a missing texture), in Classic and with older builds too.
