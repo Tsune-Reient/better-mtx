@@ -29,6 +29,15 @@ float4 PS_ConsoleFog(float2 uv : TEXCOORD0) : COLOR {
     return float4(cFogRGBA.rgb, cFogRGBA.a * saturate(1.0 - startOverZ));
 }
 
+// Original PS2: dust and smoke with the GS's whole numbers. It multiplies the alphas and then blends in 8 bits, both rounded down (alpha 128 = opaque),
+// so each faint sprite adds less than on the PC, where both are rounded to the nearest. The PC's texture alpha is twice the PS2's, the sprite's is the same.
+float4 PS_GsSprite(float4 tint : COLOR0, float2 uv : TEXCOORD0) : COLOR {
+    float4 t = tex2D(sSrc, uv);
+    float a = floor(floor(t.a * 127.5 + 0.5) * floor(tint.a * 255.0 + 0.5) / 128.0 + 0.002);
+    // the card rounds the blend to the nearest: half a step less is rounded down
+    return float4(saturate(t.rgb * tint.rgb * 2.0) - 0.49 * 128.0 / 255.0 / max(a, 1.0), a / 128.0);
+}
+
 // Exposure e (a factor, 2^stops), shared by photo mode's Exposure and Game Brightness (1.5.1). A plain multiply up to half
 // brightness; brighter than that it eases into white by the pixel's strongest channel (white stays white), so skies and sunlit
 // dirt keep their colour and detail instead of clipping, as they did with a multiply all the way.
