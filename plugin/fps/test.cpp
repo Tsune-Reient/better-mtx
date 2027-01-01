@@ -1,6 +1,8 @@
 // Runs the main loop and limiter of a mapped MTX.exe against the FPS plugin; the rest of the simulation and drawing are stand-ins.
 // usage: fps-test.exe MTX.exe [menu.qb]
 #include "fps.cpp"
+#include "../src/motion_history.h"
+#include "../src/menu_presses.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -1637,6 +1639,51 @@ void TestWheelSlip() {
     std::puts("wheel slip torque and both speed limits ok");
 }
 
+void TestMenuPresses() {
+    for (int fps : {60, 144, 700, 1000, 1500}) {
+        MenuPresses queue;
+        sinceTick = 0;
+        const unsigned start = FpsTickCount();
+        queue.Press(4, start);
+        queue.Press(4, start);
+        for (int i = 0; i <= (fps + 4) / 5; ++i) {
+            const unsigned tick = FpsTickCount();
+            const int age = i * 60 / fps;
+            CHECK(queue.Poll(tick) == (age < 12 && age % 6 < 3 ? 4u : 0u));
+            if (age < 12) Advance(60.f / fps);
+        }
+        CHECK(queue.Empty());
+    }
+    MenuPresses queue;
+    queue.Press(32, ~1u);
+    CHECK(queue.Poll(0) == 32 && queue.Poll(1) == 0);
+    queue.Clear();
+    queue.Press(16, 1);
+    CHECK(queue.Poll(1) == 16);
+    std::puts("menu press duration, repeat, reset and tick wrap ok");
+}
+
+void TestMotionHistory() {
+    for (int fps : {24, 30, 60, 144, 700, 1000, 1500, 0}) {
+        MotionHistory history;
+        float v[3] = {};
+        double t = 0;
+        for (int i = 0; t < 1; ++i) {
+            t += 1.0 / (fps ? fps : i % 2 ? 144 : 1500);
+            float p[] = {float(t * 600), 0, float(t * -300)};
+            history.Track(t, p);
+            if (t > 0.15) {
+                CHECK(history.Velocity(v));
+                CHECK(std::fabs(v[0] - 600) < 0.01f && std::fabs(v[2] + 300) < 0.01f);
+            }
+        }
+        float cut[] = {10000, 0, 0};
+        history.Track(t + 0.0005, cut);
+        CHECK(!history.Velocity(v));
+    }
+    std::puts("camera and rider velocity across fixed and mixed rates ok");
+}
+
 void TestCameraRatesAndProp() {
     int object[90] = {}, prop[100] = {};
     object[79] = reinterpret_cast<int>(prop);
@@ -2002,6 +2049,8 @@ int main(int count, char** arguments) {
     TestViewer();
     TestCatchUp();
     TestWalk();
+    TestMenuPresses();
+    TestMotionHistory();
     TestCameraRatesAndProp();
     TestLocalCollisions();
     hostLimit = 144;

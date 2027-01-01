@@ -21,7 +21,7 @@ build/menu.qb: $(TOOLS)/menu_settings.py | build
 TEST_LDFLAGS := -Wl,--image-base,0x3f0000,--disable-dynamicbase,--disable-reloc-section \
 	-Wl,--section-start,.mtxmap=0x400000,--section-start,.text=0x800000
 
-build/fps-test.exe: test.cpp $(SOURCES) Makefile | build
+build/fps-test.exe: test.cpp ../src/motion_history.h ../src/menu_presses.h $(SOURCES) Makefile | build
 	$(CXX) $(CXXFLAGS) $(TEST_LDFLAGS) test.cpp engine.cpp -o $@
 
 # MSYS2/MinGW on Windows runs the native test directly; Linux can use Wine.
