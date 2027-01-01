@@ -198,9 +198,12 @@ BetterMTX with a registered copy of the game, Wine with DXVK on a Radeon 780M, 1
 * Graphics card time for a frame: 1920x1080 1.2 to 1.4 ms (fog 0.13), 3840x2160 through 2x supersampling 5.2 to 5.4 ms against 3.55 in Classic.
 * Against the build before these PS2 fixes, pixels that stand still: Classic 99.99% identical at Rock Quarry and 100.00% at Everglades, Better 99.92% at Rock Quarry, none more than 2 levels apart. One earlier Everglades pair differed by a few levels both ways without a colour shift; two later pairs, one of them old against old, did not. Tracks with a start gate put the rider at a random gate and cannot be compared this way.
 
+Split screen, tried with two riders in Southwick and Denver: both halves, HUDs and shadows are drawn, and the fog reaches both. Against Classic, the far rows of Southwick shift by -12/-7/+11 in the upper half and -12/-8/+11 in the lower one.
+
 ## Not verified
 
 * Native Windows, and presenting on a real screen: the tests ran on a hidden display, where DXVK draws but cannot show the picture.
-* Split screen, and a replay with the present build.
+* A replay with the present build. The ghost race, an eight-rider race and its finish screen draw as they should, but none of them shows a recorded run or a replay camera.
+* Switching supersampling while riding hangs the game in the hidden-display tests. The build from before the PS2 work does the same in Classic, so this preset is not the cause; whether it happens on a real screen is unknown. 2x from the start works.
 * Dust and dirt while riding, and transparent surfaces, were seen but not measured against the PS2. Only the exhaust was.
 * GhostTown crashes when the test mode loads it (`0x5A06DD`, a missing texture), in Classic and with older builds too.
