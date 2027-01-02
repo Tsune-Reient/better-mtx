@@ -19,7 +19,7 @@ build/menu.qb: $(TOOLS)/menu_settings.py | build
 # that range before the CRT or another DLL can allocate it. Only this test EXE
 # is fixed-base; the shipping ASI keeps its usual ASLR/relocation settings.
 TEST_LDFLAGS := -Wl,--image-base,0x3f0000,--disable-dynamicbase,--disable-reloc-section \
-	-Wl,--section-start,.mtxmap=0x400000,--section-start,.text=0x800000
+	-Wl,--section-start,.mtxmap=0x3f1000,--section-start,.text=0x7a8000
 
 build/fps-test.exe: test.cpp ../src/motion_history.h ../src/menu_presses.h $(SOURCES) Makefile | build
 	$(CXX) $(CXXFLAGS) $(TEST_LDFLAGS) test.cpp engine.cpp -o $@

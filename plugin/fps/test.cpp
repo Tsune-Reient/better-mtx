@@ -7,12 +7,14 @@
 #include <cstdlib>
 #include <string>
 
-// The linker puts this zero-filled PE section at the retail game's preferred
-// address. Reserving it in the executable itself prevents the Windows loader,
-// heaps or DLLs from claiming any of the fixture's absolute-address range.
+// Windows requires contiguous, page-aligned PE sections. The image base
+// is 0x3f0000, the zero-filled section starts after the headers at 0x3f1000,
+// and its 0xf000-byte prefix places mtxImage at the retail game's 0x400000.
+// The code section immediately follows the reserved range at 0x7a8000.
 extern "C" BYTE mtxImage[], mtxImageEnd[];
 asm(".section .mtxmap,\"bw\"\n"
     ".globl _mtxImage, _mtxImageEnd\n"
+    ".space 0xf000\n"
     "_mtxImage:\n"
     ".space 0x3a8000\n"
     "_mtxImageEnd:\n"
@@ -66,7 +68,11 @@ void Map(const char* path) {
     }
     auto import = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + header->OptionalHeader.DataDirectory[1].VirtualAddress);
     for (; import->Name; ++import) {
-        const auto library = GetModuleHandleA(reinterpret_cast<char*>(base + import->Name));
+        const char* libraryName = reinterpret_cast<char*>(base + import->Name);
+        auto library = GetModuleHandleA(libraryName);
+        // Native Windows may not have loaded every system library used by the fixture.
+        // Resolve system DLLs from System32, not third-party game libraries or the CWD.
+        if (!library) library = LoadLibraryExA(libraryName, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!library) continue;
         auto name = reinterpret_cast<uintptr_t*>(base + (import->OriginalFirstThunk ? import->OriginalFirstThunk : import->FirstThunk));
         for (auto entry = reinterpret_cast<uintptr_t*>(base + import->FirstThunk); *name; ++name, ++entry)
