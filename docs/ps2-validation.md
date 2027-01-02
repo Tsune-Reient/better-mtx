@@ -71,5 +71,42 @@ audit also completed mouse navigation at 697.6 FPS.
 This is compatibility evidence for the combined build, not a new
 PS2 reference comparison or proof of rendering parity at all frame rates.
 The independent PS2 branch retains the same restoration logic and
-prior validation; Windows and the documented renderer limitations
-remain open.
+prior validation; the subsequent native Windows follow-up is below.
+The documented renderer limitations remain open.
+
+## 2027-01-02: native Windows validation
+
+Independent PS2 runtime at `2a82ffe`, Windows 11 Enterprise build
+26300.10253; Ryzen 5 7500F, Radeon RX 7800 XT, native AMD Direct3D9
+(driver 32.0.32031.5009). VS2022/MSVC 19.44, SDK 26100 local native
+build passed using an ignored `runtimeobject` link override for the
+older SDK instead of the documented VS2026. No tracked production source
+changes were needed. Native palette, import, controller backup fixture,
+installer install/repeat/uninstall, and generated menu tests passed.
+Original executable/menu/loader restored byte-for-byte. D3D9 accepted
+the committed fog and sprite shaders. The native FXC fog bytecode was
+identical; 35 alpha draws matched the alternate valid FXC sprite shader
+with zero 8-bit channel difference.
+
+Actual native gameplay, 1920x1080 output, independent PS2 branch:
+
+- Rock Quarry (Original PS2): steady 59.7-60.0 FPS; game clock 10.00 s
+  in 10.00 s; fog start 3200, packed color 0x5078918C, clip 2 to 120000.
+  2198 known palette textures loaded. Live supersampling 1x -> 2x -> 1x
+  -> 3x -> 1x completed with valid 1920x1080, 3840x2160 and 5760x3240
+  captures; no freeze. Riding capture included airborne rider and dust.
+- Compound: Classic PC, Better and Original PS2 all reached 60.0 FPS.
+  Matched stationary scene captures exhibited the expected distinct
+  presets and PS2 fog start 3657.1, packed color 0x23505050, clip 2 to
+  120000 only with Original PS2. Live PS2 -> Classic -> Better -> PS2
+  switching restored that fog without restarting.
+- Normal Pause > Options > Better MTX > Display > Advanced > Lighting
+  navigation selected and saved Classic PC and, in a separate run,
+  Original PS2, whose fog returned during the live preview. All runs
+  completed their planned shutdown without freezes.
+
+This completes native Windows compatibility checks for this PR, not
+another quantitative PC/PS2 parity comparison. Exact translucent-layer
+fog, pixel-for-pixel PS2 parity, other GPU families and exhaustive native
+Windows replay/multiplayer coverage remain unverified. Timing changes
+are still a separate PR (#5); the PS2-only tests used normal 60 FPS.
